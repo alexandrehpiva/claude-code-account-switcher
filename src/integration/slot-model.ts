@@ -96,6 +96,8 @@ export interface SlotSummary {
   /** Accounts stored in the vault (that are not the active one). */
   readonly parkedIds: readonly AccountId[];
   readonly vaultOnlyIds: readonly AccountId[];
+  /** When the slot last changed hands through cca (ISO, end of the last swap); null = no swap on record. */
+  readonly changedAt: string | null;
 }
 
 export function summarizeSlot(
@@ -109,6 +111,7 @@ export function summarizeSlot(
     activeLabel: active?.account.label ?? null,
     parkedIds: Object.keys(state.accounts).filter((id) => id !== state.activeAccountId),
     vaultOnlyIds: vaultOnlyIds(accounts, state),
+    changedAt: state.lastSwap?.finishedAt ?? null,
   };
 }
 

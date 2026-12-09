@@ -451,6 +451,7 @@ describe("registry: status report rendering", () => {
       activeLabel: string | null;
       parkedIds: string[];
       vaultOnlyIds: string[];
+      changedAt?: string | null;
     }) =>
       renderStatusHuman(
         buildStatusReport({
@@ -460,7 +461,7 @@ describe("registry: status report rendering", () => {
           now: NOW,
           live: true,
           views,
-          slot,
+          slot: { changedAt: null, ...slot },
         }),
       );
 
@@ -510,7 +511,13 @@ describe("registry: status report rendering", () => {
             blockedReason: null,
           },
         ],
-        slot: { activeAccountId: "active", activeLabel: "active", parkedIds: [], vaultOnlyIds: [] },
+        slot: {
+          activeAccountId: "active",
+          activeLabel: "active",
+          parkedIds: [],
+          vaultOnlyIds: [],
+          changedAt: null,
+        },
       }),
     );
     expect(text).toContain("Active in the default slot now.");
