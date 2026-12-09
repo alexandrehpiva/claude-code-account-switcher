@@ -6,7 +6,7 @@ import type { AccountId } from "../core/types.js";
 export const EventType = {
   AutoDecision: "auto.decision",
   AutoSwap: "auto.swap",
-  /** Notification after an auto-swap (sent, failed or no target configured). */
+  /** Notification after an auto-swap (`sent`, `fallback` or `failed`; the `channel` field says which one handled it). */
   AutoNotify: "auto.notify",
 } as const;
 export type EventType = (typeof EventType)[keyof typeof EventType];
@@ -38,6 +38,8 @@ export interface CcaEvent {
   readonly worstPercent?: number | null;
   /** true = came from `cca auto --apply --unattended`. */
   readonly unattended?: boolean;
+  /** `auto.notify` only: `whatsapp`, `command` or `fallback`. */
+  readonly channel?: string;
 }
 
 /** JSONL event file (one line per event), append-only, mode 0600. */
@@ -64,6 +66,8 @@ export interface GuardEvent {
   /** Claude Code version involved, when there is one. */
   readonly claudeVersion?: string | null;
   readonly message: string;
+  /** `guard.notify` only: `whatsapp`, `command` or `fallback`. */
+  readonly channel?: string;
 }
 
 export async function appendGuardEvent(file: string, event: GuardEvent): Promise<void> {

@@ -85,7 +85,14 @@ export interface ScheduleResult {
 
 export async function installSchedule(
   context: ScheduleContext,
-  options: { intervalSeconds: number; notifyProgram: string | null; claudeProgram: string },
+  options: {
+    intervalSeconds: number;
+    /** Program of a custom `notify.command`: a warning when it is not found. */
+    notifyProgram: string | null;
+    /** Programs that are used when present (e.g. `wa`): their folder goes into the PATH, silently if absent. */
+    optionalPrograms?: readonly string[];
+    claudeProgram: string;
+  },
 ): Promise<ScheduleResult> {
   const messages: string[] = [];
   if (!(await context.fileExists(context.mainScript))) {
@@ -105,6 +112,10 @@ export async function installSchedule(
     } else {
       found.push(dirname(resolved));
     }
+  }
+  for (const name of options.optionalPrograms ?? []) {
+    const resolved = await context.resolveExecutable(name);
+    if (resolved !== null) found.push(dirname(resolved));
   }
   const pathDirs = [...new Set([...found, dirname(context.nodePath), ...BASE_PATH_DIRS])];
   const plist = buildPlist({

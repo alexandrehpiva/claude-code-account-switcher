@@ -14,7 +14,7 @@ import type { AccountChooser } from "../src/launcher/ports.js";
 import { SourceKind } from "../src/swap/constants.js";
 import { createLab, KEYCHAIN_ACCOUNT, type Lab } from "./swap-helpers.js";
 
-const NOTIFY_TARGET = "+55 11 90000-0000";
+const WA_PATH = "/fake/bin/wa";
 const PATH_CLAUDE = "/fake/bin/claude";
 const PATH_VERSION = "2.1.332";
 const EXT_VERSION = "2.1.337";
@@ -29,18 +29,27 @@ class FakeCommands implements CommandRunner {
   readonly calls: Call[] = [];
   pathVersionOutput = `${PATH_VERSION} (Claude Code)`;
   failGit = false;
+  /** The notify call of `wa` fails (status keeps answering). */
   failNotify = false;
+  /** `wa status --json` answer. */
+  waStatus = '{"state":"connected"}';
+  /** A custom notification program (`my-notifier`) fails. */
+  failCustom = false;
 
   async run(command: string, args: readonly string[], input?: string): Promise<string> {
     this.calls.push({ command, args, input });
     if (command === PATH_CLAUDE) return this.pathVersionOutput;
     if (command === "git" && this.failGit) throw new CommandError("failed", "");
-    if (command === "notify" && this.failNotify) throw new CommandError("failed", "");
+    if (command === WA_PATH && args[0] === "status") return this.waStatus;
+    if (command === WA_PATH && this.failNotify) throw new CommandError("failed", "");
+    if (command === "my-notifier" && this.failCustom) throw new CommandError("failed", "");
     return "";
   }
 
   get messages(): string[] {
-    return this.calls.filter((call) => call.command === "notify").map((call) => call.input ?? "");
+    return this.calls
+      .filter((call) => call.command === WA_PATH && call.args[0] === "notify")
+      .map((call) => call.input ?? "");
   }
 
   of(command: string): Call[] {
@@ -139,7 +148,6 @@ async function setupEnv(options: { extension?: boolean } = {}): Promise<Env> {
     unattended: true,
     authorizedBy: "test",
     authorizedAt: lab.clock.now().toISOString(),
-    notify: { command: ["notify", "send", "text", NOTIFY_TARGET, "-"] },
   });
   return env;
 }
@@ -177,8 +185,8 @@ async function runGuard(env: Env, args: string[], extra: Partial<GuardCliDeps> =
     clock: env.lab.clock,
     commandRunner: env.commands,
     extensionsDir: env.extensionsDir,
-    resolveExecutable: async (name) =>
-      name === "claude" ? PATH_CLAUDE : name === "notify" ? "/fake/bin/notify" : null,
+    resolveExecutable: async (name) => (name === "claude" ? PATH_CLAUDE : name === "wa" ? WA_PATH : null),
+    writeTerminal: null,
     fileExists: async (file) =>
       file === env.mainScript ||
       (await readFile(file).then(
@@ -514,6 +522,132 @@ describe("guard: self-heal skill text", () => {
   it("given a repository without the skill, when it is read, then the text is empty and the prompt says so", async () => {
     const env = await setupEnv({ extension: false });
     expect(await readSkillText(join(env.lab.root, "repo"))).toBe("");
+  });
+});
+
+async function writeCustomNotify(env: Env, command: string[]): Promise<void> {
+  const raw = JSON.parse(await readFile(env.lab.paths.autoConfigFile, "utf8")) as Record<string, unknown>;
+  await writeFile(env.lab.paths.autoConfigFile, JSON.stringify({ ...raw, notify: { command } }), {
+    mode: 0o600,
+  });
+}
+
+async function guardEvents(env: Env, type: string): Promise<Record<string, unknown>[]> {
+  const text = await readFile(env.lab.paths.eventsFile, "utf8");
+  return text
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => JSON.parse(line) as Record<string, unknown>)
+    .filter((event) => event.type === type);
+}
+
+describe("guard: notification channels", () => {
+  it("given wa connected, when the guard pauses, then the message goes through wa notify with the text on stdin and the event records whatsapp", async () => {
+    // Given
+    const env = await setupEnv({ extension: false });
+    env.fakeLab.ok = false;
+    // When
+    await runGuard(env, ["check", "--no-heal"]);
+    // Then
+    const calls = env.commands.of(WA_PATH);
+    expect(calls.map((call) => call.args)).toEqual([
+      ["status", "--json"],
+      ["notify", "--kind", "final_report", "--text", "-"],
+    ]);
+    expect(calls[1]?.input).toContain("I paused auto-swap");
+    expect(await guardEvents(env, "guard.notify")).toMatchObject([{ action: "sent", channel: "whatsapp" }]);
+  });
+
+  it("given wa not connected, when the guard pauses repeatedly, then the fallback handles it once, the pause stands and nothing retries", async () => {
+    // Given
+    const env = await setupEnv({ extension: false });
+    env.fakeLab.ok = false;
+    env.commands.waStatus = '{"state":"connecting"}';
+    // When
+    const first = await runGuard(env, ["check", "--no-heal"]);
+    await runGuard(env, ["check", "--force", "--no-heal"]);
+    // Then
+    expect(env.commands.messages).toEqual([]);
+    expect((await readState(env)).paused).toMatchObject({ reason: "lab-failed" });
+    expect((await readState(env)).notified).toHaveLength(1);
+    expect(await guardEvents(env, "guard.notify")).toMatchObject([
+      { action: "fallback", channel: "fallback" },
+    ]);
+    expect(first.out.join("\n")).toContain("Notification (not sent through WhatsApp): ");
+  });
+
+  it("given wa failing to send, when guard notify runs, then it exits 0 through the fallback and records the channel", async () => {
+    // Given
+    const env = await setupEnv({ extension: false });
+    env.commands.failNotify = true;
+    // When
+    const run = await runGuard(env, ["notify", "--text", "Short summary"]);
+    // Then
+    expect(run.exitCode).toBe(0);
+    expect(await guardEvents(env, "guard.notify")).toMatchObject([
+      { action: "fallback", channel: "fallback", message: "Short summary" },
+    ]);
+  });
+
+  it("given a custom notify.command, when it fails, then the event says failed, the exit code is 1 and the pause is kept", async () => {
+    // Given
+    const env = await setupEnv({ extension: false });
+    await writeCustomNotify(env, ["my-notifier"]);
+    env.commands.failCustom = true;
+    env.fakeLab.ok = false;
+    // When
+    await runGuard(env, ["check", "--no-heal"]);
+    const run = await runGuard(env, ["notify", "--text", "x"]);
+    // Then
+    expect(run.exitCode).toBe(1);
+    expect((await readState(env)).paused).not.toBeNull();
+    expect((await guardEvents(env, "guard.notify")).map((event) => event.action)).toEqual([
+      "failed",
+      "failed",
+    ]);
+    expect(env.commands.of(WA_PATH)).toEqual([]);
+  });
+
+  it("given a custom notify.command that works, when guard notify runs, then the text goes on its stdin and the channel is command", async () => {
+    // Given
+    const env = await setupEnv({ extension: false });
+    await writeCustomNotify(env, ["my-notifier", "--stdin"]);
+    // When
+    const run = await runGuard(env, ["notify", "--text", "Hello"]);
+    // Then
+    expect(run.exitCode).toBe(0);
+    expect(env.commands.of("my-notifier")).toMatchObject([{ args: ["--stdin"], input: "Hello" }]);
+    expect(await guardEvents(env, "guard.notify")).toMatchObject([{ action: "sent", channel: "command" }]);
+  });
+
+  it("given install-schedule with wa installed, when it runs, then the PATH has the wa folder; without wa it stays silent", async () => {
+    // Given
+    const env = await setupEnv();
+    const plistFile = join(env.lab.root, "LaunchAgents", "com.claude-accounts.guard.plist");
+    // When
+    const withWa = await runGuard(env, ["install-schedule"], { launchAgentFile: plistFile });
+    const plistWithWa = await readFile(plistFile, "utf8");
+    const withoutWa = await runGuard(env, ["install-schedule"], {
+      launchAgentFile: plistFile,
+      resolveExecutable: async (name) => (name === "claude" ? PATH_CLAUDE : null),
+    });
+    // Then
+    expect(withWa.exitCode).toBe(0);
+    expect(plistWithWa).toContain("<string>/fake/bin:");
+    expect(withoutWa.exitCode).toBe(0);
+    expect([...withoutWa.out, ...withoutWa.err].join("\n")).not.toContain("Warning");
+  });
+
+  it("given a custom notify.command whose program is missing, when it schedules, then it warns", async () => {
+    // Given
+    const env = await setupEnv();
+    await writeCustomNotify(env, ["my-notifier"]);
+    // When
+    const run = await runGuard(env, ["install-schedule"], {
+      launchAgentFile: join(env.lab.root, "LaunchAgents", "g.plist"),
+    });
+    // Then
+    expect(run.out.join("\n")).toContain('could not find "my-notifier" on the PATH');
   });
 });
 

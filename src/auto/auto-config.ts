@@ -25,7 +25,10 @@ export const DEFAULT_HARVEST_WEEK_HOURS = 12;
 export const DEFAULT_HARVEST_MIN_SLACK_PERCENT = 5;
 const MAX_PERCENT = 100;
 
-/** Notification program: argv (no shell); the text goes through stdin. E.g.: ["wa","send","text","<target>","-"]. */
+/**
+ * Advanced override: a custom notification program (argv, no shell; the text goes through stdin). When absent
+ * (the default), notifications go through the WhatsApp Agent Assistant when it is installed.
+ */
 const notifySchema = z.strictObject({ command: z.array(z.string().min(1)).min(1) });
 
 export const autoConfigSchema = z.strictObject({

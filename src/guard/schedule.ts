@@ -71,7 +71,13 @@ export interface GuardScheduleResult {
 
 export async function installGuardSchedule(
   context: GuardScheduleContext,
-  options: { claudeProgram: string; notifyProgram: string | null },
+  options: {
+    claudeProgram: string;
+    /** Program of a custom `notify.command`: a warning when it is not found. */
+    notifyProgram: string | null;
+    /** Programs used when present (e.g. `wa`): their folder goes into the PATH, silently if absent. */
+    optionalPrograms?: readonly string[];
+  },
 ): Promise<GuardScheduleResult> {
   const messages: string[] = [];
   if (!(await context.fileExists(context.mainScript))) {
@@ -103,6 +109,10 @@ export async function installGuardSchedule(
     } else {
       pathDirs.push(dirname(notify));
     }
+  }
+  for (const name of options.optionalPrograms ?? []) {
+    const resolved = await context.resolveExecutable(name);
+    if (resolved !== null) pathDirs.push(dirname(resolved));
   }
   const plist = buildGuardPlist({
     nodePath: context.nodePath,

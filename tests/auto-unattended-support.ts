@@ -12,7 +12,8 @@ import { accountHashOf } from "../src/swap/identity.js";
 import { account, ForbiddenRunner } from "./integration-support.js";
 import { createLab, fictionalAccount, KEYCHAIN_ACCOUNT, type Lab } from "./swap-helpers.js";
 
-export const WA_NUMBER = "5500000000000";
+/** Where the fake `wa` lives; the tests inject a lookup that finds it (the real PATH is never searched). */
+export const WA_PATH = "/fake/bin/wa";
 export const WORK_FOLDER = "/projects/work/app";
 
 export interface Call {
@@ -21,25 +22,34 @@ export interface Call {
   readonly input: string | undefined;
 }
 
-/** Fake external programs: ps, lsof, wa and launchctl. Nothing really runs. */
+/** Fake external programs: ps, lsof, wa (status and notify) and launchctl. Nothing really runs. */
 export class FakeCommands implements CommandRunner {
   readonly calls: Call[] = [];
   psOutput = "";
   lsofOutput = "";
+  /** The notify call of `wa` fails (status keeps answering). */
   failWa = false;
+  /** `wa status --json` answer. */
+  waStatus = '{"state":"connected"}';
   failLaunchctl = false;
+  /** A custom notification program (`my-notifier`) fails. */
+  failCustom = false;
 
   async run(command: string, args: readonly string[], input?: string): Promise<string> {
     this.calls.push({ command, args, input });
     if (command === "ps") return this.psOutput;
     if (command === "lsof") return this.lsofOutput;
-    if (command === "wa" && this.failWa) throw new CommandError("failed", "");
+    if (command === WA_PATH && args[0] === "status") return this.waStatus;
+    if (command === WA_PATH && this.failWa) throw new CommandError("failed", "");
+    if (command === "my-notifier" && this.failCustom) throw new CommandError("failed", "");
     if (command === "launchctl" && this.failLaunchctl) throw new CommandError("failed", "");
     return "";
   }
 
   get messages(): string[] {
-    return this.calls.filter((call) => call.command === "wa").map((call) => call.input ?? "");
+    return this.calls
+      .filter((call) => call.command === WA_PATH && call.args[0] === "notify")
+      .map((call) => call.input ?? "");
   }
 
   openWorkSession(folder: string): void {
@@ -132,6 +142,8 @@ export async function runCca(
     meterRunner: new ForbiddenRunner(),
     cwd: lab.root,
     commandRunner: commands,
+    resolveExecutable: async (name) => (name === "wa" ? WA_PATH : null),
+    writeTerminal: null,
     ...deps,
   });
   await program.parseAsync(["auto", ...args], { from: "user" });
@@ -141,14 +153,7 @@ export async function runCca(
 export const UNATTENDED = ["--recent-window-ms", "0", "--apply", "--unattended"];
 
 export async function enable(lab: Lab, commands: FakeCommands, extra: string[] = []): Promise<void> {
-  const run = await runCca(lab, commands, [
-    "enable",
-    "--notify-to",
-    WA_NUMBER,
-    "--authorized-by",
-    "test",
-    ...extra,
-  ]);
+  const run = await runCca(lab, commands, ["enable", "--authorized-by", "test", ...extra]);
   expect(run.exitCode).toBe(0);
 }
 

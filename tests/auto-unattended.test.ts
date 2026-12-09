@@ -1,6 +1,6 @@
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { autoConfigSchema } from "../src/auto/auto-config.js";
 import { discoverOpenFolders } from "../src/auto/open-folders.js";
 import type { AutoCliDeps } from "../src/cli/auto-commands.js";
@@ -16,11 +16,16 @@ import {
   seedUsage,
   setup,
   UNATTENDED,
-  WA_NUMBER,
+  WA_PATH,
   WORK_A_B_PERSONAL_C,
   WORK_FOLDER,
 } from "./auto-unattended-support.js";
 import { KEYCHAIN_ACCOUNT, type Lab } from "./swap-helpers.js";
+
+async function writeCustomNotify(lab: Lab, command: string[]): Promise<void> {
+  const raw = JSON.parse(await readFile(lab.paths.autoConfigFile, "utf8")) as Record<string, unknown>;
+  await writeFile(lab.paths.autoConfigFile, JSON.stringify({ ...raw, notify: { command } }), { mode: 0o600 });
+}
 
 describe("unattended auto-swap: decision rule", () => {
   it("given the threshold reached and two candidates with the same headroom and expiry, when it runs, then it swaps to the preferred class and notifies", async () => {
@@ -39,13 +44,15 @@ describe("unattended auto-swap: decision rule", () => {
     expect(commands.messages).toEqual([
       "Swapped the Claude Code account: left Work A (mail), 91% of the week used; entered Work B, 0% used. Open conversations carry on; the next message already goes out through the new account. To go back: cca swap --undo.",
     ]);
-    const wa = commands.calls.find((call) => call.command === "wa");
-    expect(wa?.args).toEqual(["send", "text", WA_NUMBER, "-"]);
-    expect((await readEvents(lab)).map((event) => event.type)).toEqual([
-      "auto.decision",
-      "auto.swap",
-      "auto.notify",
+    const wa = commands.calls.filter((call) => call.command === WA_PATH);
+    expect(wa.map((call) => call.args)).toEqual([
+      ["status", "--json"],
+      ["notify", "--kind", "final_report", "--text", "-"],
     ]);
+    expect(JSON.stringify(wa.map((call) => call.args))).not.toContain("Swapped");
+    const events = await readEvents(lab);
+    expect(events.map((event) => event.type)).toEqual(["auto.decision", "auto.swap", "auto.notify"]);
+    expect(events[2]).toMatchObject({ action: "sent", channel: "whatsapp" });
   });
 
   it("given two candidates of the same class, when it runs, then the one with more headroom wins", async () => {
@@ -325,7 +332,7 @@ describe("unattended auto-swap: authorization", () => {
       createSwapper: (config) => new HotSwapper({ ...config, keychain: lab.keychain }),
       isInteractive: () => false,
     };
-    await runCca(lab, commands, ["enable", "--notify-to", WA_NUMBER], real);
+    await runCca(lab, commands, ["enable"], real);
     await seedUsage(lab, "a", 99);
     await seedUsage(lab, "b", 10);
     // When
@@ -372,7 +379,7 @@ describe("unattended auto-swap: authorization", () => {
       minMinutesBetweenSwaps: 30,
       preferClass: "work",
       returnMarginPercent: 20,
-      notify: { command: ["wa", "send", "text", WA_NUMBER, "-"] },
+      notify: null,
     });
     expect((await stat(lab.paths.autoConfigFile)).mode & 0o777).toBe(0o600);
     const shown = await runCca(lab, commands, ["config"]);
@@ -384,7 +391,7 @@ describe("unattended auto-swap: authorization", () => {
 });
 
 describe("unattended auto-swap: notification and secrets", () => {
-  it("given the notification failing, when the swap happens, then the swap stays and the event records the failure", async () => {
+  it("given wa failing to send, when the swap happens, then the swap stays and the event records the fallback channel", async () => {
     // Given
     const lab = await setup([
       { id: "a", cls: "work" },
@@ -401,7 +408,140 @@ describe("unattended auto-swap: notification and secrets", () => {
     expect(run.exitCode).toBe(0);
     expect(await activeId(lab)).toBe("b");
     const notify = (await readEvents(lab)).find((event) => event.type === "auto.notify");
-    expect(notify).toMatchObject({ action: "failed" });
+    expect(notify).toMatchObject({ action: "fallback", channel: "fallback" });
+    expect(run.out.join("\n")).toContain(
+      "Notification (not sent through WhatsApp): Swapped the Claude Code account",
+    );
+  });
+
+  it("given wa not installed, when the swap happens, then nothing calls wa and the fallback handles the message", async () => {
+    // Given
+    const lab = await setup([
+      { id: "a", cls: "work" },
+      { id: "b", cls: "work" },
+    ]);
+    const commands = new FakeCommands();
+    await enable(lab, commands);
+    await seedUsage(lab, "a", 95);
+    await seedUsage(lab, "b", 10);
+    // When
+    const run = await runCca(lab, commands, UNATTENDED, { resolveExecutable: async () => null });
+    // Then
+    expect(await activeId(lab)).toBe("b");
+    expect(commands.calls.filter((call) => call.command === WA_PATH)).toEqual([]);
+    const notify = (await readEvents(lab)).find((event) => event.type === "auto.notify");
+    expect(notify).toMatchObject({ action: "fallback", channel: "fallback" });
+    expect(run.exitCode).toBe(0);
+  });
+
+  it("given wa not connected, when the swap happens, then no message is sent and the fallback handles it", async () => {
+    // Given
+    const lab = await setup([
+      { id: "a", cls: "work" },
+      { id: "b", cls: "work" },
+    ]);
+    const commands = new FakeCommands();
+    await enable(lab, commands);
+    commands.waStatus = '{"state":"awaiting_login"}';
+    await seedUsage(lab, "a", 95);
+    await seedUsage(lab, "b", 10);
+    // When
+    await runCca(lab, commands, UNATTENDED);
+    // Then
+    expect(commands.messages).toEqual([]);
+    const notify = (await readEvents(lab)).find((event) => event.type === "auto.notify");
+    expect(notify).toMatchObject({ action: "fallback" });
+  });
+
+  it("given the fallback handling a situation notice, when the same situation repeats, then it is not notified again", async () => {
+    // Given
+    const lab = await setup([
+      { id: "a", cls: "work" },
+      { id: "b", cls: "work" },
+    ]);
+    const commands = new FakeCommands();
+    await enable(lab, commands);
+    commands.waStatus = '{"state":"stopped"}';
+    await seedUsage(lab, "a", 100);
+    await seedUsage(lab, "b", 100);
+    // When
+    await runCca(lab, commands, UNATTENDED);
+    lab.clock.advance(60_000);
+    await runCca(lab, commands, UNATTENDED);
+    // Then
+    const notifies = (await readEvents(lab)).filter((event) => event.type === "auto.notify");
+    expect(notifies).toHaveLength(1);
+    expect(notifies[0]).toMatchObject({ action: "fallback" });
+  });
+
+  it("given a custom notify.command whose program fails, when the swap happens, then the swap stays and the event records the failure", async () => {
+    // Given
+    const lab = await setup([
+      { id: "a", cls: "work" },
+      { id: "b", cls: "work" },
+    ]);
+    const commands = new FakeCommands();
+    await enable(lab, commands);
+    await writeCustomNotify(lab, ["my-notifier", "--stdin"]);
+    commands.failCustom = true;
+    await seedUsage(lab, "a", 95);
+    await seedUsage(lab, "b", 10);
+    // When
+    const run = await runCca(lab, commands, UNATTENDED);
+    // Then
+    expect(run.exitCode).toBe(0);
+    expect(await activeId(lab)).toBe("b");
+    const notify = (await readEvents(lab)).find((event) => event.type === "auto.notify");
+    expect(notify).toMatchObject({
+      action: "failed",
+      message: "failed to send the notification; the swap was kept",
+    });
+    expect(notify).not.toHaveProperty("channel");
+  });
+
+  it("given an old auto.json with notify.command, when the swap happens, then the custom command gets the text on stdin and wa is not used", async () => {
+    // Given
+    const lab = await setup([
+      { id: "a", cls: "work" },
+      { id: "b", cls: "work" },
+    ]);
+    const commands = new FakeCommands();
+    await enable(lab, commands);
+    await writeCustomNotify(lab, ["my-notifier", "--stdin"]);
+    await seedUsage(lab, "a", 95);
+    await seedUsage(lab, "b", 10);
+    // When
+    await runCca(lab, commands, UNATTENDED);
+    // Then
+    const custom = commands.calls.filter((call) => call.command === "my-notifier");
+    expect(custom).toHaveLength(1);
+    expect(custom[0]?.args).toEqual(["--stdin"]);
+    expect(custom[0]?.input).toContain("Swapped the Claude Code account");
+    expect(commands.calls.some((call) => call.command === WA_PATH)).toBe(false);
+    const notify = (await readEvents(lab)).find((event) => event.type === "auto.notify");
+    expect(notify).toMatchObject({ action: "sent", channel: "command" });
+  });
+
+  it("given enable and config, when they run, then the notification line describes the automatic WhatsApp channel and --notify-to is gone", async () => {
+    // Given
+    const lab = await setup([{ id: "a", cls: "work" }]);
+    const commands = new FakeCommands();
+    // When
+    const silenced = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    const enabled = await runCca(lab, commands, ["enable", "--notify-to", "x"]).catch(
+      (error: unknown) => error,
+    );
+    silenced.mockRestore();
+    await enable(lab, commands);
+    const shown = await runCca(lab, commands, ["config"]);
+    await writeCustomNotify(lab, ["my-notifier", "--stdin"]);
+    const custom = await runCca(lab, commands, ["config"]);
+    // Then
+    expect(enabled).toBeInstanceOf(Error);
+    expect(shown.out.join("\n")).toContain(
+      "Notification: WhatsApp Agent Assistant (auto-detected), fallback terminal/log",
+    );
+    expect(custom.out.join("\n")).toContain("Notification: custom command my-notifier --stdin");
   });
 
   it("given a swap that fails and restores, when it runs, then it notifies the failure once", async () => {
@@ -494,6 +634,60 @@ describe("launchd schedule (all with fakes)", () => {
     expect(pathLine).toContain("/opt/node/bin");
     const launchctl = commands.calls.filter((call) => call.command === "launchctl");
     expect(launchctl.at(-1)?.args).toEqual(["bootstrap", "gui/501", plistFile]);
+  });
+
+  it("given automatic notification and wa not installed, when it schedules, then it warns about nothing and the PATH has no wa folder", async () => {
+    // Given
+    const lab = await setup([{ id: "a", cls: "work" }]);
+    const commands = new FakeCommands();
+    await enable(lab, commands);
+    const plistFile = join(lab.root, "LaunchAgents", "com.claude-accounts.auto.plist");
+    const where: Record<string, string> = { claude: "/opt/claude/bin/claude" };
+    const deps: Partial<AutoCliDeps> = {
+      launchAgentFile: plistFile,
+      mainScript: "/repo/dist/cli/main.js",
+      nodePath: "/opt/node/bin/node",
+      uid: 501,
+      resolveExecutable: async (name) => where[name] ?? null,
+      fileExists: async () => true,
+    };
+    // When
+    const run = await runCca(lab, commands, ["install-schedule"], deps);
+    // Then
+    expect(run.exitCode).toBe(0);
+    expect([...run.out, ...run.err].join("\n")).not.toContain("Warning");
+    expect(await readFile(plistFile, "utf8")).not.toContain("/opt/wa/bin");
+  });
+
+  it("given a custom notify.command whose program is missing, when it schedules, then it warns and a found program goes into the PATH", async () => {
+    // Given
+    const lab = await setup([{ id: "a", cls: "work" }]);
+    const commands = new FakeCommands();
+    await enable(lab, commands);
+    await writeCustomNotify(lab, ["my-notifier", "--stdin"]);
+    const plistFile = join(lab.root, "LaunchAgents", "com.claude-accounts.auto.plist");
+    const baseDeps: Partial<AutoCliDeps> = {
+      launchAgentFile: plistFile,
+      mainScript: "/repo/dist/cli/main.js",
+      nodePath: "/opt/node/bin/node",
+      uid: 501,
+      fileExists: async () => true,
+    };
+    // When
+    const missing = await runCca(lab, commands, ["install-schedule"], {
+      ...baseDeps,
+      resolveExecutable: async (name) => (name === "claude" ? "/opt/claude/bin/claude" : null),
+    });
+    const found = await runCca(lab, commands, ["install-schedule"], {
+      ...baseDeps,
+      resolveExecutable: async (name) =>
+        name === "my-notifier" ? "/opt/custom/bin/my-notifier" : "/opt/claude/bin/claude",
+    });
+    // Then
+    expect(missing.out.join("\n")).toContain('could not find "my-notifier" on the PATH');
+    expect(missing.exitCode).toBe(0);
+    expect(found.out.join("\n")).not.toContain("Warning");
+    expect(await readFile(plistFile, "utf8")).toContain("/opt/custom/bin");
   });
 
   it("given uninstall-schedule, when it runs, then it unloads with bootout and removes the plist", async () => {

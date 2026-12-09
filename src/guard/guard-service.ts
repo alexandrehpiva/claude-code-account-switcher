@@ -1,7 +1,7 @@
-import type { Notifier } from "../auto/notifier.js";
 import type { CcaPaths } from "../core/paths.js";
 import type { ClockPort } from "../core/types.js";
 import { appendGuardEvent, type GuardEvent } from "../integration/events.js";
+import { type Notifier, NotifyChannel } from "../notify/notifier.js";
 import { GuardEventType, PauseReason } from "./constants.js";
 import { type GuardPause, GuardStateStore, notifyKey } from "./guard-state.js";
 import { pauseText } from "./messages.js";
@@ -9,8 +9,7 @@ import { pauseText } from "./messages.js";
 export interface GuardServiceDeps {
   readonly paths: CcaPaths;
   readonly clock: ClockPort;
-  /** null = no notification target (auto.json without `notify`). */
-  readonly notifier: Notifier | null;
+  readonly notifier: Notifier;
   readonly log: (line: string) => void;
 }
 
@@ -107,19 +106,19 @@ export class GuardService {
     return { ok: true, message: "Auto-swap resumed: the last check passed." };
   }
 
-  /** Sends the notification through `notify.command` of auto.json. A failure never throws; it becomes an event with fixed text. */
+  /**
+   * Sends the notification through the configured channel. A failure never throws; it becomes an event with
+   * fixed text. `true` = handled (delivered or shown by the fallback), so the situation is not retried.
+   */
   async notify(text: string): Promise<boolean> {
-    if (this.deps.notifier === null) {
+    try {
+      const channel = await this.deps.notifier.send(text);
       await this.record({
         type: GuardEventType.Notify,
-        action: "skipped",
-        message: "no notification target configured",
+        action: channel === NotifyChannel.Fallback ? "fallback" : "sent",
+        message: text,
+        channel,
       });
-      return false;
-    }
-    try {
-      await this.deps.notifier.send(text);
-      await this.record({ type: GuardEventType.Notify, action: "sent", message: text });
       return true;
     } catch {
       await this.record({

@@ -7,6 +7,8 @@ import { type CcaEvent, EventLog, EventType } from "../integration/events.js";
 import { isAnthropicMeasurable } from "../integration/slot-model.js";
 import { createDefaultMeter } from "../meter/default-meter.js";
 import type { ProcessRunner } from "../meter/usage-source.js";
+import { createNotifier } from "../notify/create-notifier.js";
+import { type ExecutableResolver, type Notifier, NotifyChannel } from "../notify/notifier.js";
 import { PolicyStore } from "../policy/policy-store.js";
 import { ReservationStore } from "../registry/reservations.js";
 import { SwapOutcome } from "../swap/constants.js";
@@ -16,7 +18,6 @@ import type { AutoConfig } from "./auto-config.js";
 import { type AutoState, AutoStateStore, nextHarvestState } from "./auto-state.js";
 import type { CommandRunner } from "./command-runner.js";
 import { noCandidateText, swapDoneText, swapFailedText, swapRefusedText } from "./messages.js";
-import { CommandNotifier, type Notifier } from "./notifier.js";
 import { discoverOpenFolders } from "./open-folders.js";
 import {
   decideUnattended,
@@ -28,7 +29,7 @@ import { UsageHistoryStore } from "./usage-history.js";
 
 const NOTIFY_SENT = "sent";
 const NOTIFY_FAILED = "failed";
-const NOTIFY_SKIPPED = "skipped";
+const NOTIFY_FALLBACK = "fallback";
 
 /** Attempts at the same swap in the same run when the slot was just written (in total, the first one included). */
 export const SWAP_MAX_ATTEMPTS = 4;
@@ -54,8 +55,12 @@ export interface UnattendedContext {
   readonly claudeCommand: string;
   readonly timeZone: string;
   readonly commands: CommandRunner;
-  /** Tests only: replaces the notification sending. Default: `notify.command` from auto.json. */
+  /** Tests only: replaces the notification sending. Default: `notify.command` from auto.json, else WhatsApp with fallback. */
   readonly notifier?: Notifier;
+  /** Finds `wa` (and any program) on the PATH. Absent = `wa` counts as not installed. */
+  readonly resolveExecutable?: ExecutableResolver;
+  /** Terminal for the fallback notification; null/absent = no terminal. */
+  readonly writeTerminal?: ((text: string) => void) | null;
   /** Tests only: replaces the wait between attempts of a swap refused because of a recent write. Default: `setTimeout`. */
   readonly sleep?: Sleep;
   /** false = only decides and records the decision (no swap, no notification). */
@@ -68,7 +73,7 @@ export interface UnattendedResult {
   /** Swap outcome (`committed`, `refused`...) or null if there was no attempt. */
   readonly outcome: string | null;
   readonly journalId: string | null;
-  /** Was the notification sent? null = there was nothing to notify. */
+  /** Was the notification handled (sent or shown by the fallback)? null = there was nothing to notify. */
   readonly notified: boolean | null;
 }
 
@@ -151,17 +156,19 @@ export async function runUnattendedCycle(context: UnattendedContext): Promise<Un
 
   const notifier =
     context.notifier ??
-    (config.notify === null ? null : new CommandNotifier(context.commands, config.notify.command));
+    createNotifier({
+      runner: context.commands,
+      customCommand: config.notify?.command ?? null,
+      writeTerminal: context.writeTerminal ?? null,
+      log,
+      ...(context.resolveExecutable === undefined ? {} : { resolveExecutable: context.resolveExecutable }),
+    });
+  /** Sends the notification. `true` = handled (delivered or shown by the fallback): the situation is not retried. */
   const notify = async (text: string): Promise<boolean> => {
-    if (notifier === null) {
-      await events.append(
-        notifyEvent(config, clock.now(), decision, NOTIFY_SKIPPED, "no notification target configured"),
-      );
-      return false;
-    }
     try {
-      await notifier.send(text);
-      await events.append(notifyEvent(config, clock.now(), decision, NOTIFY_SENT, text));
+      const channel = await notifier.send(text);
+      const action = channel === NotifyChannel.Fallback ? NOTIFY_FALLBACK : NOTIFY_SENT;
+      await events.append(notifyEvent(config, clock.now(), decision, action, text, channel));
       return true;
     } catch {
       // Fixed text: the error message may carry the command's arguments.
@@ -323,6 +330,11 @@ function notifyEvent(
   decision: UnattendedDecision,
   action: string,
   message: string,
+  channel?: NotifyChannel,
 ): CcaEvent {
-  return { ...eventOf(config, at, EventType.AutoNotify, decision, action, true), message };
+  return {
+    ...eventOf(config, at, EventType.AutoNotify, decision, action, true),
+    message,
+    ...(channel === undefined ? {} : { channel }),
+  };
 }

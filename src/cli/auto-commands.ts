@@ -18,7 +18,6 @@ import {
   isUnattendedAllowed,
 } from "../auto/auto-config.js";
 import { type CommandRunner, realCommandRunner } from "../auto/command-runner.js";
-import type { Notifier } from "../auto/notifier.js";
 import {
   DEFAULT_INTERVAL_SECONDS,
   executableFinder,
@@ -45,6 +44,9 @@ import { createDefaultMeter } from "../meter/default-meter.js";
 import { realProcessRunner } from "../meter/process-runner.js";
 import { DEFAULT_TIME_ZONE } from "../meter/time.js";
 import type { ProcessRunner } from "../meter/usage-source.js";
+import { stderrTerminalWriter } from "../notify/fallback-notifier.js";
+import type { Notifier } from "../notify/notifier.js";
+import { WA_PROGRAM } from "../notify/whatsapp-notifier.js";
 import { PolicyStore } from "../policy/policy-store.js";
 import { RESERVATION_HOLDERS, ReservationStore } from "../registry/reservations.js";
 import { UserFacingError } from "../registry/user-error.js";
@@ -64,6 +66,8 @@ export interface AutoCliDeps extends SwapCliDeps {
   readonly commandRunner?: CommandRunner;
   /** Tests only: replaces the sending of the auto-swap notification. */
   readonly notifier?: Notifier;
+  /** Terminal for the fallback notification. Default: stderr when it is a terminal, else none. */
+  readonly writeTerminal?: ((text: string) => void) | null;
   /** Tests only: wait between attempts of a swap refused because of a recent write. Default: real `setTimeout`. */
   readonly sleep?: Sleep;
   /** Path of the schedule's `.plist`. Default: `~/Library/LaunchAgents/com.claude-accounts.auto.plist`. */
@@ -73,7 +77,7 @@ export interface AutoCliDeps extends SwapCliDeps {
   /** Node written into the schedule. Default: `process.execPath`. */
   readonly nodePath?: string;
   readonly uid?: number;
-  /** Finds the notification program and `claude` when scheduling. Default: searches the PATH. */
+  /** Finds `claude`, `wa` and a custom notification program. Default: searches the PATH. */
   readonly resolveExecutable?: (name: string) => Promise<string | null>;
   readonly fileExists?: (file: string) => Promise<boolean>;
 }
@@ -319,6 +323,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
     });
 
   const commands = deps.commandRunner ?? realCommandRunner;
+  const resolveExecutable = deps.resolveExecutable ?? executableFinder(searchPathOf(deps.env));
   const configStore = (): AutoConfigStore => new AutoConfigStore(runtime.context().paths.autoConfigFile);
 
   async function runUnattended(options: AutoOptions): Promise<void> {
@@ -351,6 +356,8 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       claudeCommand: deps.claudeCommand ?? "claude",
       timeZone: deps.timeZone ?? DEFAULT_TIME_ZONE,
       commands,
+      resolveExecutable,
+      writeTerminal: deps.writeTerminal === undefined ? stderrTerminalWriter() : deps.writeTerminal,
       ...(deps.notifier === undefined ? {} : { notifier: deps.notifier }),
       ...(deps.sleep === undefined ? {} : { sleep: deps.sleep }),
       apply,
@@ -375,78 +382,63 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       "--threshold <percent>",
       "threshold of the worst window (5 h or week) for leaving the active account",
     )
-    .option(
-      "--notify-to <target>",
-      "notification target that receives a message after each swap (sent with `wa send text`)",
-    )
     .option("--authorized-by <text>", "who authorized it and where (a record)");
   const smartSwapOptions = SMART_SWAP_PARAMETERS.map((parameter) => ({
     parameter,
     option: new Option(parameter.flag, parameter.description),
   }));
   for (const { option } of smartSwapOptions) enable.addOption(option);
-  enable.action(
-    async (
-      options: { threshold?: string; notifyTo?: string; authorizedBy?: string } & Record<string, unknown>,
-    ) => {
-      const store = configStore();
-      let current: AutoConfig;
-      try {
-        current = (await store.load()) ?? defaultAutoConfig();
-      } catch (error) {
-        io.err(error instanceof UserFacingError ? error.message : "could not read auto.json");
+  enable.action(async (options: { threshold?: string; authorizedBy?: string } & Record<string, unknown>) => {
+    const store = configStore();
+    let current: AutoConfig;
+    try {
+      current = (await store.load()) ?? defaultAutoConfig();
+    } catch (error) {
+      io.err(error instanceof UserFacingError ? error.message : "could not read auto.json");
+      setExitCode(2);
+      return;
+    }
+    let thresholdPercent = current.thresholdPercent;
+    if (options.threshold !== undefined) {
+      thresholdPercent = Number(options.threshold);
+      if (!Number.isFinite(thresholdPercent) || thresholdPercent <= 0 || thresholdPercent > MAX_PERCENT) {
+        io.err("the threshold must be a percentage between 1 and 100");
         setExitCode(2);
         return;
       }
-      let thresholdPercent = current.thresholdPercent;
-      if (options.threshold !== undefined) {
-        thresholdPercent = Number(options.threshold);
-        if (!Number.isFinite(thresholdPercent) || thresholdPercent <= 0 || thresholdPercent > MAX_PERCENT) {
-          io.err("the threshold must be a percentage between 1 and 100");
-          setExitCode(2);
-          return;
-        }
+    }
+    const smart: Partial<Record<SmartSwapParameter["key"], number>> = {};
+    for (const { parameter, option } of smartSwapOptions) {
+      const given = options[option.attributeName()];
+      if (typeof given !== "string") continue;
+      const value = Number(given);
+      const flagName = parameter.flag.split(" ")[0] ?? parameter.flag;
+      const aboveMax = parameter.max !== null && value > parameter.max;
+      if (given.trim() === "" || !Number.isFinite(value) || value < parameter.min || aboveMax) {
+        io.err(
+          parameter.max === null
+            ? `${flagName} must be a number greater than or equal to ${parameter.min}`
+            : `${flagName} must be a number between ${parameter.min} and ${parameter.max}`,
+        );
+        setExitCode(2);
+        return;
       }
-      const smart: Partial<Record<SmartSwapParameter["key"], number>> = {};
-      for (const { parameter, option } of smartSwapOptions) {
-        const given = options[option.attributeName()];
-        if (typeof given !== "string") continue;
-        const value = Number(given);
-        const flagName = parameter.flag.split(" ")[0] ?? parameter.flag;
-        const aboveMax = parameter.max !== null && value > parameter.max;
-        if (given.trim() === "" || !Number.isFinite(value) || value < parameter.min || aboveMax) {
-          io.err(
-            parameter.max === null
-              ? `${flagName} must be a number greater than or equal to ${parameter.min}`
-              : `${flagName} must be a number between ${parameter.min} and ${parameter.max}`,
-          );
-          setExitCode(2);
-          return;
-        }
-        smart[parameter.key] = value;
-      }
-      const next: AutoConfig = {
-        ...current,
-        ...smart,
-        enabled: true,
-        unattended: true,
-        authorizedBy: options.authorizedBy ?? current.authorizedBy ?? "the user, via cca auto enable",
-        authorizedAt: clock.now().toISOString(),
-        thresholdPercent,
-        notify:
-          options.notifyTo === undefined
-            ? current.notify
-            : { command: ["wa", "send", "text", options.notifyTo, "-"] },
-      };
-      await store.save(next);
-      io.out("Auto-swap turned ON. To turn it off: cca auto disable.");
-      io.out(describeConfig(next));
-      if (next.notify === null) {
-        io.out("Warning: without --notify-to, swaps happen without any notification.");
-      }
-      io.out("Still to do: schedule it with cca auto install-schedule");
-    },
-  );
+      smart[parameter.key] = value;
+    }
+    const next: AutoConfig = {
+      ...current,
+      ...smart,
+      enabled: true,
+      unattended: true,
+      authorizedBy: options.authorizedBy ?? current.authorizedBy ?? "the user, via cca auto enable",
+      authorizedAt: clock.now().toISOString(),
+      thresholdPercent,
+    };
+    await store.save(next);
+    io.out("Auto-swap turned ON. To turn it off: cca auto disable.");
+    io.out(describeConfig(next));
+    io.out("Still to do: schedule it with cca auto install-schedule");
+  });
 
   auto
     .command("disable")
@@ -540,7 +532,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       logFile: paths.autoLogFile,
       uid,
       extraEnv,
-      resolveExecutable: deps.resolveExecutable ?? executableFinder(searchPathOf(env)),
+      resolveExecutable,
       fileExists: deps.fileExists ?? fileExistsAt,
     };
   }
@@ -561,6 +553,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
         const result = await installSchedule(scheduleContext(), {
           intervalSeconds: seconds,
           notifyProgram: config?.notify?.command[0] ?? null,
+          optionalPrograms: config?.notify == null ? [WA_PROGRAM] : [],
           claudeProgram: deps.claudeCommand ?? "claude",
         });
         for (const message of result.messages) (result.ok ? io.out : io.err)(message);
@@ -597,7 +590,11 @@ function describeConfig(config: AutoConfig): string {
     `Worst-window threshold (5 h or week): ${config.thresholdPercent}% (default ${DEFAULT_THRESHOLD_PERCENT}%)`,
     `Minimum interval between swaps: ${config.minMinutesBetweenSwaps} min (no effect when the active account is blocked)`,
     `Preferred class: ${config.preferClass}; goes back to it with ${config.returnMarginPercent}% headroom below the threshold`,
-    `Notification: ${config.notify === null ? "none" : config.notify.command.join(" ")}`,
+    `Notification: ${
+      config.notify === null
+        ? "WhatsApp Agent Assistant (auto-detected), fallback terminal/log"
+        : `custom command ${config.notify.command.join(" ")}`
+    }`,
     `Near reset: 5 h window within ${config.nearResetFiveHourMinutes} min (default ${DEFAULT_NEAR_RESET_FIVE_HOUR_MINUTES}) or week within ${config.nearResetWeekHours} h (default ${DEFAULT_NEAR_RESET_WEEK_HOURS}); the active account stays until ${config.nearResetCeilingPercent}% (default ${DEFAULT_NEAR_RESET_CEILING_PERCENT}%)`,
     `Minimum headroom of a destination account: ${config.minCandidateSlackPercent}% (default ${DEFAULT_MIN_CANDIDATE_SLACK_PERCENT}%)`,
     `Usage projection: horizon of ${config.projectionHorizonMinutes} min (default ${DEFAULT_PROJECTION_HORIZON_MINUTES}), history of ${config.projectionLookbackMinutes} min (default ${DEFAULT_PROJECTION_LOOKBACK_MINUTES})`,

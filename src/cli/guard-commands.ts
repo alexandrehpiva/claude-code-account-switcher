@@ -5,7 +5,6 @@ import { fileURLToPath } from "node:url";
 import type { Command } from "commander";
 import { type AutoConfig, AutoConfigStore } from "../auto/auto-config.js";
 import { type CommandRunner, realCommandRunner } from "../auto/command-runner.js";
-import { CommandNotifier, type Notifier } from "../auto/notifier.js";
 import { executableFinder, fileExistsAt } from "../auto/schedule.js";
 import { searchPathOf } from "../core/paths.js";
 import { systemClock } from "../core/types.js";
@@ -22,6 +21,10 @@ import {
   uninstallGuardSchedule,
 } from "../guard/schedule.js";
 import type { AccountChooser } from "../launcher/ports.js";
+import { createNotifier } from "../notify/create-notifier.js";
+import { stderrTerminalWriter } from "../notify/fallback-notifier.js";
+import type { Notifier } from "../notify/notifier.js";
+import { WA_PROGRAM } from "../notify/whatsapp-notifier.js";
 import { UserFacingError } from "../registry/user-error.js";
 import { stableNodePath } from "./auto-commands.js";
 import { createDefaultLauncherDeps } from "./launcher-commands.js";
@@ -35,8 +38,10 @@ const NO_CHOOSER_MESSAGE =
 export interface GuardCliDeps extends SwapCliDeps {
   /** External programs (`claude --version`, `git`, `launchctl`, notification). Default: the real ones; tests inject a fake. */
   readonly commandRunner?: CommandRunner;
-  /** Tests only: replaces notification sending. Default: `notify.command` of auto.json. */
+  /** Tests only: replaces notification sending. Default: `notify.command` of auto.json, else WhatsApp with fallback. */
   readonly notifier?: Notifier;
+  /** Terminal for the fallback notification. Default: stderr when it is a terminal, else none. */
+  readonly writeTerminal?: ((text: string) => void) | null;
   /** `~/.vscode/extensions`. */
   readonly extensionsDir?: string;
   /** Finds `claude` and the notify program on the PATH. Default: searches the PATH. */
@@ -98,9 +103,16 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
   }> {
     const { paths } = runtime.context();
     const config = await loadConfig(paths.autoConfigFile);
-    const notifier =
-      deps.notifier ?? (config?.notify == null ? null : new CommandNotifier(commands, config.notify.command));
     const stamp = (line: string): void => io.out(`[${clock.now().toISOString()}] ${line}`);
+    const notifier =
+      deps.notifier ??
+      createNotifier({
+        runner: commands,
+        resolveExecutable,
+        customCommand: config?.notify?.command ?? null,
+        writeTerminal: deps.writeTerminal === undefined ? stderrTerminalWriter() : deps.writeTerminal,
+        log: stamp,
+      });
     return { guard: new GuardService({ paths, clock, notifier, log: stamp }), paths };
   }
 
@@ -264,7 +276,7 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
   guard
     .command("notify")
     .description(
-      "Sends a short notification through notify.command of auto.json (used by the self-heal session).",
+      "Sends a short notification through the WhatsApp Agent Assistant, or the terminal and log when it is unavailable (used by the self-heal session).",
     )
     .requiredOption("--text <text>", "notification text, in English, without secrets")
     .action(async (options: { text: string }) => {
@@ -314,6 +326,7 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
         const result = await installGuardSchedule(await scheduleContext(), {
           claudeProgram: deps.claudeCommand ?? "claude",
           notifyProgram: config?.notify?.command[0] ?? null,
+          optionalPrograms: config?.notify == null ? [WA_PROGRAM] : [],
         });
         for (const message of result.messages) (result.ok ? io.out : io.err)(message);
         setExitCode(result.ok ? 0 : 1);
