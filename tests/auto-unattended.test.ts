@@ -1,4 +1,4 @@
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { autoConfigSchema } from "../src/auto/auto-config.js";
@@ -86,10 +86,12 @@ describe("unattended auto-swap: decision rule", () => {
     await runCca(lab, commands, UNATTENDED);
     expect(await activeId(lab)).toBe("b");
     // When: 10 min later, B at 95% and A with headroom
+    // (the history is cleared: a jump from 10% to 95% in 10 min would be an urgent projection, tested on its own)
     lab.clock.advance(10 * 60_000);
     await seedUsage(lab, "a", 10);
     await seedUsage(lab, "b", 95);
     await rmCache(lab);
+    await rm(lab.paths.usageHistoryFile, { force: true });
     await runCca(lab, commands, UNATTENDED);
     // Then: holds
     expect(await activeId(lab)).toBe("b");

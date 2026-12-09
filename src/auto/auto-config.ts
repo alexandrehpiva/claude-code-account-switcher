@@ -23,6 +23,20 @@ export const DEFAULT_PROJECTION_LOOKBACK_MINUTES = 30;
 export const DEFAULT_HARVEST_WEEK_HOURS = 12;
 /** Harvest: minimum leftover (in %) of the week about to reset for the two swaps to be worth it. */
 export const DEFAULT_HARVEST_MIN_SLACK_PERCENT = 5;
+/** Any window of the active account at or above this (in %) is an immediate exit, whatever the threshold says. */
+export const DEFAULT_CEILING_PERCENT = 97;
+/** The projection leaves when it reaches 100 minus this margin (in %) inside the horizon. */
+export const DEFAULT_SAFETY_MARGIN_PERCENT = 3;
+/** The recent slope (min) that counts as the short-window usage rate. */
+export const DEFAULT_PROJECTION_SHORT_MINUTES = 5;
+/** Multiplier on the measured rate, for agents that start between two measurements (1 = trust the measured rate). */
+export const DEFAULT_PROJECTION_SAFETY_FACTOR = 1.25;
+/** Adaptive check interval: shortest wait (s) between checks while usage is high or near an exit. */
+export const DEFAULT_CHECK_MIN_SECONDS = 30;
+/** Adaptive check interval: longest wait (s) between checks while the account is idle. */
+export const DEFAULT_CHECK_MAX_SECONDS = 300;
+/** Minimum time (s) between two real measurements; a due check younger than this reuses the cache. */
+export const DEFAULT_MIN_MEASURE_SECONDS = 30;
 const MAX_PERCENT = 100;
 
 /**
@@ -31,7 +45,7 @@ const MAX_PERCENT = 100;
  */
 const notifySchema = z.strictObject({ command: z.array(z.string().min(1)).min(1) });
 
-export const autoConfigSchema = z.strictObject({
+const autoConfigShape = z.strictObject({
   version: z.literal(1),
   /** Master switch: false turns auto-swap off (the file and the parameters stay). */
   enabled: z.boolean(),
@@ -53,7 +67,21 @@ export const autoConfigSchema = z.strictObject({
   projectionLookbackMinutes: z.number().min(0).default(DEFAULT_PROJECTION_LOOKBACK_MINUTES),
   harvestWeekHours: z.number().min(0).default(DEFAULT_HARVEST_WEEK_HOURS),
   harvestMinSlackPercent: z.number().min(0).max(MAX_PERCENT).default(DEFAULT_HARVEST_MIN_SLACK_PERCENT),
+  ceilingPercent: z.number().min(1).max(MAX_PERCENT).default(DEFAULT_CEILING_PERCENT),
+  safetyMarginPercent: z.number().min(0).max(MAX_PERCENT).default(DEFAULT_SAFETY_MARGIN_PERCENT),
+  projectionShortMinutes: z.number().min(0).default(DEFAULT_PROJECTION_SHORT_MINUTES),
+  projectionSafetyFactor: z.number().min(1).default(DEFAULT_PROJECTION_SAFETY_FACTOR),
+  checkMinSeconds: z.number().min(5).default(DEFAULT_CHECK_MIN_SECONDS),
+  checkMaxSeconds: z.number().min(5).default(DEFAULT_CHECK_MAX_SECONDS),
+  minMeasureSeconds: z.number().min(0).default(DEFAULT_MIN_MEASURE_SECONDS),
 });
+export const autoConfigSchema = autoConfigShape.refine(
+  (config) => config.checkMinSeconds <= config.checkMaxSeconds,
+  {
+    message: "checkMinSeconds must not be greater than checkMaxSeconds",
+    path: ["checkMinSeconds"],
+  },
+);
 export type AutoConfig = z.infer<typeof autoConfigSchema>;
 
 export function defaultAutoConfig(): AutoConfig {

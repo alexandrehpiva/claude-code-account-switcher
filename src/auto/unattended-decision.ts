@@ -1,7 +1,7 @@
 import type { AccountClass, AccountId, Reservation, UsageSample } from "../core/types.js";
 import type { AccountView } from "../integration/slot-model.js";
 import { DEFAULT_TIME_ZONE, formatInstant } from "../meter/time.js";
-import { blockState, effectivePercent } from "../meter/usage-math.js";
+import { blockState, effectivePercent, hasUsageData } from "../meter/usage-math.js";
 import { checkFolderPolicy, isPermitted } from "../policy/policy-engine.js";
 import type { Policy } from "../policy/schema.js";
 import { VaultState } from "../swap/constants.js";
@@ -9,6 +9,7 @@ import type { AutoConfig } from "./auto-config.js";
 import {
   compareDestinations,
   describeDestination,
+  describeDuration,
   describeHarvest,
   describeLeave,
   describeProjection,
@@ -40,6 +41,8 @@ export const UnattendedReason = {
   ExitThreshold: "exit-threshold",
   /** The active account is blocked by a usage limit. */
   ExitBlocked: "exit-blocked",
+  /** A window of the active account is at or above the absolute ceiling (and the threshold alone would not have left yet). */
+  ExitCeiling: "exit-ceiling",
   /** The active account is not of the preferred class and the preferred one already has plenty of headroom. */
   ReturnPreferred: "return-preferred",
   NoCandidate: "no-candidate",
@@ -97,6 +100,14 @@ export interface ExitPlan {
   readonly exitAtPercent: number;
   /** Projected percentage at the horizon, by the pace of the latest measurements; null = no history. */
   readonly projectedPercent: number | null;
+  /** The projection reaches 100% minus the safety margin inside the horizon (or 100% when the reset comes first). */
+  readonly projectionExceeds: boolean;
+  /** Pessimistic usage rate (pp/min) of the fastest window; null = no history. */
+  readonly ratePerMinute: number | null;
+  /** Minutes until 100% at that rate; null = not rising or no history. */
+  readonly minutesToLimit: number | null;
+  /** Absolute ceiling (in %): any window at or above it leaves at once, outside a near reset. */
+  readonly ceilingPercent: number;
 }
 
 export const DestinationTier = {
@@ -139,6 +150,8 @@ export interface UnattendedInput {
   readonly history?: ReadonlyMap<AccountId, readonly UsageSample[]>;
   /** Harvest in progress; absent or null = none. */
   readonly harvest?: HarvestState | null;
+  /** Claude Code just reported a limit (the limit hook): any exit skips the minimum interval between swaps. */
+  readonly limitHit?: boolean;
 }
 
 export interface Candidate {
@@ -205,8 +218,9 @@ export function decideUnattended(input: UnattendedInput): UnattendedDecision {
     };
   }
   const activeId = input.activeAccountId;
-  const activeSample = input.usage.get(activeId);
-  const activeWorst = worstUsage(activeSample, now);
+  const evidence = activeEvidence(input, activeId);
+  const activeSample = evidence?.sample;
+  const activeWorst = evidence?.worst ?? null;
   if (activeWorst === null || activeSample === undefined) {
     return {
       ...blank,
@@ -234,9 +248,10 @@ export function decideUnattended(input: UnattendedInput): UnattendedDecision {
     now.getTime() - input.lastSwapAt.getTime() < config.minMinutesBetweenSwaps * MS_PER_MINUTE;
   const intervalMessage = `Less than ${config.minMinutesBetweenSwaps} min since the last swap; waiting.`;
 
-  const reason = exitReason(plan, activeWorst, blocked);
-  if (reason !== null) {
-    const why = explainExit(reason, { activeId, percent, plan, params: config, now, zone });
+  const verdict = exitVerdict(plan, activeWorst, blocked, input.limitHit === true);
+  if (verdict !== null) {
+    const reason = verdict.reason;
+    const why = `${explainExit(reason, { activeId, percent, plan, params: config, now, zone })}${evidence?.staleNote ?? ""}`;
     if (heldBy !== undefined && !blocked) {
       return {
         ...base,
@@ -245,7 +260,7 @@ export function decideUnattended(input: UnattendedInput): UnattendedDecision {
         message: `${why}, but it is reserved by ${heldBy.holder}; keeping it.`,
       };
     }
-    if (intervalHolds) {
+    if (intervalHolds && !verdict.urgent) {
       return {
         ...base,
         action: UnattendedAction.Keep,
@@ -342,15 +357,69 @@ export function decideUnattended(input: UnattendedInput): UnattendedDecision {
 
 type ExitReason =
   | typeof UnattendedReason.ExitBlocked
+  | typeof UnattendedReason.ExitCeiling
   | typeof UnattendedReason.ExitThreshold
   | typeof UnattendedReason.ExitProjected;
 
-/** Why the active account must leave; null = it stays. */
-function exitReason(plan: ExitPlan, worst: WorstUsage, blocked: boolean): ExitReason | null {
-  if (blocked) return UnattendedReason.ExitBlocked;
-  if (worst.percent >= plan.exitAtPercent) return UnattendedReason.ExitThreshold;
-  if (projectsOverflow(plan)) return UnattendedReason.ExitProjected;
+export interface ExitVerdict {
+  readonly reason: ExitReason;
+  /** The exit skips the minimum interval between swaps: the limit is already hit, or about to be. */
+  readonly urgent: boolean;
+}
+
+/**
+ * Why the active account must leave; null = it stays. Order: blocked; the exit percentage (threshold, or the
+ * ceiling of a near reset); the absolute ceiling (outside a near reset); the projection. It is urgent when the
+ * account is blocked, at or above the absolute ceiling, projected to reach 100% inside the horizon, or when
+ * Claude Code has just reported a limit.
+ */
+export function exitVerdict(
+  plan: ExitPlan,
+  worst: WorstUsage,
+  blocked: boolean,
+  limitHit = false,
+): ExitVerdict | null {
+  const atCeiling = worst.percent >= plan.ceilingPercent;
+  const overflowing = plan.projectedPercent !== null && plan.projectedPercent >= FULL_PERCENT;
+  const urgent = blocked || atCeiling || (plan.projectionExceeds && overflowing) || limitHit;
+  if (blocked) return { reason: UnattendedReason.ExitBlocked, urgent };
+  if (worst.percent >= plan.exitAtPercent) return { reason: UnattendedReason.ExitThreshold, urgent };
+  if (atCeiling && !plan.nearReset) return { reason: UnattendedReason.ExitCeiling, urgent };
+  if (projectsOverflow(plan)) return { reason: UnattendedReason.ExitProjected, urgent };
   return null;
+}
+
+interface ActiveEvidence {
+  readonly sample: UsageSample;
+  readonly worst: WorstUsage;
+  /** Text appended to the explanation when the evidence is an earlier measurement. */
+  readonly staleNote: string;
+}
+
+/**
+ * What the decision knows about the active account. The current measurement; when the account could not be
+ * measured (a limited account often does not answer `/usage`), the latest earlier measurement, but only if it
+ * already showed the account at or above the ceiling: usage never drops before a reset, and a reset that has
+ * passed already counts as zero. Without either, null.
+ */
+function activeEvidence(input: UnattendedInput, activeId: AccountId): ActiveEvidence | null {
+  const { now } = input;
+  const current = input.usage.get(activeId);
+  const worst = worstUsage(current, now);
+  if (current !== undefined && worst !== null) return { sample: current, worst, staleNote: "" };
+  const earlier = (input.history?.get(activeId) ?? [])
+    .filter((sample) => hasUsageData(sample) && Date.parse(sample.measuredAt) <= now.getTime())
+    .at(-1);
+  const earlierWorst = worstUsage(earlier, now);
+  if (earlier === undefined || earlierWorst === null || earlierWorst.percent < input.config.ceilingPercent) {
+    return null;
+  }
+  const age = describeDuration(now.getTime() - Date.parse(earlier.measuredAt));
+  return {
+    sample: earlier,
+    worst: earlierWorst,
+    staleNote: ` (it could not be measured now; the last measurement, ${age} ago, had it at the ceiling)`,
+  };
 }
 
 interface ExitContext {
@@ -366,6 +435,9 @@ interface ExitContext {
 function explainExit(reason: ExitReason, context: ExitContext): string {
   const { activeId, percent, plan, params, now, zone } = context;
   if (reason === UnattendedReason.ExitBlocked) return `The active account (${activeId}) is blocked`;
+  if (reason === UnattendedReason.ExitCeiling) {
+    return `The active account (${activeId}) is at ${percent}%, at or above the ${Math.round(plan.ceilingPercent)}% ceiling`;
+  }
   if (reason === UnattendedReason.ExitProjected) {
     return `The active account (${activeId}) is at ${percent}%; ${describeProjection(plan, params, now)}`;
   }

@@ -4,6 +4,7 @@ import type { AccountClass, AccountId, UsageSample } from "../core/types.js";
 import { formatInstant } from "../meter/time.js";
 import { effectivePercent } from "../meter/usage-math.js";
 import type { AutoConfig } from "./auto-config.js";
+import { projectUsage } from "./projection.js";
 import {
   DestinationTier,
   type DestinationView,
@@ -36,6 +37,10 @@ export type SmartSwapParams = Pick<
   | "projectionLookbackMinutes"
   | "harvestWeekHours"
   | "harvestMinSlackPercent"
+  | "ceilingPercent"
+  | "safetyMarginPercent"
+  | "projectionShortMinutes"
+  | "projectionSafetyFactor"
 >;
 
 /** A measured window (5 h or week) as the decision sees it. */
@@ -95,73 +100,6 @@ function limitingReading(
   return holding.reduce((latest, reading) => (resetTime(reading) >= resetTime(latest) ? reading : latest));
 }
 
-/** Points (history + current sample) of the same window period, within the lookback, oldest to newest. */
-function projectionPoints(
-  window: WindowReading["window"],
-  current: UsageSample,
-  history: readonly UsageSample[],
-  now: Date,
-  lookbackMinutes: number,
-): readonly { at: number; percent: number }[] {
-  const fieldsOf = (sample: UsageSample) =>
-    window === WorstWindow.FiveHour
-      ? { percent: sample.fiveHourPercent, resetsAt: sample.fiveHourResetsAt }
-      : { percent: sample.weeklyPercent, resetsAt: sample.weeklyResetsAt };
-  const resetKey = (resetsAt: string | null): number | null =>
-    resetsAt === null ? null : Date.parse(resetsAt);
-  const currentKey = resetKey(fieldsOf(current).resetsAt);
-  const byInstant = new Map<number, UsageSample>();
-  for (const sample of [...history, current]) byInstant.set(Date.parse(sample.measuredAt), sample);
-  const since = now.getTime() - lookbackMinutes * MS_PER_MINUTE;
-  const points: { at: number; percent: number }[] = [];
-  for (const [at, sample] of byInstant) {
-    const fields = fieldsOf(sample);
-    if (at < since || at > now.getTime()) continue;
-    if (fields.percent === null || resetKey(fields.resetsAt) !== currentKey) continue;
-    points.push({ at, percent: fields.percent });
-  }
-  return points.sort((a, b) => a.at - b.at);
-}
-
-/** Highest rate (percentage points per minute) between consecutive measurements; floor 0; null = fewer than 2 points. */
-function peakRate(points: readonly { at: number; percent: number }[]): number | null {
-  if (points.length < 2) return null;
-  let rate = 0;
-  for (let index = 1; index < points.length; index += 1) {
-    const previous = points[index - 1];
-    const next = points[index];
-    if (previous === undefined || next === undefined || next.at <= previous.at) continue;
-    rate = Math.max(rate, (next.percent - previous.percent) / ((next.at - previous.at) / MS_PER_MINUTE));
-  }
-  return rate;
-}
-
-/**
- * Projected percentage of the active account at the horizon (not going past each window's reset), by the highest
- * pace between consecutive measurements of the same period. null = no window has a pace (not enough history).
- */
-export function projectPercent(
-  sample: UsageSample,
-  history: readonly UsageSample[],
-  params: SmartSwapParams,
-  now: Date,
-): number | null {
-  let projected: number | null = null;
-  for (const reading of readWindows(sample, now)) {
-    if (reading.percent === null) continue;
-    const rate = peakRate(
-      projectionPoints(reading.window, sample, history, now, params.projectionLookbackMinutes),
-    );
-    if (rate === null) continue;
-    const untilReset =
-      reading.resetsAt === null ? null : (reading.resetsAt.getTime() - now.getTime()) / MS_PER_MINUTE;
-    const minutes = Math.min(params.projectionHorizonMinutes, untilReset ?? params.projectionHorizonMinutes);
-    const value = reading.percent + rate * minutes;
-    projected = projected === null ? value : Math.max(projected, value);
-  }
-  return projected;
-}
-
 /** Exit plan of the active account. Blocked account: `blocked` window, leaves at the threshold, no projection. */
 export function planExit(
   sample: UsageSample,
@@ -177,6 +115,10 @@ export function planExit(
       nearReset: false,
       exitAtPercent: params.thresholdPercent,
       projectedPercent: null,
+      projectionExceeds: false,
+      ratePerMinute: null,
+      minutesToLimit: null,
+      ceilingPercent: params.ceilingPercent,
     };
   }
   const limiting = limitingReading(readWindows(sample, now), worst, params.thresholdPercent);
@@ -186,6 +128,7 @@ export function planExit(
       ? params.nearResetFiveHourMinutes * MS_PER_MINUTE
       : params.nearResetWeekHours * MS_PER_HOUR;
   const nearReset = resetAt !== null && resetAt.getTime() - now.getTime() <= limitMs;
+  const projection = projectUsage(sample, history, params, now);
   return {
     limitingWindow: limiting?.window ?? worst.window,
     resetAt,
@@ -193,13 +136,17 @@ export function planExit(
     exitAtPercent: nearReset
       ? Math.max(params.nearResetCeilingPercent, params.thresholdPercent)
       : params.thresholdPercent,
-    projectedPercent: projectPercent(sample, history, params, now),
+    projectedPercent: projection?.percent ?? null,
+    projectionExceeds: projection?.exceeds ?? false,
+    ratePerMinute: projection?.ratePerMinute ?? null,
+    minutesToLimit: projection?.minutesToLimit ?? null,
+    ceilingPercent: params.ceilingPercent,
   };
 }
 
-/** Does the projection overflow the account (100% or more) at the horizon? */
+/** Does the projection reach 100% minus the safety margin inside the horizon (100% when the reset comes first)? */
 export function projectsOverflow(plan: ExitPlan): boolean {
-  return plan.projectedPercent !== null && plan.projectedPercent >= FULL_PERCENT;
+  return plan.projectionExceeds;
 }
 
 /** Does the week reset within `harvestWeekHours` with at least the harvest minimum still left in it? */
@@ -328,13 +275,17 @@ export function describeLeave(plan: ExitPlan, now: Date, zone: string): string {
   return `${describeReset(plan, now, zone)}: reached the ${Math.round(plan.exitAtPercent)}% ceiling, leaving`;
 }
 
-/** "at the pace of the latest measurements it reaches 101% in 10 min: leaving before it overflows". */
+/** "at the pace of the latest measurements it reaches 101% in 10 min (about 4 min to 100%): leaving before it overflows". */
 export function describeProjection(plan: ExitPlan, params: SmartSwapParams, now: Date): string {
   const projected = Math.round(plan.projectedPercent ?? 0);
   const untilReset = plan.resetAt === null ? null : plan.resetAt.getTime() - now.getTime();
   const horizonMs = params.projectionHorizonMinutes * MS_PER_MINUTE;
   const minutesMs = untilReset === null ? horizonMs : Math.min(horizonMs, untilReset);
-  return `at the pace of the latest measurements it reaches ${projected}% in ${describeDuration(minutesMs)}: leaving before it overflows`;
+  const lead =
+    plan.minutesToLimit === null
+      ? ""
+      : ` (about ${describeDuration(plan.minutesToLimit * MS_PER_MINUTE)} to 100%)`;
+  return `at the pace of the latest measurements it reaches ${projected}% in ${describeDuration(minutesMs)}${lead}: leaving before it overflows`;
 }
 
 /** "Swapping to personal: headroom of 62% that expires in 5 days (<time>)". */

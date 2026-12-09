@@ -643,9 +643,10 @@ describe("smart swap: usage pace projection", () => {
     const decision = decide(pair(ACTIVE, OTHER, { history }));
     // Then
     expect(decision.reason).toBe(UnattendedReason.ExitProjected);
-    expect(decision.plan?.projectedPercent).toBeCloseTo(100, 5);
+    // 1.5 pp/min times the 1.25 safety factor, over the 10 min horizon: 85 + 18.75
+    expect(decision.plan?.projectedPercent).toBeCloseTo(103.75, 5);
     expect(decision.message).toContain(
-      "at the pace of the latest measurements it reaches 100% in 10 min: leaving before it overflows",
+      "at the pace of the latest measurements it reaches 104% in 10 min (about 8 min to 100%): leaving before it overflows",
     );
   });
 
@@ -678,7 +679,8 @@ describe("smart swap: usage pace projection", () => {
     const decision = decide(pair(active, OTHER, { history }));
     // Then
     expect(decision.reason).toBe(UnattendedReason.StayNearReset);
-    expect(decision.plan?.projectedPercent).toBeCloseTo(98.2, 5);
+    // 0.4 pp/min times the 1.25 safety factor, over the 3 min left to the reset: 97 + 1.5
+    expect(decision.plan?.projectedPercent).toBeCloseTo(98.5, 5);
   });
 });
 
