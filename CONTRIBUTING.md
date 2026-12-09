@@ -57,7 +57,7 @@ Every behaviour change needs tests. Follow the style of the existing suite (Give
 ## Review process
 
 1. Open the pull request against `develop` and fill in the template.
-2. CI runs lint, type check, tests with coverage, build, secret scan, dependency audit, commit lint and a lint of the pull request title and body (`pr-message`). Two jobs are informational and not required: tests on Linux and `pnpm smoke` on macOS. Pull requests from first-time contributors need a maintainer to approve the workflow run.
+2. CI runs lint, type check, tests with coverage, build, secret scan, dependency audit, commit lint and a lint of the pull request title and body (`pr-message`). The macOS test job and the `pnpm smoke` jobs (Linux and macOS) are informational and not required, because hosted macOS runners can queue for a long time. Pull requests from first-time contributors need a maintainer to approve the workflow run.
 3. A maintainer reviews; address comments with new commits and resolve the conversations.
 4. After approval and green checks, a maintainer squash-merges.
 

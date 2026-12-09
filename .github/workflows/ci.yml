@@ -45,11 +45,13 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
 
-  # The product runs on macOS, so macOS is the required test platform.
+  # The product runs on macOS, but hosted macOS runners can queue for a long time, so this job is informational
+  # and never blocks a merge. The required test job runs on Linux (test-linux).
   test:
     name: test (macos-latest)
     runs-on: macos-latest
-    timeout-minutes: 20
+    continue-on-error: true
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
@@ -61,8 +63,7 @@ jobs:
       - name: Tests with coverage (thresholds enforced in vitest.config.ts)
         run: pnpm test:coverage
 
-  # Extra signal on Linux: tests use a file keychain backend, so they are expected to run there too.
-  # Not a required check.
+  # Required test job. Tests use a file keychain backend and temporary folders, so they run the same on Linux.
   test-linux:
     name: test (ubuntu-latest)
     runs-on: ubuntu-latest
@@ -173,12 +174,29 @@ jobs:
           set -euo pipefail
           printf '%s\n\n%s\n' "$PR_TITLE" "$PR_BODY" | pnpm exec commitlint --config .github/commitlint.pr.config.js --verbose
 
-  # Optional signal: builds, packs and installs the package in a temporary folder and exercises the installed CLI in
-  # isolation (see `pnpm smoke`). Not a required check.
+  # Optional signals: build, pack and install the package in a temporary folder and exercise the installed CLI in
+  # isolation (see `pnpm smoke`). Neither job is a required check. The Linux job covers everything that does not need
+  # macOS tools; the macOS job can queue for a long time, so it never blocks a merge.
+  smoke-linux:
+    name: smoke (ubuntu-latest)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm smoke
+
   smoke:
     name: smoke (macos-latest)
     runs-on: macos-latest
-    timeout-minutes: 20
+    continue-on-error: true
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4

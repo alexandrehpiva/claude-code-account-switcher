@@ -30,7 +30,7 @@ if [ "$DRY_RUN" -eq 0 ]; then
 fi
 
 # Job names from .github/workflows/ci.yml that must pass before merging.
-REQUIRED_CHECKS=("lint" "typecheck" "test (macos-latest)" "build" "gitleaks" "audit" "commitlint" "pr-message")
+REQUIRED_CHECKS=("lint" "typecheck" "test (ubuntu-latest)" "build" "gitleaks" "audit" "commitlint" "pr-message")
 BRANCHES=("main" "develop")
 
 # Runs `gh api "$@"` or, in dry-run mode, prints it. A JSON body, if any, is read from stdin.
