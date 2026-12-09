@@ -5,10 +5,10 @@ Everything below ran in a temporary folder with fictional accounts, `claude` 2.1
 
 ## How to repeat
 
-- `pnpm tsx docs/lab/swap/lab-auth-status.ts`: 10 swaps A, B, A... and `claude auth status --json` (a new process) after each one.
-- `pnpm tsx docs/lab/swap/lab-live-process.ts`: a live `claude` process (stream-json) against a local server on 127.0.0.1 that only records which fictional account (a label, never the token) arrived in the authorization header. Takes about 1 minute (it waits 35 s).
-- `pnpm tsx docs/lab/swap/lab-keychain-name.ts`: runs the binary with a fake `security` on the PATH and checks that the Keychain item name it queries is the one cca writes.
-- `docs/lab/swap/dot-credentials-keychain.ts`: lab-only adapter that puts the fictional slot in `<folder>/.credentials.json` (the CLI's file-based fallback).
+- `node dist/guard/lab/lab-auth-status.js`: 10 swaps A, B, A... and `claude auth status --json` (a new process) after each one.
+- `node dist/guard/lab/lab-live-process.js`: a live `claude` process (stream-json) against a local server on 127.0.0.1 that only records which fictional account (a label, never the token) arrived in the authorization header. Takes about 1 minute (it waits 35 s).
+- `node dist/guard/lab/lab-keychain-name.js`: runs the binary with a fake `security` on the PATH and checks that the Keychain item name it queries is the one cca writes.
+- `src/guard/lab/dot-credentials-keychain.ts`: lab-only adapter that puts the fictional slot in `<folder>/.credentials.json` (the CLI's file-based fallback).
 - Contract test against the real Keychain: **off by default**. It only runs with `CCA_RUN_REAL_KEYCHAIN_CONTRACT=1`, and it uses a `cca-contract-test-<random>` service, never `Claude Code-credentials*`. Turn it on yourself; do not leave it to automation.
 
 The guard (`cca guard check`) runs these scripts against every new Claude Code binary; each one prints a fixed final verdict line (`ALL COHERENT: true`, `SWAP SEEN BY LIVE PROCESS: true`, `KEYCHAIN ITEM NAME: true`) and sets the exit code.

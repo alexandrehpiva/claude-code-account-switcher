@@ -119,7 +119,7 @@ DATA
 - cca from the main repository: ${cca}
 
 WHAT TO DO (in this order)
-1. Read the skill below (internals, invariants, diagnostics, playbook). Find out what changed in the ${input.version} binary (strings, marks, behaviour in the labs under docs/lab/swap).
+1. Read the skill below (internals, invariants, diagnostics, playbook). Find out what changed in the ${input.version} binary (strings, marks, behaviour in the labs under src/guard/lab (results in docs/lab/swap/RESULTS.md)).
 2. Fix the cca code in your worktree so it matches Claude Code ${input.version} again (marks in src/guard/constants.ts, Keychain item format in src/keychain, rewrite logic in src/swap), without removing any existing feature and respecting the hard rules in the repository docs.
 3. In the worktree: run "pnpm install --frozen-lockfile --prefer-offline" (the worktree starts without node_modules), make the fix, run "pnpm check" until it is green, then "pnpm build" and "${input.nodePath} ${input.worktree}/dist/cli/main.js guard check --force --no-heal" against the new binary until it passes. Commit on the branch.
 4. If everything passed: merge branch ${input.branch} into main of the main repository (git -C ${input.repoRoot} merge --no-ff ${input.branch}), run "pnpm -C ${input.repoRoot} build", then "${cca} guard check --force --no-heal" and "${cca} guard resume", and send a summary of what changed with "${cca} guard notify --text '<short summary in English>'".

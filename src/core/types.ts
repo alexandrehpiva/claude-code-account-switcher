@@ -48,7 +48,7 @@ export interface UsageSample {
 
 export interface Reservation {
   readonly accountId: AccountId;
-  /** Who reserved: "owner-session" (your own interactive session), "assistant" (an assistant turn), "launcher". */
+  /** Who reserved: "user" (your own interactive session), "agent" (an automated agent turn), "launcher". */
   readonly holder: string;
   readonly reason: string;
   readonly expiresAt: string; // ISO

@@ -286,7 +286,7 @@ describe("registry: reservations (extra paths)", () => {
     await store.reserve({ accountId: "a", holder: "launcher", reason: "r", ttlMs: 60_000 });
 
     // When / Then
-    await expect(store.release("a", "assistant")).rejects.toBeInstanceOf(ReservationConflictError);
+    await expect(store.release("a", "agent")).rejects.toBeInstanceOf(ReservationConflictError);
     expect(await store.release("a", "launcher")).toBe(true);
     await store.reserve({ accountId: "a", holder: "launcher", reason: "r", ttlMs: 60_000 });
     expect(await store.release("a")).toBe(true);

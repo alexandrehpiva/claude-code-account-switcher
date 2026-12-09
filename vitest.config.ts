@@ -12,7 +12,8 @@ export default defineConfig({
       reporter: ["text-summary", "lcov"],
       // Exclusions, each with a reason:
       // - src/cli/main.ts: thin commander entry glue; its commands are covered through the command modules.
-      exclude: ["src/cli/main.ts", "src/**/*.d.ts"],
+      // - src/guard/lab/**: standalone lab scripts run as child processes (real claude binary); exercised by tests/guard-lab-runner.test.ts through the compiled output.
+      exclude: ["src/cli/main.ts", "src/guard/lab/**", "src/**/*.d.ts"],
       // Floors a few points under the measured values (88.5 lines, 87.5 statements, 89.4 functions,
       // 78.2 branches); raise them as tests grow.
       thresholds: { lines: 85, statements: 84, functions: 86, branches: 75 },

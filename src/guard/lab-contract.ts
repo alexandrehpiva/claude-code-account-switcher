@@ -1,5 +1,5 @@
 /**
- * Contract between the guard (`cca guard check`) and the labs in `docs/lab/swap/`: the binary under test comes
+ * Contract between the guard (`cca guard check`) and the labs in `src/guard/lab/`: the binary under test comes
  * through an environment variable and the verdict is printed as one fixed line (a program marker, not natural
  * language) plus the exit code. The labs use fictional accounts and a local server: no real account, no LLM.
  */

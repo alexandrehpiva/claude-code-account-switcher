@@ -66,11 +66,11 @@ class FakeLab implements LabRunner {
   async run(binary: { version: string }): Promise<LabResult> {
     this.seen.push(binary.version);
     return this.ok
-      ? { ok: true, steps: [{ script: "lab-auth-status.ts", ok: true, tail: "ALL COHERENT: true" }] }
+      ? { ok: true, steps: [{ script: "lab-auth-status.js", ok: true, tail: "ALL COHERENT: true" }] }
       : {
           ok: false,
           steps: [
-            { script: "lab-auth-status.ts", ok: false, tail: "round 1 -> b: committed; coherent=false" },
+            { script: "lab-auth-status.js", ok: false, tail: "round 1 -> b: committed; coherent=false" },
           ],
         };
   }

@@ -1,6 +1,6 @@
 import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { KeychainWithModificationTime } from "../../../src/keychain/port.js";
+import type { KeychainWithModificationTime } from "../../keychain/port.js";
 
 const FILE_NAME = ".credentials.json";
 

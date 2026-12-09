@@ -1,14 +1,14 @@
 /**
  * Lab 3: is the Keychain item name the binary queries the one cca writes?
  *
- * Usage: pnpm tsx docs/lab/swap/lab-keychain-name.ts   (binary via CCA_LAB_CLAUDE_BIN, default: `claude` on the PATH)
+ * Usage: node dist/guard/lab/lab-keychain-name.js   (binary via CCA_LAB_CLAUDE_BIN, default: `claude` on the PATH)
  * Verdict: the final line "KEYCHAIN ITEM NAME: true|false" and the exit code.
  *
  * Fake `security` on the PATH, temporary HOME and CLAUDE_CONFIG_DIR, no login and no network. Never touches the real Keychain.
  */
 
-import { probeKeychainServiceNames } from "../../../src/guard/keychain-name-probe.js";
-import { LAB_KEYCHAIN_NAME_VERDICT_PREFIX, labClaudeBinary } from "../../../src/guard/lab-contract.js";
+import { probeKeychainServiceNames } from "../keychain-name-probe.js";
+import { LAB_KEYCHAIN_NAME_VERDICT_PREFIX, labClaudeBinary } from "../lab-contract.js";
 
 async function main(): Promise<void> {
   const result = await probeKeychainServiceNames(labClaudeBinary(process.env));

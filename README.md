@@ -230,7 +230,7 @@ cca guard resume                     # only works if the last check passed
 cca guard install-schedule           # or uninstall-schedule
 ```
 
-The lab checks and the self-heal run from a source checkout of this repository. Details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [skills/claude-accounts/references/self-heal.md](skills/claude-accounts/references/self-heal.md).
+The lab checks run from the installed package (the compiled scripts ship in `dist/guard/lab`); the self-heal needs a source checkout of this repository. Details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [skills/claude-accounts/references/self-heal.md](skills/claude-accounts/references/self-heal.md).
 
 ## How it works
 

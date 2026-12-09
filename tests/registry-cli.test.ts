@@ -213,7 +213,7 @@ describe("cli: registry, meter and policy commands", () => {
     const folder = join(box.userHome, "hobby");
 
     // When
-    expect(await run(["reserve", "claude-2", "--holder", "owner-session", "--minutes", "30"])).toBe(0);
+    expect(await run(["reserve", "claude-2", "--holder", "user", "--minutes", "30"])).toBe(0);
     output.length = 0;
     await run(["choose", folder, "--urgency", "background", "--json"]);
     const during = JSON.parse(text());

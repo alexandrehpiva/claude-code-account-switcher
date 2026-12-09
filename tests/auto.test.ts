@@ -239,7 +239,7 @@ describe("cca auto decision", () => {
     // Given
     const reservation: Reservation = {
       accountId: "b",
-      holder: "assistant",
+      holder: "agent",
       reason: "turno",
       expiresAt: "2026-12-07T16:00:00.000Z",
     };
@@ -256,7 +256,7 @@ describe("cca auto decision", () => {
     // Given
     const reservation: Reservation = {
       accountId: "a",
-      holder: "assistant",
+      holder: "agent",
       reason: "turno",
       expiresAt: "2026-12-07T16:00:00.000Z",
     };
