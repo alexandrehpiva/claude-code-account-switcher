@@ -143,7 +143,7 @@ Commands that touch your real login (`--live`) need an interactive terminal, you
 | `cca auto enable \| disable \| config \| simulate`                                      | Authorizes or stops unattended swaps, shows the settings, previews the next decision.                                |
 | `cca auto install-schedule \| uninstall-schedule`                                       | Adds or removes the launchd job.                                                                                     |
 | `cca guard check \| status \| resume \| heal \| install-schedule \| uninstall-schedule` | Version watcher.                                                                                                     |
-| `cca router install \| status \| start \| stop \| uninstall \| serve`                     | Optional local router for Claude Code (see [Local router](#local-router)).                                           |
+| `cca router install \| status \| start \| stop \| uninstall \| serve`                   | Optional local router for Claude Code (see [Local router](#local-router)).                                           |
 
 Example of a decision without applying it:
 
