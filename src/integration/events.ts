@@ -57,7 +57,7 @@ export class EventLog {
 export interface GuardEvent {
   readonly version: 1;
   readonly at: string; // ISO
-  /** `guard.check`, `guard.pause`, `guard.resume`, `guard.heal` ou `guard.notify`. */
+  /** `guard.check`, `guard.pause`, `guard.resume`, `guard.heal` or `guard.notify`. */
   readonly type: string;
   /** Short result (`ok`, `failed`, `paused`, `sent`...). */
   readonly action: string;

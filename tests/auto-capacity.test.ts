@@ -100,14 +100,21 @@ describe("learnBurnProfile", () => {
 });
 
 describe("profile memory", () => {
-  it("given a fresh profile and a stored one, when merged, then the fresh one wins; without a fresh one the stored stays", () => {
-    // Given
+  it("given a fresh profile with at least as many observations as the stored one, when merged, then the fresh one wins", () => {
     const stored = profile(1);
     const fresh = profile(3);
-    // Then
     expect(mergeBurnProfile(stored, fresh)).toBe(fresh);
+    expect(mergeBurnProfile(undefined, fresh)).toBe(fresh);
     expect(mergeBurnProfile(stored, null)).toBe(stored);
     expect(mergeBurnProfile(undefined, null)).toBeNull();
+  });
+
+  it("given a fresh profile built from fewer observations than a richer stored one, when merged, then the richer stored one is kept", () => {
+    // Given: 30 observations stored, a fresh one from only 2 rising spans
+    const stored = { ...profile(2), observations: 30 };
+    const fresh = { ...profile(5), observations: 2 };
+    // Then
+    expect(mergeBurnProfile(stored, fresh)).toBe(stored);
   });
 
   it("given a profile older than the maximum age, when checked, then it counts as unknown", () => {
