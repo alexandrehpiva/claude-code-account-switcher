@@ -5,13 +5,17 @@ import { FallbackNotifier, stderrTerminalWriter } from "../src/notify/fallback-n
 import type { NotifyCommandRunner } from "../src/notify/notifier.js";
 import {
   WA_NOTIFY_ARGS,
+  WA_NOTIFY_HELP_ARGS,
+  WA_SOURCE,
   WA_STATUS_ARGS,
+  WA_VERSION_ARGS,
   WhatsAppFailure,
   WhatsAppNotifier,
   WhatsAppNotifyError,
 } from "../src/notify/whatsapp-notifier.js";
 
 const WA = "/opt/wa/bin/wa";
+const HELP = "Usage: wa notify [options]\n  --kind <kind>\n  --source <label>\n  --text <text>\n";
 const CONNECTED = '{"state":"connected","account":"x"}';
 
 interface Call {
@@ -23,13 +27,22 @@ interface Call {
 /** Scripted executor: `status` and `notify` answers are set per test; nothing really runs. */
 class FakeExecutor implements NotifyCommandRunner {
   readonly calls: Call[] = [];
+  version: string | Error = "wa 1.0.0";
+  help: string | Error = HELP;
   status: string | Error = CONNECTED;
   notify: string | Error = "";
   custom: string | Error = "";
 
+  private waAnswer(args: readonly string[]): string | Error {
+    if (args[0] === "--version") return this.version;
+    if (args[0] === "status") return this.status;
+    if (args[0] === "notify" && args[1] === "--help") return this.help;
+    return this.notify;
+  }
+
   async run(command: string, args: readonly string[], input?: string): Promise<string> {
     this.calls.push({ command, args, input });
-    const answer = command === WA ? (args[0] === "status" ? this.status : this.notify) : this.custom;
+    const answer = command === WA ? this.waAnswer(args) : this.custom;
     if (answer instanceof Error) throw answer;
     return answer;
   }
@@ -43,7 +56,7 @@ async function failureOf(promise: Promise<unknown>): Promise<unknown> {
 }
 
 describe("WhatsAppNotifier", () => {
-  it("given wa installed and connected, when it sends, then it checks the status and sends the text on stdin with the exact argv", async () => {
+  it("given wa installed and connected, when it sends, then it checks version, status and help, then sends the text on stdin with the exact argv", async () => {
     // Given
     const executor = new FakeExecutor();
     const notifier = new WhatsAppNotifier(executor, WA);
@@ -52,15 +65,20 @@ describe("WhatsAppNotifier", () => {
     // Then
     expect(channel).toBe("whatsapp");
     expect(executor.calls).toEqual([
+      { command: WA, args: ["--version"], input: undefined },
       { command: WA, args: ["status", "--json"], input: undefined },
+      { command: WA, args: ["notify", "--help"], input: undefined },
       {
         command: WA,
-        args: ["notify", "--kind", "final_report", "--text", "-"],
+        args: ["notify", "--kind", "final_report", "--source", "cca", "--text", "-"],
         input: "Swapped the account.",
       },
     ]);
     expect(WA_STATUS_ARGS).toEqual(["status", "--json"]);
-    expect(WA_NOTIFY_ARGS).toEqual(["notify", "--kind", "final_report", "--text", "-"]);
+    expect(WA_NOTIFY_ARGS).toEqual(["notify", "--kind", "final_report", "--source", "cca", "--text", "-"]);
+    expect(WA_VERSION_ARGS).toEqual(["--version"]);
+    expect(WA_NOTIFY_HELP_ARGS).toEqual(["notify", "--help"]);
+    expect(WA_SOURCE).toBe("cca");
   });
 
   it("given a message, when it sends, then the text never appears in any argv", async () => {
@@ -96,7 +114,7 @@ describe("WhatsAppNotifier", () => {
       const error = await failureOf(new WhatsAppNotifier(executor, WA).send("x"));
       // Then
       expect(error).toMatchObject({ reason: WhatsAppFailure.NotConnected });
-      expect(executor.calls).toHaveLength(1);
+      expect(executor.calls).toHaveLength(2);
     },
   );
 
@@ -120,7 +138,7 @@ describe("WhatsAppNotifier", () => {
       const error = await failureOf(new WhatsAppNotifier(executor, WA).send("x"));
       // Then
       expect(error).toMatchObject({ reason: WhatsAppFailure.StatusFailed });
-      expect(executor.calls).toHaveLength(1);
+      expect(executor.calls).toHaveLength(2);
     },
   );
 
@@ -151,6 +169,69 @@ describe("WhatsAppNotifier", () => {
     expect(first).toMatchObject({ reason: WhatsAppFailure.SendFailed });
     expect((first as Error).message).toBe("the WhatsApp Agent Assistant did not send the message");
     expect(second).toMatchObject({ reason: WhatsAppFailure.SendFailed });
+  });
+
+  it("given wa --version exiting non-zero or timing out, when it sends, then it fails as not-installed and checks nothing else", async () => {
+    // Given
+    const failing = new FakeExecutor();
+    failing.version = new Error("the command exited with code 1");
+    const timedOut = new FakeExecutor();
+    timedOut.version = new Error("the command took too long");
+    // When
+    const first = await failureOf(new WhatsAppNotifier(failing, WA).send("x"));
+    const second = await failureOf(new WhatsAppNotifier(timedOut, WA).send("x"));
+    // Then
+    expect(first).toMatchObject({ reason: WhatsAppFailure.NotInstalled });
+    expect(second).toMatchObject({ reason: WhatsAppFailure.NotInstalled });
+    expect(failing.calls).toHaveLength(1);
+  });
+
+  it.each([
+    ["without --source", "Usage: wa notify [options]\n  --kind <kind>\n  --text <text>\n"],
+    ["empty", ""],
+  ])(
+    "given the notify help %s, when it sends, then it fails as unsupported and does not send",
+    async (_name, help) => {
+      // Given
+      const executor = new FakeExecutor();
+      executor.help = help;
+      // When
+      const error = await failureOf(new WhatsAppNotifier(executor, WA).send("x"));
+      // Then
+      expect(error).toMatchObject({ reason: WhatsAppFailure.Unsupported });
+      expect(executor.calls.at(-1)?.args).toEqual(["notify", "--help"]);
+      expect(executor.calls.some((call) => call.args.includes("final_report"))).toBe(false);
+    },
+  );
+
+  it("given wa notify --help exiting non-zero or timing out, when it sends, then it fails as unsupported", async () => {
+    // Given
+    const failing = new FakeExecutor();
+    failing.help = new Error("the command exited with code 2");
+    const timedOut = new FakeExecutor();
+    timedOut.help = new Error("the command took too long");
+    // When
+    const first = await failureOf(new WhatsAppNotifier(failing, WA).send("x"));
+    const second = await failureOf(new WhatsAppNotifier(timedOut, WA).send("x"));
+    // Then
+    expect(first).toMatchObject({ reason: WhatsAppFailure.Unsupported });
+    expect(second).toMatchObject({ reason: WhatsAppFailure.Unsupported });
+  });
+
+  it("given the help changing between two sends, when it sends twice, then every send repeats all three checks", async () => {
+    // Given
+    const executor = new FakeExecutor();
+    const notifier = new WhatsAppNotifier(executor, WA);
+    // When
+    await notifier.send("one");
+    executor.help = "Usage: wa notify\n";
+    const second = await failureOf(notifier.send("two"));
+    // Then
+    expect(second).toMatchObject({ reason: WhatsAppFailure.Unsupported });
+    expect(executor.calls.filter((call) => call.args[0] === "--version")).toHaveLength(2);
+    expect(
+      executor.calls.filter((call) => call.args[0] === "notify" && call.args[1] === "--help"),
+    ).toHaveLength(2);
   });
 
   it("given two sends, when the state changes between them, then each send checks the status again", async () => {
@@ -304,6 +385,8 @@ describe("createNotifier", () => {
 
   it.each([
     ["wa absent", { wa: null }],
+    ["wa --version failing", { version: new Error("x") }],
+    ["wa without --source", { help: "Usage: wa notify\n" }],
     ["wa not connected", { status: '{"state":"stopped"}' }],
     ["status invalid", { status: "oops" }],
     ["send failing", { notify: new Error("x") }],
@@ -312,6 +395,8 @@ describe("createNotifier", () => {
     async (_name, setup) => {
       // Given
       const executor = new FakeExecutor();
+      if ("version" in setup) executor.version = setup.version;
+      if ("help" in setup) executor.help = setup.help;
       if ("status" in setup) executor.status = setup.status;
       if ("notify" in setup) executor.notify = setup.notify;
       const log: string[] = [];
