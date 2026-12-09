@@ -1,268 +1,330 @@
-# cca: contas do Claude Code sem ficar trocando de conta na mão
+# Claude Code Account Switcher
 
-O `cca` cuida das suas contas do Claude Code (as duas da Maitha e a pessoal). Ele sabe quanto cada uma já gastou, escolhe a que tem folga, abre o `claude` na conta certa e, com você presente, troca a conta ativa do computador sem pedir novo login.
+Keep several Claude Code accounts, see how much of each is used, and move the machine's active account to one that still has headroom, without logging in again.
 
-## Dá para usar o Claude Code normalmente?
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Node >= 24](https://img.shields.io/badge/node-%3E%3D24-brightgreen.svg)](package.json)
+[![Platform: macOS](https://img.shields.io/badge/platform-macOS-lightgrey.svg)](#requirements)
 
-Sim, no terminal e no VS Code. A troca mexe na conta do "slot padrão", que é a conta que qualquer `claude` aberto sem configuração especial usa (terminal, painel e terminal do VS Code). Depois da troca, esses `claude` passam a enxergar a conta nova (em laboratório, um `claude` já aberto usou a conta nova na mensagem seguinte e a conversa seguiu no mesmo arquivo; no seu computador real o primeiro uso confirma). Já os `claude` que o assistente do WhatsApp abre, cada um com a pasta própria dele, não são afetados.
+## What it is and why
 
-Você ainda vai ter um comando a digitar, de propósito: trocar a conta do computador real exige você presente (`--live` mais a palavra `confirmo`). Nenhuma rotina troca sozinha.
+Claude Code accounts hit usage limits: a 5 hour window and a weekly window. If you have more than one account (for example two work accounts and a personal one), you end up logging out and in by hand, or waiting for a reset while another account sits idle.
 
-## Comandos principais
+`cca` is a small macOS command line tool that:
 
-| Comando                                                  | Para que serve                                                                                                                                                               |
-| -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `cca status`                                             | Mostra cada conta: uso, folga, quem está ativa no slot e quem está guardada no cofre. `--live` mede agora.                                                                   |
-| `cca accounts list`                                      | Lista as contas registradas.                                                                                                                                                 |
-| `cca accounts set-class <conta> work\|personal`          | Define se a conta é de trabalho ou pessoal (a política de pastas usa isso).                                                                                                  |
-| `cca policy init`                                        | Grava a política padrão: pastas `Trabalho/` e `Maitha` só aceitam contas de trabalho. Não sobrescreve sem `--force`.                                                         |
-| `cca policy show` / `cca policy check <pasta> <conta>`   | Mostra a política e diz se uma conta pode usar uma pasta.                                                                                                                    |
-| `cca choose <pasta>`                                     | Diz qual conta usar para a pasta e por que as outras ficaram de fora.                                                                                                        |
-| `cca run --auto -- claude`                               | Abre o `claude` na melhor conta que já abre agora (sem trocar o slot). `--account <id>` escolhe a conta.                                                                     |
-| `cca vault login <conta> --live`                         | Faz um login novo e independente e guarda a conta no cofre.                                                                                                                  |
-| `cca vault import <conta> --from slot --live`            | Guarda no cofre a conta que está logada hoje no slot padrão.                                                                                                                 |
-| `cca vault list`                                         | Mostra o cofre: qual está ativa e quais estão guardadas.                                                                                                                     |
-| `cca swap <conta> --dry-run`                             | Mostra o plano da troca sem tocar em nada.                                                                                                                                   |
-| `cca swap <conta> --live`                                | Troca a conta ativa do slot (pede confirmação). `cca swap --undo --live` desfaz a última.                                                                                    |
-| `cca auto`                                               | Decide se a conta ativa deve ser trocada (padrão: passou de 90% na janela de 5 h, ou está bloqueada, e há outra com folga). Só mostra o plano.                               |
-| `cca auto --apply --live`                                | Executa a troca proposta (mesma confirmação do `swap`).                                                                                                                      |
-| `cca auto enable [--threshold N] [--notify-to <numero>]` | Autoriza a troca automática sem você presente (grava o `auto.json`; aceita também os parâmetros da troca inteligente). `cca auto disable` desliga; `cca auto config` mostra. |
-| `cca auto simulate [--json]`                             | Mostra o que a troca automática faria agora e por quê, sem medir, trocar nem gravar nada.                                                                                    |
-| `cca auto install-schedule [--every 300]`                | Agenda no launchd a rotina `cca auto --apply --unattended`. `cca auto uninstall-schedule` remove.                                                                            |
-| `cca reserve <conta>` / `cca release <conta>`            | Reserva uma conta por um tempo para outro processo não tirar de você.                                                                                                        |
-| `cca accounts add-grok`                                  | Registra o Grok Build como conta (`grok`). Ver a seção "Grok Build como conta".                                                                                              |
-| `cca run --account grok -- claude`                       | Abre o Claude Code ligado ao Grok (sessão nova). `cca grok status\|start\|stop\|config\|install-schedule` cuida do serviço local.                                            |
+- registers your accounts and keeps a private copy of each login in the macOS Keychain (the "vault");
+- measures how much of each account's 5 hour and weekly limits is used;
+- opens `claude` in the account you pick, or in the one with the most headroom;
+- swaps the account behind the default Claude Code login (terminal, VS Code panel, any `claude` started without special settings) in one step, with a journal, a backup and an undo;
+- can do that on its own when the active account is about to run out, using a smart rule that spends each account's limit before it resets (see [docs/SMART-SWAP.md](docs/SMART-SWAP.md));
+- watches for new Claude Code versions and pauses automatic swapping if something it depends on changed.
 
-Exemplo de uma decisão automática:
+It never needs your password or token typed anywhere: every login happens in your browser, done by you.
+
+## Features
+
+| Area          | What you get                                                                                                          |
+| ------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Accounts      | Registry of accounts with a work or personal class, masked identity, duplicate detection                              |
+| Usage         | 5 hour and weekly percentage, reset times and headroom per account (`cca status`)                                     |
+| Launcher      | `cca run`, `cca env`, `cca vscode-setting`: run Claude Code in a given account without touching the default login     |
+| Hot swap      | Credential and identity swapped together, with plan (`--dry-run`), journal, automatic restore on failure and `--undo` |
+| Folder policy | Rules such as "work folders only accept work accounts", applied to every choice and swap                              |
+| Reservations  | Hold an account for a while so another process does not take it                                                       |
+| Auto-swap     | Unattended swaps via launchd, plus an instant run when Claude Code reports a limit                                    |
+| Smart swap    | Exit threshold, near-reset ceiling, consumption projection, harvesting of leftover weekly headroom                    |
+| Notifications | Optional messages through the [WhatsApp Agent Assistant](docs/INTEGRATIONS.md), with terminal and log fallback        |
+| Guard         | Checks each new Claude Code version, pauses auto-swap if it broke, can try to fix itself                              |
+
+## Requirements
+
+- macOS (the vault uses the Keychain through `/usr/bin/security`, schedules use launchd)
+- Node.js 24 or newer
+- [pnpm](https://pnpm.io) 11 (only to build from source)
+- [Claude Code](https://docs.claude.com/en/docs/claude-code) (`claude` on your `PATH`)
+- Optional: the [WhatsApp Agent Assistant](docs/INTEGRATIONS.md) (`wa` on your `PATH`) for notifications
+
+## Install
+
+From source:
+
+```sh
+git clone https://github.com/<owner>/claude-code-account-switcher.git
+cd claude-code-account-switcher
+pnpm install --frozen-lockfile
+pnpm build
+npm link            # puts `cca` on your PATH (or: pnpm link --global)
+cca --help
+```
+
+From a release package:
+
+```sh
+npm i -g ./claude-code-account-switcher-<version>.tgz
+cca --help
+```
+
+Auto-swap and the guard run from the built `dist/` folder, so run `pnpm build` again after you update the sources.
+
+## Quick start
+
+Before you start, leave Claude Code idle (no answer in progress) and know which account is logged in right now. The examples use the fictional ids `work-a`, `work-b` and `personal`.
+
+1. Store the account that is logged in now (reads it from the default login):
+
+   ```sh
+   cca vault import work-a --from slot --live
+   ```
+
+2. Log in to each of the other accounts. `cca` opens the Claude login in a temporary folder; sign in in the browser with the right account:
+
+   ```sh
+   cca vault login work-b --live
+   cca vault login personal --live
+   ```
+
+3. Mark the class of each account and write the default folder policy:
+
+   ```sh
+   cca accounts set-class personal personal
+   cca policy init
+   ```
+
+4. Optional, needed for auto-swap: let `cca` measure accounts that are parked in the vault. A parked account has no live login to ask, so give it a measurement folder, a second independent login of the same account:
+
+   ```sh
+   CLAUDE_CONFIG_DIR=~/.cca-measure/work-b claude auth login    # sign in with work-b in the browser
+   cca discover --folder ~/.cca-measure/work-b --save
+   ```
+
+   `cca` recognises both entries as the same real account and measures it through the folder.
+
+5. Check what was stored and how much each account has used:
+
+   ```sh
+   cca vault list
+   cca status --live
+   ```
+
+6. Rehearse a swap without touching anything, then do the first real one while you watch:
+
+   ```sh
+   cca swap work-b --dry-run
+   cca swap work-b --live        # type the confirmation word when asked
+   claude auth status            # shows the new account
+   cca swap --undo --live        # go back
+   ```
+
+Commands that touch your real login (`--live`) need an interactive terminal, you present, and the confirmation word.
+
+## Usage
+
+| Command                                                                                 | What it does                                                                                                         |
+| --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `cca status [--live] [--json]`                                                          | Usage, headroom, active account and vault state of each account. `--live` measures now, otherwise it uses the cache. |
+| `cca accounts list`                                                                     | Lists the registered accounts.                                                                                       |
+| `cca accounts set-class <id> work\|personal`                                            | Sets the class that the folder policy uses.                                                                          |
+| `cca discover --folder <dir...> [--default-slot] [--save]`                              | Reads the identity (only the `oauthAccount` key) of account folders.                                                 |
+| `cca policy init [--force]` / `show` / `check <folder> <id>`                            | Writes the default policy, shows it, tells whether an account may use a folder.                                      |
+| `cca choose <folder>`                                                                   | Says which account to use for a folder and why the others were left out.                                             |
+| `cca reserve <id> [--minutes N]` / `cca release <id>`                                   | Holds or frees an account.                                                                                           |
+| `cca run [--account <id> \| --auto] -- claude`                                          | Runs a command in an account (sets `CLAUDE_CONFIG_DIR`); `--auto` picks the best one.                                |
+| `cca env <id>`                                                                          | Prints shell lines: `eval "$(cca env work-a)"`.                                                                      |
+| `cca vscode-setting <id> [--folder <dir>] [--write]`                                    | Prints the VS Code settings snippet for a folder.                                                                    |
+| `cca vault login <id> --live`                                                           | New independent login, stored in the vault.                                                                          |
+| `cca vault import <id> --from slot --live`                                              | Stores the account that is logged in on the default login.                                                           |
+| `cca vault list`                                                                        | Vault contents: who is active, who is parked.                                                                        |
+| `cca swap <id> --dry-run`                                                               | Prints the swap plan; your login and the Keychain are not touched.                                                   |
+| `cca swap <id> --live`                                                                  | Swaps the default login to that account.                                                                             |
+| `cca swap --undo --live`                                                                | Reverts the last swap.                                                                                               |
+| `cca swap-log [--json]`                                                                 | Journal of every swap, without secrets.                                                                              |
+| `cca auto [--measure] [--apply --live]`                                                 | Decides whether the active account should be swapped and shows the plan; `--apply` executes it.                      |
+| `cca auto enable \| disable \| config \| simulate`                                      | Authorizes or stops unattended swaps, shows the settings, previews the next decision.                                |
+| `cca auto install-schedule \| uninstall-schedule`                                       | Adds or removes the launchd job.                                                                                     |
+| `cca guard check \| status \| resume \| heal \| install-schedule \| uninstall-schedule` | Version watcher.                                                                                                     |
+
+Example of a decision without applying it:
 
 ```
-$ cca auto
-A conta ativa (maitha-a) passou de 90% na janela de 5 h (95%). Proponho trocar o slot para pessoal, que tem folga.
-  1. pegar a trava exclusiva do cca e conferir que não há escrita recente no slot
+$ cca auto --measure
+Active account work-a is at 95% of the weekly window. Swapping to personal, which has headroom.
+  1. take the exclusive cca lock and check there was no recent write to the slot
   ...
-Nada foi trocado. Para executar, rode de novo com --apply (e --live, com você presente).
+Nothing was swapped. To execute, run again with --apply (and --live, with you present).
 ```
 
-Cada decisão fica registrada em `~/.claude-accounts/events.jsonl` (uma linha por evento, sem senha nem token), para o assistente do WhatsApp ler depois.
+Every decision is also appended to `~/.claude-accounts/events.jsonl` (one JSON line per event, no secrets).
 
-## Troca automática
+## Auto-swap
 
-Desde 08/12/2026 o dono autorizou a troca do slot real sem ele presente, com aviso de cada troca no WhatsApp. É opt-in: nada acontece até `cca auto enable` e `cca auto install-schedule`.
+Unattended swapping is opt-in: nothing happens until you enable it and schedule it.
 
-**Ligar**
-
-```
-cca auto enable --notify-to <numero> [--threshold 90] [--authorized-by "texto"]
-cca auto install-schedule            # a cada 300 s; --every muda
-cca auto config                      # mostra a autorização e os parâmetros
-```
-
-O `enable` grava `~/.claude-accounts/auto.json` (modo 0600): `enabled`, `unattended`, `authorizedBy`, `authorizedAt`, `thresholdPercent` (90), `minMinutesBetweenSwaps` (30), `preferClass` (`work`), `returnMarginPercent` (20) e `notify.command` (o aviso sai por `wa send text <numero> -`, texto pelo stdin). Os outros parâmetros se ajustam editando o arquivo. O agendamento grava `~/Library/LaunchAgents/com.claude-accounts.auto.plist` (com o `node`, o `dist/cli/main.js` e o PATH que inclui as pastas do `wa` e do `claude`) e o carrega com `launchctl bootstrap gui/<uid>`. Rode `pnpm build` antes: o agendamento usa `dist/`.
-
-**Quando troca** (a cada execução: sincroniza com o slot, mede ao vivo respeitando o cache de 5 min e decide)
-
-1. Sai da ativa quando ela está bloqueada; quando a pior janela dela (a maior entre 5 h e semana) chega ao limiar com o reset longe; quando chega ao teto (98%) com o reset perto; ou quando a projeção do ritmo de consumo diz que ela estoura antes da próxima rodada. Detalhes em "Troca inteligente".
-2. Candidata: conta guardada no cofre, medida, não bloqueada, com folga de pelo menos 5%, permitida pela política para todas as pastas das sessões `claude` abertas agora (sem sessões, vale só a regra padrão) e sem reserva de outro titular. Ordem: colheita (semana resetando logo com sobra), depois abaixo do limiar, depois acima do limiar e mais leve que a ativa; dentro de cada nível, a folga que expira antes primeiro, depois mais folga, depois a classe preferida. Conta não medida nunca é candidata.
-3. Volta para a classe preferida quando a ativa não é dela, uma conta dela está com a pior janela em `limiar - margem` ou menos (padrão 70%) e a folga dela não expira depois da folga da ativa.
-4. Intervalo mínimo de 30 min entre trocas (qualquer troca, inclusive a manual e o `--undo`), exceto com a ativa bloqueada.
-5. Sem candidata: não troca e avisa uma vez por situação, dizendo quando a primeira conta volta.
-6. Troca recusada porque algo escreveu no slot há pouco (sessões abertas renovam a credencial a cada ~25 s e a trava de 10 s recusa): repete na mesma execução, até 4 tentativas com 15 s entre elas, e cada tentativa fica no `events.jsonl`. Se as 4 forem recusadas, nada é trocado e a próxima execução repete a decisão; depois de 2 execuções seguidas assim, o aviso no WhatsApp sai uma vez ("recusada por segurança em N rodadas"). Troca que falha e restaura (ou não restaura) também é avisada, uma vez por par de contas.
-
-Cada troca vem com um aviso curto no WhatsApp (rótulo da conta, sem e-mail), por exemplo: "Troquei a conta do Claude Code: saiu Maitha A (gmail), 91% da semana usada; entrou Pessoal (Pro), 0% usado. As conversas abertas seguem; a próxima mensagem já sai pela conta nova. Para voltar: cca swap --undo." Se o aviso falhar, a troca fica e a falha vai para o `events.jsonl`.
-
-**Desligar**
-
-```
-cca auto disable             # a rotina continua agendada, mas não troca nada
-cca auto uninstall-schedule  # tira a rotina do launchd e apaga o plist
+```sh
+cca auto enable [--threshold 90] [--authorized-by "note"]
+cca auto install-schedule        # every 300 seconds; --every changes it (minimum 60)
+cca auto config                  # shows the authorization and parameters
+cca auto simulate                # what it would do now and why; changes nothing
 ```
 
-**Desfazer a última troca:** `cca swap --undo --live` (com você presente).
+Turn it off with `cca auto disable` (the schedule keeps running but does nothing) and remove the job with `cca auto uninstall-schedule`. Undo the last swap with `cca swap --undo --live`.
 
-**Ver o log**
+Each run syncs with the default login, measures usage (cache of 5 minutes), decides, and swaps if needed. A swap is refused while something wrote to the default login in the last 10 seconds (a running Claude Code may be renewing its token); the run retries up to 4 times, 15 seconds apart.
 
-- `~/.claude-accounts/auto.log`: saída de cada execução agendada (uma linha por decisão e por troca).
-- `~/.claude-accounts/events.jsonl`: eventos `auto.decision`, `auto.swap` e `auto.notify` (sem senha, token nem e-mail).
-- `cca swap-log`: diário de cada troca.
-- Ensaio sem trocar: `cca auto simulate` (ver "Troca inteligente") mostra o que a regra faria agora e por quê; `cca auto --unattended` roda o ciclo sem `--apply`.
-- `~/.claude-accounts/usage-history.json`: histórico curto de medições por conta (6 h, no máximo 100 pontos por conta, modo 0600; só ids, horários e percentuais), gravado a cada execução com `--apply` e usado na projeção de consumo.
+To react the moment a limit is hit, add a Claude Code `StopFailure` hook that runs [scripts/on-limit-hook.sh](scripts/on-limit-hook.sh) (it launches `cca auto --apply --unattended --fresh` in the background):
 
-## Troca inteligente
-
-Regra em linguagem do dono (decisão e motivos em `docs/TROCA-INTELIGENTE.md`): aproveitar ao máximo o limite de cada conta.
-
-- Com o reset da janela que prende a conta perto, usa a conta até perto do fim (padrão 98%) em vez de gastar a folga de outra que não ia expirar.
-- Com o reset longe, sai no limiar (90%) para manter folga em mais de uma conta; sem ninguém abaixo do limiar, usa as contas até estourar todas.
-- Se no ritmo das últimas medições a conta estoura antes da próxima rodada, sai antes.
-- Conta com sobra da semana que reseta logo (padrão: em até 12 h e pelo menos 5% de sobra) é usada antes, e depois do reset volta para a conta de origem (a "colheita").
-- Entre os destinos, a folga que expira antes vem primeiro.
-
-Parâmetros (todos em `auto.json`, com padrão; `cca auto enable` ajusta, sem a opção mantém o valor atual):
-
-| Opção do `enable`           | Campo                       | Padrão |
-| --------------------------- | --------------------------- | ------ |
-| `--threshold`               | `thresholdPercent`          | 90     |
-| `--near-reset-5h-min`       | `nearResetFiveHourMinutes`  | 45     |
-| `--near-reset-week-h`       | `nearResetWeekHours`        | 12     |
-| `--near-reset-ceiling`      | `nearResetCeilingPercent`   | 98     |
-| `--min-candidate-slack`     | `minCandidateSlackPercent`  | 5      |
-| `--projection-horizon-min`  | `projectionHorizonMinutes`  | 10     |
-| `--projection-lookback-min` | `projectionLookbackMinutes` | 30     |
-| `--harvest-week-h`          | `harvestWeekHours`          | 12     |
-| `--harvest-min-slack`       | `harvestMinSlackPercent`    | 5      |
-
-```
-cca auto simulate [--json]   # o que faria agora, e por quê; nada é trocado
+```json
+{
+  "hooks": {
+    "StopFailure": [
+      {
+        "hooks": [
+          { "type": "command", "command": "/path/to/claude-code-account-switcher/scripts/on-limit-hook.sh" }
+        ]
+      }
+    ]
+  }
+}
 ```
 
-`cca auto simulate` é só leitura: usa a última medição guardada (com a idade de cada uma), não mede, não chama o `claude`, não troca e não grava nada (nem evento, nem histórico, nem estado). Mostra ação e motivo, a frase da decisão, o plano de saída (janela que prende, reset, perto ou longe, percentual de saída, projeção), o ranking de destinos (nível, pior janela, folga, quando expira) e as contas excluídas com o motivo.
+Put this in `~/.claude/settings.json`. Remove the hook to turn the instant run off.
 
-## Vigia do Claude Code (`cca guard`)
+**Smart swap.** The rule aims to use as much of every account's limit as possible. In short:
 
-A troca de conta depende de detalhes internos do Claude Code (nome do item do Keychain, formato de gravação,
-travas, a chave `oauthAccount`), e ele se atualiza com frequência. O vigia confere cada versão nova antes de a
-troca confiar nela e, se algo quebrou, **pausa a troca automática** e tenta se corrigir sozinho.
+- with the reset of the window that holds the active account near, it keeps using it until about 98%;
+- with the reset far away, it leaves at the threshold (90%) so more than one account keeps headroom;
+- if the recent pace says the account will run out before the next run, it leaves early;
+- leftover weekly headroom that expires within hours (12 h by default) is spent first and then control returns to the original account;
+- among destinations, the headroom that expires first comes first.
 
-**Não é daemon.** É uma tarefa agendada que roda em segundos e sai. Dispara quando o binário do `claude` do PATH ou a
-pasta `~/.vscode/extensions` mudam (`WatchPaths`), de hora em hora (`StartInterval 3600`) e ao entrar no Mac
-(`RunAtLoad`). **A checagem normal não usa LLM**; só a autocorreção usa, e só quando algo quebra.
+The full algorithm, parameters and rationale are in [docs/SMART-SWAP.md](docs/SMART-SWAP.md).
 
-```
-cca guard check [--force] [--no-heal] [--json]   # confere; versão já verificada sai rápido
-cca guard status                                  # versões verificadas, pausa, motivo, último check
-cca guard resume                                  # religa a troca; só se o último check passou
-cca guard heal                                    # dispara a autocorreção (só pausado, uma vez por versão)
-cca guard install-schedule | uninstall-schedule   # LaunchAgent com.claude-accounts.guard
-```
+Logs: `~/.claude-accounts/auto.log` (scheduled runs), `~/.claude-accounts/events.jsonl` (decisions, swaps, notifications), `cca swap-log` (journal).
 
-**O que o check faz** (`src/guard/`)
+## Notifications
 
-1. Acha os binários: o `claude` do PATH (versão por `claude --version`) e os da extensão do VS Code
-   (`~/.vscode/extensions/anthropic.claude-code-*/resources/native-binary/claude`, versão pelo nome da pasta).
-2. Compara com `~/.claude-accounts/guard.json`. Versão já verificada com sucesso: sai sem ler o binário.
-3. Versão nova: procura marcas literais nos bytes (`STATIC_MARKS` em `src/guard/constants.ts`, cada uma com o motivo)
-   e, só se todas existirem, roda os dois laboratórios de `docs/lab/swap/` com o binário novo (contas fictícias,
-   servidor local, nada de conta real nem de LLM). Exige `TODAS COERENTES: true` e
-   `TROCA VISTA PELO PROCESSO VIVO: true`.
-4. Grava o resultado em `guard.json` e `events.jsonl` (`guard.*`, sem segredo).
+`cca` can tell you about each unattended swap, about a refused or failed swap, and about a guard pause. It does this through the [WhatsApp Agent Assistant](docs/INTEGRATIONS.md): if the `wa` command is installed and its WhatsApp session is connected, the switcher sends a short text with `wa notify`. It does not ask for another number or another session.
 
-**Modo seguro.** Falha nas marcas ou no laboratório, ou recusa da troca automática por slot incoerente
-(credencial sem identidade ou o contrário), grava `paused` com o motivo. Pausado, `cca auto --apply --unattended` não
-troca e registra "pausado pelo vigia"; a autorização do dono em `auto.json` fica intacta. Só `cca guard resume` religa,
-e só se o último check passou. O aviso sai no WhatsApp pelo mesmo `notify.command` do `auto.json`, uma vez por
-versão e motivo.
+If `wa` is missing or not connected, `cca` works exactly the same and shows the message in the terminal and the log instead. A failed notification never undoes a swap. Messages carry account labels only, never email addresses. The contract between the two tools is in [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
 
-**Autocorreção** (decisão de 08/12/2026: o dono quer que o vigia se corrija sozinho). Só pausado e só uma vez por
-versão, o `cca guard check` (ou `cca guard heal`) abre um worktree `guard/fix-<versão>` e dispara em segundo plano uma
-sessão headless do Claude, na conta com folga, pelo launcher (`cca run --auto --folder <worktree> -- claude -p ...`).
-O prompt vem da skill `claude-accounts` (`.claude/skills/claude-accounts/`), da versão nova, do motivo e da saída das
-checagens. A sessão corrige, roda `pnpm check` e `cca guard check` contra o binário novo; se tudo passa: merge na
-`main`, `pnpm build`, `cca guard resume` e aviso com o resumo; se não: segue pausado e avisa com o diagnóstico.
+## Guard
 
-- **Pode:** ler e editar o worktree; `git` (menos `push`), `pnpm`, `node`, `strings`, `ls`; ler o binário novo; os
-  comandos `cca guard check/resume/notify`. Ferramentas liberadas: Read, Edit, Write, Glob, Grep e Bash restrito.
-- **Não pode:** troca real, login, Keychain real, `~/.claude.json` real, push, outros repositórios, pedir segredo.
-- **Limite honesto:** é freio de permissão (`--allowedTools`, `--disallowedTools`) mais instrução, não sandbox:
-  `Bash(node:*)` e `Bash(pnpm:*)` podem rodar código arbitrário. Por isso o merge fica numa branch nomeada e visível
-  (`git log guard/fix-<versão>`) e o worktree só é removido por você.
-- Para não disparar de novo: `guard.json` guarda as versões já tentadas (`healed`); log em
-  `~/.claude-accounts/guard-heal/heal-<versão>.log`. `--no-heal` desliga a autocorreção no `check`.
+Swapping accounts depends on internal details of Claude Code (the Keychain item name, how it writes credentials, its locks, the `oauthAccount` key), and Claude Code updates often. The guard checks every new version before auto-swap trusts it. If something broke, it **pauses auto-swap** and can try to repair the code itself.
 
-**Não verificado até hoje:** `launchctl` real (o agendamento só foi testado com fakes), se o `WatchPaths` do launchd
-reage ao link simbólico do `claude` e à instalação de nova versão, a sessão de autocorreção real (só testada com um
-lançador fake) e o `wa send text` real do aviso.
+It is not a daemon: a scheduled job that runs for a few seconds, when the `claude` binary or the VS Code extensions folder changes, every hour and at login. The routine check does not use an LLM.
 
-## Grok Build como conta
-
-Quando os tokens da Anthropic acabam, dá para abrir o Claude Code falando com o Grok Build. Ele passa por um serviço local (tradutor do `wa-agent-kit`, escuta só em `127.0.0.1:20991`). O `cca` trata o Grok como uma conta de outro tipo (`kind: "grok-build"`): **não** tem credencial Anthropic, **não** entra no cofre, na troca, na troca automática, na escolha nem na medição de cota.
-
-```
-cca accounts add-grok                         # registra a conta "grok" (classe pessoal)
-cca grok config --gateway-script <script>     # onde está o script do serviço (grok.json)
-cca grok start                                # sobe pelo launchd (com.claude-accounts.grok-gateway)
-cca run --account grok -- claude              # sessão nova ligada ao Grok
-eval "$(cca env grok)"                        # ou as variáveis no shell atual
-cca vscode-setting grok --folder <pasta>      # trecho do VS Code (sem o token)
-cca grok status                               # serviço, porta, modelo, contrato e cota (se o serviço informar)
-cca grok install-schedule                     # KeepAlive + RunAtLoad; uninstall-schedule remove
+```sh
+cca guard check [--force] [--no-heal] [--json]
+cca guard status
+cca guard resume                     # only works if the last check passed
+cca guard install-schedule           # or uninstall-schedule
 ```
 
-Limitações do Grok dentro do Claude Code: cerca de 14 mil tokens extras por pedido, sem imagens, uma ferramenta por vez, sem busca na web nem ferramentas de servidor da Anthropic, e o modelo não é Claude (qualidade menor para código pesado). **Só vale para sessões novas**: o `claude` lê o endereço do serviço ao abrir, então não dá para trocar uma conversa já aberta.
+The lab checks and the self-heal run from a source checkout of this repository. Details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [skills/claude-accounts/references/self-heal.md](skills/claude-accounts/references/self-heal.md).
 
-Cuidados:
-
-- A conta Grok roda em qualquer pasta, inclusive `Trabalho/` e `Maitha`: não há bloqueio por política de pastas. O que for escrito nessas sessões vai para o Grok, um provedor externo.
-- O token do Grok Build fica no Keychain do Cursor e o `cca` nunca o lê. O `cca` usa só o token do serviço local (`~/.claude-accounts/grok-gateway-token`, 0600): ele vai no ambiente do processo, nunca em argv, log, plist ou `settings.json`.
-- No VS Code o token não vai no trecho (o VS Code não expande `$(cat)`). A pasta `~/.claude-accounts/grok-config` recebe um `apiKeyHelper` que lê o arquivo do token. **Não verificado ao vivo no VS Code**; se pedir login, use o terminal.
-- O vigia (`cca guard`) confere o serviço do Grok (`/healthz?deep=1`) se houver conta Grok; falhar só aparece em `cca guard status` e **não pausa** a troca das contas Claude.
-
-`cca use grok` aponta toda sessão nova para o serviço local (`cca use claude` desfaz). A tela de usage da extensão continua mostrando a conta Claude logada.
-
-## Roteador local (Grok automático, sem reabrir a sessão)
-
-O `claude` lê o endereço da API só ao nascer. O roteador (`cca router`) é um processo local sempre ligado, em `127.0.0.1:20992`, que fica nesse endereço (`ANTHROPIC_BASE_URL` em `~/.claude/settings.json`) e repassa tudo à Anthropic sem mexer em nada (SSE sem buffer, cabeçalhos e credencial OAuth intactos; ele não guarda nem registra credencial). Quando o limite de **plano** da Anthropic estoura (429 com `anthropic-ratelimit-unified-representative-claim` `five_hour` ou `seven_day`) **e** o estado do `cca` não tem nenhuma conta Claude com folga, ele serve a mesma requisição pelo serviço local do Grok. A cada 5 s em modo Grok reavalia e volta sozinho à Anthropic quando houver folga. O processo `claude` não é recriado: agentes e subagentes vivos seguem, na mesma transcrição.
+## How it works
 
 ```
-cca router install [--port N]   # grava ANTHROPIC_BASE_URL (+ _CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL) e o launchd com.claude-accounts.router
-cca router status [--json]      # no ar?, modo, última decisão e a regra de precedência
-cca router start | stop         # liga/desliga o serviço
-cca router uninstall            # tira as linhas do settings.json e o launchd (saída de emergência)
+ cca (CLI)
+   |
+   +-- registry / meter / policy      who the accounts are, how much each used, which may use a folder
+   +-- launcher                       run claude in the chosen account (CLAUDE_CONFIG_DIR)
+   +-- swap + keychain                vault, hot swap, journal, restore, undo
+   +-- auto + integration             decision rule, unattended run, events
+   +-- guard                          version checks, pause, self-heal
 ```
 
-Regras: se há conta Claude com folga, o 429 passa intacto (a troca automática resolve); só `/v1/messages` e `/v1/messages/count_tokens` podem ir ao Grok; falha do Grok em modo Grok vira erro claro, sem laço; um aviso no WhatsApp ao entrar e um ao sair; `router.log` guarda só evento (hora, rota, motivo). Segurança: escuta só loopback, recusa `Origin` e `Host` que não sejam o próprio endereço, destino da Anthropic fixo.
+Each account is a credential (a Keychain item) plus an identity (the `oauthAccount` key in `~/.claude.json`). The vault keeps one copy per account in your Keychain. A swap writes both parts of the incoming account to the default login, returns the outgoing account's newest token to the vault, verifies, and records everything in a journal; any failure restores the previous state. The layers and state files are described in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-Precedência com `cca use grok`: o `use grok` **força** o Grok (aponta direto para o serviço); o roteador se recusa a instalar enquanto ele estiver ligado. Rode `cca use claude` antes de `cca router install`.
+## Security
 
-Limites e riscos:
+- No token, password or full email address goes to a log, journal, event or screen. The vault lives in the macOS Keychain; Keychain writes use `/usr/bin/security -i` with the command on stdin.
+- A swap writes a journal before each step, backs up what was in the default login and restores it if anything fails. `cca swap --undo --live` goes back to the previous account.
+- `cca status`, `cca choose`, `cca swap --dry-run`, `cca auto` without `--apply`, `cca auto simulate` and `cca policy check` never write to your Claude Code login or the Keychain. (`cca auto simulate` writes nothing at all.)
+- Importing a credential from another live folder is refused by default: it would leave the same refresh token alive in two places and the first renewal would break the other. `cca vault login` makes an independent login instead.
+- Real swaps need `--live`, an interactive terminal and the confirmation word. The only exception is unattended swapping that you explicitly enabled with `cca auto enable`. A guard pause beats it.
 
-- Sessões abertas **antes** do `install` continuam no endereço antigo; reabra cada uma uma vez. Se a extensão do VS Code relê o `settings.json` ao abrir conversa nova: **não verificado**.
-- Se o roteador cair, toda sessão nova falha ao conectar (o launchd o religa por KeepAlive; `cca guard status` mostra a saúde dele, sem pausar a troca). Saída: `cca router uninstall`.
-- Prova de laboratório (`docs/lab/router/lab-router-live.ts`, com `claude` real, Anthropic e Grok falsos em `127.0.0.1`): um mesmo processo atravessa Anthropic, Grok e volta, com ferramenta e subagente. O comportamento real da Anthropic no 429 de plano foi derivado do binário, **não observado ao vivo**.
+The threat model and every invariant are in [docs/SECURITY-MODEL.md](docs/SECURITY-MODEL.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
-## O que é seguro
+## Troubleshooting
 
-- Nenhum token, senha ou e-mail completo vai para arquivo de registro, diário, evento ou tela. O cofre do `cca` fica no Keychain do macOS.
-- A troca grava um diário antes de cada passo, faz backup do que estava no slot e restaura sozinha se algo falhar. `cca swap --undo --live` volta para a conta anterior.
-- `cca auto` sem `--apply`, `cca status`, `cca choose`, `cca swap --dry-run` e `cca policy check` não alteram nada.
-- Importar a credencial de uma pasta do assistente é recusado por padrão. Copiar a credencial deixaria o mesmo token de renovação em dois lugares vivos, e a primeira renovação de um lado derrubaria o outro e pediria login de novo. Por isso o caminho é `cca vault login`, que faz um login independente. Só `--allow-shared-owner` força, com aviso.
-- A troca recusa se algo escreveu no slot nos últimos 10 segundos (um Claude Code pode estar renovando a credencial); espere e repita.
+Full guide: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md). The most common cases:
 
-## O que exige você presente
+1. **Swap refused: "recent write to the slot".** A Claude Code process renewed its token seconds ago. Wait ten seconds and run again (auto-swap retries on its own).
+2. **Auto-swap does nothing and says it is paused by the guard.** A new Claude Code version failed the checks. Run `cca guard status`, read the reason, then see the guide before `cca guard resume`.
+3. **"The account is not in the vault".** Store it first with `cca vault import <id> --from slot --live` (if it is the logged-in account) or `cca vault login <id> --live`.
+4. **The schedule does not run.** Run `pnpm build` (the job uses `dist/`), then `cca auto install-schedule` again and check `~/.claude-accounts/auto.log`.
+5. **An account shows no usage.** Run `cca status --live`; an account that exists only in the vault needs a measurement folder (Quick start, step 4).
 
-- `cca vault login`, `cca vault import`, `cca swap` e `cca auto --apply` no computador real pedem `--live`, terminal interativo e a palavra `confirmo`.
-- O login de cada conta acontece no navegador, por você.
-- A troca automática sem você (seção abaixo) só existe depois de você rodar `cca auto enable` e `cca auto install-schedule`. Sem isso nada roda sozinho.
+## For AI agents
 
-## Primeiro uso real, passo a passo
+Follow these steps in order. Stop and ask the human whenever a step says so.
 
-Antes: deixe o Claude Code ocioso (sem resposta em andamento) e saiba qual conta está logada hoje no computador.
+1. Install the CLI:
 
-1. Guarde a conta que está logada agora no slot (troque `maitha-a` pelo nome que quiser):
-   `cca vault import maitha-a --from slot --live`
-2. Faça o login independente de cada uma das outras contas. Abre o login do `claude` numa pasta temporária; entre no navegador com a conta certa:
-   `cca vault login maitha-b --live`
-   `cca vault login pessoal --live`
-3. Marque a classe e grave a política:
-   `cca accounts set-class pessoal personal`
-   `cca policy init`
-4. Confira: `cca vault list` e `cca status --live`. A conta ativa no slot e as guardadas devem aparecer certas.
-5. Ensaio, sem tocar em nada: `cca swap maitha-b --dry-run`
-6. Troca ao vivo, a primeira vez com você olhando:
-   `cca swap maitha-b --live` (digite `confirmo`), depois `claude auth status` para ver a conta nova, e `cca swap --undo --live` para voltar.
-7. Rotina do dia a dia: `cca auto` para ver o que ele sugere e `cca auto --apply --live` quando concordar.
+   ```sh
+   git clone https://github.com/<owner>/claude-code-account-switcher.git
+   cd claude-code-account-switcher
+   pnpm install --frozen-lockfile
+   pnpm build
+   npm link
+   cca --help
+   ```
 
-## Antes de confiar cegamente
+2. Install the skill so future sessions know how to operate `cca`:
 
-Estes pontos só um uso real confirma, e o passo a passo acima já os exercita: o `vault login` gravar a credencial na pasta temporária que o `cca` espera, a troca no Keychain real (a próxima requisição pode levar até 30 s para enxergar a conta nova) e o painel do VS Code acompanhar a troca. Se algum falhar, `cca swap --undo --live` e o diário (`cca swap-log`) mostram o que aconteceu.
+   ```sh
+   mkdir -p ~/.claude/skills && cp -R skills/claude-accounts ~/.claude/skills/
+   ```
 
-## Para desenvolver
+3. Register the accounts. The login happens in the human's browser: run the command, tell the human which account to sign in with, and wait. The human types the confirmation word where the prompt asks for it. Use ids the human chooses.
 
-`pnpm install`, `pnpm check` (lint, tipos e testes). Os testes só usam pastas temporárias e o cofre de arquivo (`CCA_KEYCHAIN_BACKEND=file`); nada toca o Keychain nem as pastas reais.
+   ```sh
+   cca vault import <id-of-logged-in-account> --from slot --live
+   cca vault login <id> --live            # once per additional account
+   cca accounts set-class <id> work       # or: personal
+   cca policy init
+   ```
 
-### Troca imediata quando o limite aparece
+   These commands refuse to run without an interactive terminal; ask the human to run them in theirs if needed.
+   For auto-swap, each parked account also needs a measurement folder (Quick start, step 4): run `CLAUDE_CONFIG_DIR=<folder> claude auth login` for the human to sign in, then `cca discover --folder <folder> --save`.
 
-Além da rodada de 5 em 5 minutos, o Claude Code chama `scripts/on-limit-hook.sh` (hook `StopFailure` em
-`~/.claude/settings.json`) sempre que uma resposta falha, por exemplo ao bater o limite de uso. O script volta na
-hora e, em segundo plano, roda `cca auto --apply --unattended --fresh`, que mede de novo sem usar o cache. A regra é a
-mesma da rodada agendada: só troca se a conta ativa passou do limiar ou está bloqueada. Para desligar, remova esse
-hook do `settings.json`.
+4. Rehearse, never swap alone:
+
+   ```sh
+   cca swap <id> --dry-run
+   ```
+
+5. Enable unattended swapping only if the human asks for it, then schedule it:
+
+   ```sh
+   cca auto enable --authorized-by "<who asked, where>"
+   cca auto install-schedule
+   cca guard install-schedule
+   ```
+
+6. Verify:
+
+   ```sh
+   cca status
+   cca auto config
+   cca guard status
+   pnpm check          # inside the repository: lint, typecheck, tests
+   ```
+
+**NEVER do:**
+
+- Put a secret (token, password, refresh token, credential JSON, full email) in chat, logs, notes, commits or arguments.
+- Run a real swap (`cca swap`, `cca auto --apply`) without the human present, and never add `--live` yourself to get past a refusal.
+- Edit the Keychain items or `~/.claude.json` by hand, or with `security` directly.
+- Copy credential files or Keychain items between accounts (it leaves one token alive in two places). Use `cca vault login`.
+- Run `--live` commands from tests, scripts or scheduled jobs you create. Tests use a temporary `CCA_HOME` and `CCA_KEYCHAIN_BACKEND=file`.
+- Run `cca guard resume` to silence a pause before you understand what changed.
+- Push, publish or open pull requests unless the human asks.
+
+## Contributing
+
+Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) and the engineering rules in [docs/SPEC.md](docs/SPEC.md). Commits follow [Conventional Commits](https://www.conventionalcommits.org). Run `pnpm check` before you open a pull request. Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## License
+
+[MIT](LICENSE)
