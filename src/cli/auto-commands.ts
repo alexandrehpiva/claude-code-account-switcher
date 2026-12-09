@@ -772,7 +772,7 @@ function describeConfig(config: AutoConfig): string {
     `Preferred class: ${config.preferClass}; goes back to it with ${config.returnMarginPercent}% headroom below the threshold`,
     `Notification: ${
       config.notify === null
-        ? "WhatsApp Agent Assistant (auto-detected), fallback terminal/log"
+        ? "WhatsApp Agent Assistant when it is installed, fallback terminal/log"
         : `custom command ${config.notify.command.join(" ")}`
     }`,
     `Near reset: 5 h window within ${config.nearResetFiveHourMinutes} min (default ${DEFAULT_NEAR_RESET_FIVE_HOUR_MINUTES}) or week within ${config.nearResetWeekHours} h (default ${DEFAULT_NEAR_RESET_WEEK_HOURS}); the active account stays until ${config.nearResetCeilingPercent}% (default ${DEFAULT_NEAR_RESET_CEILING_PERCENT}%)`,

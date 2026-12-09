@@ -234,34 +234,6 @@ A notification is sent (once, through the same notifier as the other notices; a 
 
 All parameters live in `auto.json` with defaults; `cca auto enable` changes them, and an omitted option keeps the current value.
 
-| Option of `cca auto enable`  | Field                       | Default | Purpose                                                                                     |
-| ---------------------------- | --------------------------- | ------- | ------------------------------------------------------------------------------------------- |
-| `--threshold`                | `thresholdPercent`          | 90      | Leave here when the reset is far                                                            |
-| `--near-reset-5h-min`        | `nearResetFiveHourMinutes`  | 45      | A 5 hour reset within this many minutes counts as near                                      |
-| `--near-reset-week-h`        | `nearResetWeekHours`        | 12      | A weekly reset within this many hours counts as near                                        |
-| `--near-reset-ceiling`       | `nearResetCeilingPercent`   | 98      | How far to go with a near reset                                                             |
-| `--min-candidate-slack`      | `minCandidateSlackPercent`  | 5       | Minimum headroom of a destination                                                           |
-| `--projection-horizon-min`   | `projectionHorizonMinutes`  | 10      | Horizon of the projection                                                                   |
-| `--projection-lookback-min`  | `projectionLookbackMinutes` | 30      | History used for the pace                                                                   |
-| `--harvest-week-h`           | `harvestWeekHours`          | 12      | Another account's weekly reset counts as soon                                               |
-| `--harvest-min-slack`        | `harvestMinSlackPercent`    | 5       | Minimum leftover worth two swaps                                                            |
-| `--ceiling`                  | `ceilingPercent`            | 97      | Any window at or above this leaves at once, skipping the minimum interval                   |
-| `--safety-margin`            | `safetyMarginPercent`       | 3       | The projection leaves at 100 minus this margin inside the horizon                           |
-| `--projection-short-min`     | `projectionShortMinutes`    | 5       | Window of the short-term rate                                                               |
-| `--projection-safety-factor` | `projectionSafetyFactor`    | 1.25    | Multiplier on the measured rate (minimum 1)                                                 |
-| `--check-min-seconds`        | `checkMinSeconds`           | 30      | Shortest wait between checks (near an exit or rising fast)                                  |
-| `--check-max-seconds`        | `checkMaxSeconds`           | 300     | Longest wait between checks (idle)                                                          |
-| `--min-measure-seconds`      | `minMeasureSeconds`         | 30      | Minimum time between two real measurements                                                  |
-| `--swap-persist-min`         | `swapPersistMinutes`        | 5       | An urgent swap retries for this long (minutes); 0 turns persistence off                     |
-| `--swap-retry-initial-ms`    | `swapRetryInitialMs`        | 2000    | First wait between attempts of a persistent swap                                            |
-| `--swap-retry-max-ms`        | `swapRetryMaxMs`            | 5000    | Longest wait between attempts (the wait grows by half each time)                            |
-| `--urgent-recent-write-ms`   | `urgentRecentWriteMs`       | 2000    | Recent-write window of an urgent swap (the strict window is 10 s)                           |
-| `--run-lock-wait-seconds`    | `runLockWaitSeconds`        | 30      | How long a run that lost the run lock waits for the holder                                  |
-| `--swap-slow-notify-seconds` | `swapSlowNotifySeconds`     | 30      | An urgent swap this slow is mentioned in the notification                                   |
-|                              | `minMinutesBetweenSwaps`    | 30      | Minimum interval between swaps; edit the file to change it                                  |
-|                              | `preferClass`               | `work`  | Preferred class; edit the file to change it                                                 |
-|                              | `returnMarginPercent`       | 20      | Margin below the threshold for returning to the preferred class; edit the file to change it |
-
 | Option of `cca auto enable`  | Field                       | Default | Purpose                                                                                                                                                          |
 | ---------------------------- | --------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--threshold`                | `thresholdPercent`          | 90      | Leave here when the reset is far                                                                                                                                 |
@@ -280,6 +252,12 @@ All parameters live in `auto.json` with defaults; `cca auto enable` changes them
 | `--check-min-seconds`        | `checkMinSeconds`           | 30      | Shortest wait between checks (near an exit or rising fast)                                                                                                       |
 | `--check-max-seconds`        | `checkMaxSeconds`           | 300     | Longest wait between checks (idle)                                                                                                                               |
 | `--min-measure-seconds`      | `minMeasureSeconds`         | 30      | Minimum time between two real measurements                                                                                                                       |
+| `--swap-persist-min`         | `swapPersistMinutes`        | 5       | An urgent swap retries for this long (minutes); 0 turns persistence off                                                                                          |
+| `--swap-retry-initial-ms`    | `swapRetryInitialMs`        | 2000    | First wait between attempts of a persistent swap                                                                                                                 |
+| `--swap-retry-max-ms`        | `swapRetryMaxMs`            | 5000    | Longest wait between attempts (the wait grows by half each time)                                                                                                 |
+| `--urgent-recent-write-ms`   | `urgentRecentWriteMs`       | 2000    | Recent-write window of an urgent swap (the strict window is 10 s)                                                                                                |
+| `--run-lock-wait-seconds`    | `runLockWaitSeconds`        | 30      | How long a run that lost the run lock waits for the holder                                                                                                       |
+| `--swap-slow-notify-seconds` | `swapSlowNotifySeconds`     | 30      | An urgent swap this slow is mentioned in the notification                                                                                                        |
 |                              | `minRunwayMinutes`          | 15      | A destination that would last fewer minutes under the current load is passed over; edit the file to change it                                                    |
 |                              | `capacityWeights`           | `{}`    | Optional relative window size per account id (tokens per point of the 5 hour window); overrides the plan label and the learned ratio; edit the file to change it |
 |                              | `minMinutesBetweenSwaps`    | 30      | Minimum interval between swaps; edit the file to change it                                                                                                       |

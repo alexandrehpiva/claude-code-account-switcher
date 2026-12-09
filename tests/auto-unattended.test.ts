@@ -536,7 +536,7 @@ describe("unattended auto-swap: notification and secrets", () => {
     // Then
     expect(enabled).toBeInstanceOf(Error);
     expect(shown.out.join("\n")).toContain(
-      "Notification: WhatsApp Agent Assistant (auto-detected), fallback terminal/log",
+      "Notification: WhatsApp Agent Assistant when it is installed, fallback terminal/log",
     );
     expect(custom.out.join("\n")).toContain("Notification: custom command my-notifier --stdin");
   });

@@ -35,7 +35,10 @@ pnpm test            # unit and integration tests (Vitest)
 pnpm test:coverage   # tests with coverage; thresholds are enforced
 pnpm build           # compile to dist/
 pnpm check           # all of the above
+pnpm smoke           # smoke test of the built package, in full isolation
 ```
+
+`pnpm smoke` (`scripts/smoke-test.sh`) builds the package, runs `npm pack`, installs the tarball in a temporary prefix and runs the installed `cca` with `HOME`, `CCA_HOME` and `CCA_USER_HOME` inside a temporary folder, `CCA_KEYCHAIN_BACKEND=file` and a `PATH` with no real `claude` or `wa`. It walks the whole command tree (`--help`), registers fictitious accounts, runs `status` and every `auto simulate` scenario, enables auto-swap, and then swaps an account at 95% while a background process keeps rewriting the default login, and fires ten simultaneous runs to check that exactly one swap commits. It never runs a schedule command and compares a read-only listing of your real `~/.claude-accounts` before and after. It needs network access to install the two runtime dependencies. Stop any scheduled `cca` job of your own while it runs (the real-state check would see its writes). `SMOKE_KEEP=1` keeps the temporary folder and `SMOKE_OUT_DIR=<dir>` chooses where the captured outputs go; `scripts/command-tree.sh <cli> [help-dir]` prints a CLI's recursive command tree from `--help` alone.
 
 The Git hooks run Biome and the type check before each commit and the tests before each push. Do not bypass them with `--no-verify`.
 

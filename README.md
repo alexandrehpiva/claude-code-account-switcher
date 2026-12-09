@@ -179,7 +179,7 @@ The goal is to swap before the limit is hit, not after:
 
 Each of these has a flag on `cca auto enable` (`--ceiling`, `--safety-margin`, `--projection-safety-factor`, `--check-min-seconds`, `--check-max-seconds`, and more) and is shown by `cca auto config`. The formulas, defaults and examples are in [docs/SMART-SWAP.md](docs/SMART-SWAP.md).
 
-Each run syncs with the default login, measures usage, decides, and swaps if needed. A swap is refused while something wrote to the default login in the last 10 seconds (a running Claude Code may be renewing its token); the run retries up to 4 times, 15 seconds apart.
+Each run syncs with the default login, measures usage, decides, and swaps if needed. A manual or non-urgent swap is refused while something wrote to the default login in the last 10 seconds (a running Claude Code may be renewing its token); the run retries up to 4 times, 15 seconds apart. An urgent swap (the account is blocked, at the ceiling, projected to run out or at the threshold) uses a 2 second window and keeps retrying with a short backoff for up to 5 minutes, and only one process delivers a swap at a time (see [docs/SMART-SWAP.md](docs/SMART-SWAP.md), section 9).
 
 To react the moment a limit is hit, add a Claude Code `StopFailure` hook that runs [scripts/on-limit-hook.sh](scripts/on-limit-hook.sh) (it launches `cca auto --apply --unattended --limit-hit` in the background; that run measures fresh and ignores both the wait for the next check and the minimum interval between swaps):
 
@@ -260,7 +260,7 @@ The threat model and every invariant are in [docs/SECURITY-MODEL.md](docs/SECURI
 
 Full guide: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md). The most common cases:
 
-1. **Swap refused: "recent write to the slot".** A Claude Code process renewed its token seconds ago. Wait ten seconds and run again (auto-swap retries on its own).
+1. **Swap refused: "recent write to the slot".** A Claude Code process renewed its token seconds ago. Wait a few seconds and run again (auto-swap retries on its own, and keeps retrying an urgent swap for up to 5 minutes).
 2. **Auto-swap does nothing and says it is paused by the guard.** A new Claude Code version failed the checks. Run `cca guard status`, read the reason, then see the guide before `cca guard resume`.
 3. **"The account is not in the vault".** Store it first with `cca vault import <id> --from slot --live` (if it is the logged-in account) or `cca vault login <id> --live`.
 4. **The schedule does not run.** Run `pnpm build` (the job uses `dist/`), then `cca auto install-schedule` again and check `~/.claude-accounts/auto.log`.
@@ -334,7 +334,7 @@ Follow these steps in order. Stop and ask the human whenever a step says so.
 
 ## Contributing
 
-Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) and the engineering rules in [docs/SPEC.md](docs/SPEC.md). Commits follow [Conventional Commits](https://www.conventionalcommits.org). Run `pnpm check` before you open a pull request. Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) and the engineering rules in [docs/SPEC.md](docs/SPEC.md). Commits follow [Conventional Commits](https://www.conventionalcommits.org). Run `pnpm check` before you open a pull request. `pnpm smoke` builds, packs and installs the package in a temporary folder and exercises the installed `cca` in full isolation (temporary home, file keychain, no real accounts). Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## License
 
