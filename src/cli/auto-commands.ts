@@ -27,7 +27,9 @@ import {
   defaultAutoConfig,
   isUnattendedAllowed,
 } from "../auto/auto-config.js";
+import { AutoStateStore } from "../auto/auto-state.js";
 import { type CommandRunner, realCommandRunner } from "../auto/command-runner.js";
+import { describeTickStatus, gapLine, recordTick, tickStatus } from "../auto/heartbeat.js";
 import { trimLogFile } from "../auto/log-retention.js";
 import { SCENARIO_NAMES, type ScenarioName } from "../auto/scenarios.js";
 import {
@@ -503,6 +505,15 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
     };
     // launchd never rotates the redirected log: the scheduled run keeps it bounded.
     if (options.scheduled === true) await trimLogFile(paths.autoLogFile);
+    if (options.scheduled === true) {
+      // Heartbeat: every tick, due or not, so a silent stretch leaves a trace (event and log line).
+      try {
+        const gap = await recordTick(paths, due.config, clock.now());
+        if (gap !== null) stamp(gapLine(gap));
+      } catch {
+        // The heartbeat is a diagnostic aid: failing to write it must never stop a swap.
+      }
+    }
     if (options.scheduled === true && !forced && !(await isCheckDue(due))) {
       if (options.json === true) io.out(JSON.stringify({ version: 1, skipped: true }, null, JSON_INDENT));
       return;
@@ -629,6 +640,47 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
         io.out("To remove the schedule: cca auto uninstall-schedule");
       } catch (error) {
         io.err(error instanceof UserFacingError ? error.message : "could not read auto.json");
+        setExitCode(2);
+      }
+    });
+
+  auto
+    .command("status")
+    .description(
+      "Shows whether the scheduled monitor is alive: the last tick, the next check and the last measurement.",
+    )
+    .option("--json", "stable JSON output")
+    .action(async (options: { json?: boolean }) => {
+      try {
+        const { paths } = runtime.context();
+        const config = (await configStore().load()) ?? defaultAutoConfig();
+        const state = await new AutoStateStore(paths.autoStateFile).load();
+        const now = clock.now();
+        const tick = tickStatus(state.lastTickAt, config, now);
+        if (options.json === true) {
+          io.out(
+            JSON.stringify(
+              {
+                version: 1,
+                lastTickAt: state.lastTickAt,
+                sinceTickSeconds: tick.sinceTickSeconds,
+                silentLimitSeconds: tick.limitSeconds,
+                silent: tick.silent,
+                nextCheckAt: state.nextCheckAt,
+                lastMeasuredAt: state.lastMeasuredAt,
+              },
+              null,
+              JSON_INDENT,
+            ),
+          );
+          return;
+        }
+        io.out(`Auto-swap: ${config.enabled && config.unattended ? "on" : "off"}.`);
+        for (const line of describeTickStatus(tick)) io.out(line);
+        io.out(`Next check: ${state.nextCheckAt ?? "not recorded"}.`);
+        io.out(`Last real measurement: ${state.lastMeasuredAt ?? "not recorded"}.`);
+      } catch (error) {
+        io.err(error instanceof UserFacingError ? error.message : "could not read the auto state");
         setExitCode(2);
       }
     });
