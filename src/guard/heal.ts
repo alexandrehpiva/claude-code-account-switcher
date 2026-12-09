@@ -128,7 +128,7 @@ WHAT TO DO (in this order)
 LIMITS (always apply)
 - NEVER run a real swap (cca swap, cca auto --apply), a login, or touch the real Keychain, ~/.claude.json, ~/.claude or ~/.claude-accounts beyond what cca itself does in the commands above. Labs use fictional accounts.
 - NEVER push, never touch other repositories, never ask for a secret, never write a secret to a log, commit or text.
-- Conventional Commits in English, ending with the line: Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+- Conventional Commits in English, with no tool signature and no Co-Authored-By trailer.
 - Code and text in English. No regex or word lists to interpret natural language.
 - Tools allowed for you: ${HEAL_ALLOWED_TOOLS.join(", ")}. Denied: ${HEAL_DENIED_TOOLS.join(", ")}. Nothing else.
 
