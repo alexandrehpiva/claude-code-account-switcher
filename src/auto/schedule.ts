@@ -3,8 +3,13 @@ import { basename, dirname, join } from "node:path";
 import type { CommandRunner } from "./command-runner.js";
 
 export const LAUNCH_AGENT_LABEL = "com.claude-accounts.auto";
-export const DEFAULT_INTERVAL_SECONDS = 300;
-export const MIN_INTERVAL_SECONDS = 60;
+/**
+ * launchd fires the job at this fixed interval; each run reads `nextCheckAt` from `auto-state.json` and either
+ * measures or exits at once, so the real check interval adapts between `checkMinSeconds` and `checkMaxSeconds`
+ * but never goes below this tick.
+ */
+export const DEFAULT_INTERVAL_SECONDS = 60;
+export const MIN_INTERVAL_SECONDS = 30;
 export const BASE_PATH_DIRS: readonly string[] = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
 const PLIST_MODE = 0o644;
 
@@ -35,7 +40,7 @@ export function buildPlist(input: PlistInput): string {
   const environmentXml = Object.entries(environment)
     .map(([key, value]) => `    <key>${escapeXml(key)}</key>\n    <string>${escapeXml(value)}</string>`)
     .join("\n");
-  const args = [input.nodePath, input.mainScript, "auto", "--apply", "--unattended"]
+  const args = [input.nodePath, input.mainScript, "auto", "--apply", "--unattended", "--scheduled"]
     .map((arg) => `    <string>${escapeXml(arg)}</string>`)
     .join("\n");
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -145,7 +150,7 @@ export async function installSchedule(
     };
   }
   messages.push(
-    `Scheduled: every ${options.intervalSeconds} s cca runs "auto --apply --unattended" (${context.plistFile}). Log in ${context.logFile}.`,
+    `Scheduled: every ${options.intervalSeconds} s cca runs "auto --apply --unattended --scheduled"; each run measures only when the adaptive check interval says it is due (${context.plistFile}). Log in ${context.logFile}.`,
   );
   return { ok: true, messages };
 }

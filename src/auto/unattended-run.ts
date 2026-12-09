@@ -6,6 +6,7 @@ import { AccountSource } from "../integration/account-source.js";
 import { type CcaEvent, EventLog, EventType } from "../integration/events.js";
 import { isAnthropicMeasurable } from "../integration/slot-model.js";
 import { createDefaultMeter } from "../meter/default-meter.js";
+import { MeterOrigin } from "../meter/usage-meter.js";
 import type { ProcessRunner } from "../meter/usage-source.js";
 import { createNotifier } from "../notify/create-notifier.js";
 import { type ExecutableResolver, type Notifier, NotifyChannel } from "../notify/notifier.js";
@@ -16,6 +17,7 @@ import { SwapRefusalCode } from "../swap/errors.js";
 import type { HotSwapper, SwapReport } from "../swap/swapper.js";
 import type { AutoConfig } from "./auto-config.js";
 import { type AutoState, AutoStateStore, nextHarvestState } from "./auto-state.js";
+import { type CheckInterval, checkIntervalAfter } from "./check-interval.js";
 import type { CommandRunner } from "./command-runner.js";
 import { noCandidateText, swapDoneText, swapFailedText, swapRefusedText } from "./messages.js";
 import { discoverOpenFolders } from "./open-folders.js";
@@ -47,6 +49,10 @@ export const realSleep: Sleep = (ms) => new Promise((resolve) => setTimeout(reso
 export interface UnattendedContext {
   /** true = measure again ignoring the cache (triggered by the Claude Code limit hook). */
   readonly fresh?: boolean;
+  /** Claude Code just reported a limit (the limit hook): measures fresh and any exit skips the minimum interval between swaps. */
+  readonly limitHit?: boolean;
+  /** A run of the schedule: it measures again (ignoring the cache) when the last real measurement is older than `minMeasureSeconds`. */
+  readonly scheduled?: boolean;
   readonly paths: CcaPaths;
   readonly config: AutoConfig;
   readonly swapper: HotSwapper;
@@ -75,6 +81,20 @@ export interface UnattendedResult {
   readonly journalId: string | null;
   /** Was the notification handled (sent or shown by the fallback)? null = there was nothing to notify. */
   readonly notified: boolean | null;
+  /** When the next scheduled run should measure, and why; null = not recorded (a run without `apply`). */
+  readonly nextCheck: { readonly at: string; readonly seconds: number; readonly reason: string } | null;
+}
+
+/** A scheduled run may start this much (ms) before `nextCheckAt`: launchd ticks do not land on the exact second. */
+export const CHECK_SLACK_MS = 10_000;
+
+/**
+ * Is a scheduled run due? The run measures only from `nextCheckAt` on (see `checkIntervalAfter`); the ticks before
+ * it exit at once without measuring, deciding or logging. No recorded time = due.
+ */
+export async function isCheckDue(paths: CcaPaths, clock: ClockPort): Promise<boolean> {
+  const { nextCheckAt } = await new AutoStateStore(paths.autoStateFile).load();
+  return nextCheckAt === null || clock.now().getTime() >= Date.parse(nextCheckAt) - CHECK_SLACK_MS;
 }
 
 /**
@@ -88,6 +108,31 @@ export interface UnattendedResult {
  * clears the record.
  */
 export async function runUnattendedCycle(context: UnattendedContext): Promise<UnattendedResult> {
+  const result = await runCycle(context);
+  if (!context.apply) return { ...result, nextCheck: null };
+  return { ...result, nextCheck: await recordNextCheck(context, result) };
+}
+
+type CycleResult = Omit<UnattendedResult, "nextCheck">;
+
+/** Decides when the next scheduled run should measure and writes it to `auto-state.json`. */
+async function recordNextCheck(
+  context: UnattendedContext,
+  result: CycleResult,
+): Promise<CheckInterval & { at: string }> {
+  const { paths, config, clock } = context;
+  const swapAttempted = result.outcome !== null;
+  const interval: CheckInterval = swapAttempted
+    ? // After a swap, or a refused or failed attempt: confirm the new situation soon.
+      { seconds: config.checkMinSeconds, reason: "urgent" }
+    : checkIntervalAfter(result.decision, config);
+  const at = new Date(clock.now().getTime() + interval.seconds * MS_PER_SECOND).toISOString();
+  const store = new AutoStateStore(paths.autoStateFile);
+  await store.save({ ...(await store.load()), nextCheckAt: at });
+  return { ...interval, at };
+}
+
+async function runCycle(context: UnattendedContext): Promise<CycleResult> {
   const { paths, config, clock, log } = context;
   const events = new EventLog(paths.eventsFile);
   const stateStore = new AutoStateStore(paths.autoStateFile);
@@ -107,10 +152,18 @@ export async function runUnattendedCycle(context: UnattendedContext): Promise<Un
     commandApplies: (account) => !blocked.has(account.id),
   });
   const measurable = snapshot.views.filter(isAnthropicMeasurable).map((view) => view.account);
-  const readings = await meter.measure(measurable, { live: true, fresh: context.fresh === true });
+  let state = await stateStore.load();
+  const before = clock.now();
+  // A scheduled run measures for real (the 5 min cache would make a short interval pointless), but never twice
+  // within `minMeasureSeconds`; a limit report or `--fresh` always measures.
+  const staleEnough =
+    state.lastMeasuredAt === null ||
+    before.getTime() - Date.parse(state.lastMeasuredAt) >= config.minMeasureSeconds * MS_PER_SECOND;
+  const fresh =
+    context.fresh === true || context.limitHit === true || (context.scheduled === true && staleEnough);
+  const readings = await meter.measure(measurable, { live: true, fresh });
   const open = await discoverOpenFolders(context.commands);
   const { policy } = await new PolicyStore(paths.policyFile).load();
-  let state = await stateStore.load();
   // Writes only what changed; the in-memory state follows, so later `save` calls in the run start from it.
   const save = async (patch: Partial<AutoState>): Promise<void> => {
     const next = { ...state, ...patch };
@@ -120,6 +173,9 @@ export async function runUnattendedCycle(context: UnattendedContext): Promise<Un
   };
   const history = new UsageHistoryStore(paths.usageHistoryFile);
   const now = clock.now();
+  if (context.apply && readings.some((reading) => reading.origin === MeterOrigin.Source)) {
+    await save({ lastMeasuredAt: now.toISOString() });
+  }
 
   const decision = decideUnattended({
     config,
@@ -136,11 +192,12 @@ export async function runUnattendedCycle(context: UnattendedContext): Promise<Un
     timeZone: context.timeZone,
     history: await history.load(),
     harvest: state.harvest,
+    limitHit: context.limitHit === true,
   });
   if (context.apply) {
     try {
       await history.record(
-        readings.map((reading) => reading.sample),
+        readings.filter((reading) => reading.measured).map((reading) => reading.sample),
         now,
       );
     } catch {

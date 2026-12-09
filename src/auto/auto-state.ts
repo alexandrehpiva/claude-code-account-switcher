@@ -30,6 +30,10 @@ const autoStateSchema = z.strictObject({
     })
     .nullable()
     .default(null),
+  /** Earliest time the next scheduled run should measure; the runs before it exit at once. null = no wait. */
+  nextCheckAt: z.iso.datetime({ offset: true }).nullable().default(null),
+  /** When usage was last really measured (not read from the cache). */
+  lastMeasuredAt: z.iso.datetime({ offset: true }).nullable().default(null),
 });
 export type AutoState = z.infer<typeof autoStateSchema>;
 /** What can be saved: the newer fields are optional (default to null), as in the older file. */
@@ -43,6 +47,8 @@ export function emptyAutoState(): AutoState {
     failureKey: null,
     harvest: null,
     refusal: null,
+    nextCheckAt: null,
+    lastMeasuredAt: null,
   };
 }
 

@@ -5,14 +5,21 @@ import { type Command, Option } from "commander";
 import {
   type AutoConfig,
   AutoConfigStore,
+  DEFAULT_CEILING_PERCENT,
+  DEFAULT_CHECK_MAX_SECONDS,
+  DEFAULT_CHECK_MIN_SECONDS,
   DEFAULT_HARVEST_MIN_SLACK_PERCENT,
   DEFAULT_HARVEST_WEEK_HOURS,
   DEFAULT_MIN_CANDIDATE_SLACK_PERCENT,
+  DEFAULT_MIN_MEASURE_SECONDS,
   DEFAULT_NEAR_RESET_CEILING_PERCENT,
   DEFAULT_NEAR_RESET_FIVE_HOUR_MINUTES,
   DEFAULT_NEAR_RESET_WEEK_HOURS,
   DEFAULT_PROJECTION_HORIZON_MINUTES,
   DEFAULT_PROJECTION_LOOKBACK_MINUTES,
+  DEFAULT_PROJECTION_SAFETY_FACTOR,
+  DEFAULT_PROJECTION_SHORT_MINUTES,
+  DEFAULT_SAFETY_MARGIN_PERCENT,
   DEFAULT_THRESHOLD_PERCENT,
   defaultAutoConfig,
   isUnattendedAllowed,
@@ -28,7 +35,7 @@ import {
   uninstallSchedule,
 } from "../auto/schedule.js";
 import { formatSimulation, simulateUnattended, simulationJson } from "../auto/simulate.js";
-import { runUnattendedCycle, type Sleep } from "../auto/unattended-run.js";
+import { isCheckDue, runUnattendedCycle, type Sleep } from "../auto/unattended-run.js";
 import { resolvePaths, searchPathOf } from "../core/paths.js";
 import { systemClock } from "../core/types.js";
 import { AccountSource } from "../integration/account-source.js";
@@ -94,7 +101,14 @@ interface SmartSwapParameter {
     | "projectionHorizonMinutes"
     | "projectionLookbackMinutes"
     | "harvestWeekHours"
-    | "harvestMinSlackPercent";
+    | "harvestMinSlackPercent"
+    | "ceilingPercent"
+    | "safetyMarginPercent"
+    | "projectionShortMinutes"
+    | "projectionSafetyFactor"
+    | "checkMinSeconds"
+    | "checkMaxSeconds"
+    | "minMeasureSeconds";
   readonly min: number;
   /** null = no ceiling (minutes and hours). */
   readonly max: number | null;
@@ -160,6 +174,57 @@ const SMART_SWAP_PARAMETERS: readonly SmartSwapParameter[] = [
     min: 0,
     max: MAX_PERCENT,
   },
+  {
+    flag: "--ceiling <percent>",
+    description:
+      "any window of the active account at or above this (in %) is an immediate exit, whatever the threshold",
+    key: "ceilingPercent",
+    min: 1,
+    max: MAX_PERCENT,
+  },
+  {
+    flag: "--safety-margin <percent>",
+    description: "the projection leaves when it reaches 100 minus this margin (in %) inside the horizon",
+    key: "safetyMarginPercent",
+    min: 0,
+    max: MAX_PERCENT,
+  },
+  {
+    flag: "--projection-short-min <minutes>",
+    description: "recent window (min) whose usage slope counts as the short-term rate",
+    key: "projectionShortMinutes",
+    min: 0,
+    max: null,
+  },
+  {
+    flag: "--projection-safety-factor <factor>",
+    description:
+      "multiplier on the measured usage rate, for agents that start between measurements (1 = none)",
+    key: "projectionSafetyFactor",
+    min: 1,
+    max: null,
+  },
+  {
+    flag: "--check-min-seconds <seconds>",
+    description: "shortest wait between checks while usage is high or near an exit",
+    key: "checkMinSeconds",
+    min: 5,
+    max: null,
+  },
+  {
+    flag: "--check-max-seconds <seconds>",
+    description: "longest wait between checks while the account is idle",
+    key: "checkMaxSeconds",
+    min: 5,
+    max: null,
+  },
+  {
+    flag: "--min-measure-seconds <seconds>",
+    description: "minimum time between two real measurements (a due check closer than this reuses the cache)",
+    key: "minMeasureSeconds",
+    min: 0,
+    max: null,
+  },
 ];
 
 interface AutoOptions extends LiveFlags {
@@ -170,6 +235,8 @@ interface AutoOptions extends LiveFlags {
   apply?: boolean;
   unattended?: boolean;
   fresh?: boolean;
+  limitHit?: boolean;
+  scheduled?: boolean;
   json?: boolean;
   recentWindowMs?: string;
 }
@@ -215,7 +282,15 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       "--unattended",
       "unattended auto-swap rule (auto.json); with --apply it only applies if `cca auto enable` was run",
     )
-    .option("--fresh", "measure again ignoring the 5 min cache (used by the limit hook)")
+    .option("--fresh", "measure again ignoring the 5 min cache")
+    .option(
+      "--limit-hit",
+      "Claude Code just reported a limit (used by the limit hook): measures fresh and any exit skips the minimum interval between swaps",
+    )
+    .option(
+      "--scheduled",
+      "run of the launchd schedule: exits at once until the adaptive check interval is due",
+    )
     .option("--json", "stable JSON output")
     .action(async (options: AutoOptions) => {
       if (options.unattended === true) {
@@ -347,6 +422,11 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       return;
     }
     const stamp = (line: string): void => io.out(`[${clock.now().toISOString()}] ${line}`);
+    const forced = options.fresh === true || options.limitHit === true;
+    if (options.scheduled === true && !forced && !(await isCheckDue(paths, clock))) {
+      if (options.json === true) io.out(JSON.stringify({ version: 1, skipped: true }, null, JSON_INDENT));
+      return;
+    }
     const result = await runUnattendedCycle({
       paths,
       config: config ?? defaultAutoConfig(),
@@ -362,6 +442,8 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       ...(deps.sleep === undefined ? {} : { sleep: deps.sleep }),
       apply,
       fresh: options.fresh === true,
+      limitHit: options.limitHit === true,
+      scheduled: options.scheduled === true,
       log: stamp,
     });
     if (options.json === true) {
@@ -424,6 +506,12 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
         return;
       }
       smart[parameter.key] = value;
+    }
+    const merged = { ...current, ...smart };
+    if (merged.checkMinSeconds > merged.checkMaxSeconds) {
+      io.err("--check-min-seconds must not be greater than --check-max-seconds");
+      setExitCode(2);
+      return;
     }
     const next: AutoConfig = {
       ...current,
@@ -539,8 +627,14 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
 
   auto
     .command("install-schedule")
-    .description("Schedules auto-swap in launchd (every --every seconds) and loads the schedule.")
-    .option("--every <seconds>", "interval between runs", String(DEFAULT_INTERVAL_SECONDS))
+    .description(
+      "Schedules auto-swap in launchd (a run every --every seconds; each one measures only when the adaptive check interval is due) and loads the schedule.",
+    )
+    .option(
+      "--every <seconds>",
+      "launchd tick between runs; the shortest possible check interval",
+      String(DEFAULT_INTERVAL_SECONDS),
+    )
     .action(async (options: { every: string }) => {
       const seconds = Number(options.every);
       if (!Number.isInteger(seconds) || seconds < MIN_INTERVAL_SECONDS) {
@@ -597,7 +691,10 @@ function describeConfig(config: AutoConfig): string {
     }`,
     `Near reset: 5 h window within ${config.nearResetFiveHourMinutes} min (default ${DEFAULT_NEAR_RESET_FIVE_HOUR_MINUTES}) or week within ${config.nearResetWeekHours} h (default ${DEFAULT_NEAR_RESET_WEEK_HOURS}); the active account stays until ${config.nearResetCeilingPercent}% (default ${DEFAULT_NEAR_RESET_CEILING_PERCENT}%)`,
     `Minimum headroom of a destination account: ${config.minCandidateSlackPercent}% (default ${DEFAULT_MIN_CANDIDATE_SLACK_PERCENT}%)`,
-    `Usage projection: horizon of ${config.projectionHorizonMinutes} min (default ${DEFAULT_PROJECTION_HORIZON_MINUTES}), history of ${config.projectionLookbackMinutes} min (default ${DEFAULT_PROJECTION_LOOKBACK_MINUTES})`,
+    `Usage projection: horizon of ${config.projectionHorizonMinutes} min (default ${DEFAULT_PROJECTION_HORIZON_MINUTES}), history of ${config.projectionLookbackMinutes} min (default ${DEFAULT_PROJECTION_LOOKBACK_MINUTES}), short window of ${config.projectionShortMinutes} min (default ${DEFAULT_PROJECTION_SHORT_MINUTES}), safety factor ${config.projectionSafetyFactor} (default ${DEFAULT_PROJECTION_SAFETY_FACTOR})`,
+    `Preventive exit: leaves when the projection reaches ${100 - config.safetyMarginPercent}% (safety margin ${config.safetyMarginPercent}%, default ${DEFAULT_SAFETY_MARGIN_PERCENT}%) inside the horizon`,
+    `Absolute ceiling: any window at or above ${config.ceilingPercent}% (default ${DEFAULT_CEILING_PERCENT}%) leaves at once, skipping the minimum interval between swaps`,
+    `Check interval: ${config.checkMinSeconds}-${config.checkMaxSeconds} s (default ${DEFAULT_CHECK_MIN_SECONDS}-${DEFAULT_CHECK_MAX_SECONDS}), at least ${config.minMeasureSeconds} s between real measurements (default ${DEFAULT_MIN_MEASURE_SECONDS})`,
     `Harvest: another account's week resetting within ${config.harvestWeekHours} h (default ${DEFAULT_HARVEST_WEEK_HOURS}) with at least ${config.harvestMinSlackPercent}% leftover (default ${DEFAULT_HARVEST_MIN_SLACK_PERCENT}%)`,
   ];
   return lines.join("\n");

@@ -8,7 +8,7 @@ import {
   pickDestination,
   planExit,
 } from "../auto/smart-swap.js";
-import { WorstWindow, worstUsage } from "../auto/unattended-decision.js";
+import { exitVerdict, UnattendedReason, WorstWindow, worstUsage } from "../auto/unattended-decision.js";
 import type { AccountId, ClockPort, Reservation, UsageSample } from "../core/types.js";
 import { DEFAULT_TIME_ZONE, formatInstant } from "../meter/time.js";
 import { blockState, effectivePercent } from "../meter/usage-math.js";
@@ -37,6 +37,8 @@ export const AutoReason = {
   ActiveBlocked: "active-blocked",
   /** Above the threshold, but the reset of the window holding the active account is near: stay on it until close to the limit. */
   StayNearReset: "stay-near-reset",
+  /** A window of the active account is at or above the absolute ceiling, though the threshold alone would not have left yet. */
+  ActiveAtCeiling: "active-at-ceiling",
 } as const;
 export type AutoReason = (typeof AutoReason)[keyof typeof AutoReason];
 
@@ -116,7 +118,8 @@ export function decideAuto(input: AutoInput): AutoDecision {
     };
   }
   const percent = Math.round(worst.percent);
-  const leaving = block.blocked || worst.percent >= plan.exitAtPercent;
+  const verdict = exitVerdict(plan, worst, block.blocked);
+  const leaving = verdict !== null;
   if (!leaving) {
     const stay = describeStay(plan, now, zone);
     const nearReset = worst.percent >= input.thresholdPercent;
@@ -129,9 +132,12 @@ export function decideAuto(input: AutoInput): AutoDecision {
         : `The active account (${input.activeAccountId}) is at ${percent}%, below the ${input.thresholdPercent}% threshold; ${stay}; keeping it.`,
     };
   }
+  const atCeiling = verdict?.reason === UnattendedReason.ExitCeiling;
   const why = block.blocked
     ? `is blocked${block.until ? ` until ${formatInstant(block.until, zone)}` : ""}`
-    : `reached ${percent}%; ${describeLeave(plan, now, zone)}`;
+    : atCeiling
+      ? `is at ${percent}%, at or above the ${Math.round(plan.ceilingPercent)}% ceiling`
+      : `reached ${percent}%; ${describeLeave(plan, now, zone)}`;
   const activeHash = activeView.account.accountHash;
   const heldBy = reservationHeldByOther(input, activeView, now);
   if (heldBy !== undefined && !block.blocked) {
@@ -189,7 +195,11 @@ export function decideAuto(input: AutoInput): AutoDecision {
     })),
   ];
   const chosen = pickDestination(ranking, worst);
-  const reason = block.blocked ? AutoReason.ActiveBlocked : AutoReason.ActiveOverThreshold;
+  const reason = block.blocked
+    ? AutoReason.ActiveBlocked
+    : atCeiling
+      ? AutoReason.ActiveAtCeiling
+      : AutoReason.ActiveOverThreshold;
   if (chosen === undefined) {
     const keepsUntilLimit = responding.length > 0;
     return {
