@@ -40,6 +40,7 @@ export type SmartSwapParams = Pick<
   | "ceilingPercent"
   | "safetyMarginPercent"
   | "projectionShortMinutes"
+  | "projectionMinSpanMinutes"
   | "projectionSafetyFactor"
   | "minRunwayMinutes"
 >;

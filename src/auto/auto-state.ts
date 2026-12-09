@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { AccountId } from "../core/types.js";
-import { readJsonIfExists, writeJsonAtomic } from "../registry/atomic-file.js";
+import { readJsonIfExists, withFileLock, writeJsonAtomic } from "../registry/atomic-file.js";
 import { SwapOutcome } from "../swap/constants.js";
 import { type HarvestState, type UnattendedDecision, UnattendedReason } from "./unattended-decision.js";
 
@@ -34,6 +34,15 @@ const autoStateSchema = z.strictObject({
   nextCheckAt: z.iso.datetime({ offset: true }).nullable().default(null),
   /** When usage was last really measured (not read from the cache). */
   lastMeasuredAt: z.iso.datetime({ offset: true }).nullable().default(null),
+  /** The last `auto.decision` event written (action, reason, time): a repeated `keep` is not written again for a while. */
+  lastDecisionEvent: z
+    .strictObject({
+      action: z.string().min(1),
+      reason: z.string().min(1),
+      at: z.iso.datetime({ offset: true }),
+    })
+    .nullable()
+    .default(null),
 });
 export type AutoState = z.infer<typeof autoStateSchema>;
 /** What can be saved: the newer fields are optional (default to null), as in the older file. */
@@ -49,6 +58,7 @@ export function emptyAutoState(): AutoState {
     refusal: null,
     nextCheckAt: null,
     lastMeasuredAt: null,
+    lastDecisionEvent: null,
   };
 }
 
@@ -93,5 +103,20 @@ export class AutoStateStore {
 
   async save(state: AutoStateInput): Promise<void> {
     await writeJsonAtomic(this.file, autoStateSchema.parse(state));
+  }
+
+  /**
+   * Applies a patch to the latest state on disk, under the file lock, and returns the result. A run can last minutes
+   * (a persistent swap) while a scheduled tick and the limit hook write the same file, so a snapshot loaded at the
+   * start must never be written back whole: only the fields the caller changes are taken from it. A patch that
+   * changes nothing writes nothing.
+   */
+  async update(patch: Partial<AutoState>): Promise<AutoState> {
+    return withFileLock(this.file, async () => {
+      const latest = await this.load();
+      const next = { ...latest, ...patch };
+      if (JSON.stringify(next) !== JSON.stringify(latest)) await this.save(next);
+      return next;
+    });
   }
 }

@@ -320,7 +320,9 @@ describe("launchd schedule and parameters", () => {
     const text = config.out.join("\n");
     expect(text).toContain("Absolute ceiling: any window at or above 95% (default 97%)");
     expect(text).toContain("leaves when the projection reaches 95% (safety margin 5%, default 3%)");
-    expect(text).toContain("short window of 4 min (default 5), safety factor 1.5 (default 1.25)");
+    expect(text).toContain(
+      "short window of 4 min (default 5), minimum span of 2 min (default 2), safety factor 1.5 (default 1.25)",
+    );
     expect(text).toContain(
       "Check interval: 45-240 s (default 30-300), at least 20 s between real measurements (default 30)",
     );

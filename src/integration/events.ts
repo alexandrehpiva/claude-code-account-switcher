@@ -1,6 +1,18 @@
-import { appendFile, chmod, mkdir } from "node:fs/promises";
+import { appendFile, chmod, mkdir, rename, rm, stat } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { AccountId } from "../core/types.js";
+import { isNotFound, withFileLock } from "../registry/atomic-file.js";
+
+/** `events.jsonl` is rotated once it grows past this many bytes. */
+export const EVENTS_MAX_BYTES = 5 * 1024 * 1024;
+/** Rotated files kept next to the live one (`events.jsonl.1` newest ... `events.jsonl.N` oldest); older ones are deleted. */
+export const EVENTS_ROTATED_KEEP = 3;
+
+/** Size cap and number of rotated files; the defaults are the constants above. */
+export interface EventRetention {
+  readonly maxBytes?: number;
+  readonly keepRotated?: number;
+}
 
 /** Event types written to `events.jsonl`. External consumers (such as an assistant) read the file; there is no coupling with a daemon. */
 export const EventType = {
@@ -42,14 +54,59 @@ export interface CcaEvent {
   readonly channel?: string;
 }
 
-/** JSONL event file (one line per event), append-only, mode 0600. */
+/** JSONL event file (one line per event), append-only, mode 0600, rotated by size (see `EventRetention`). */
 export class EventLog {
-  constructor(private readonly file: string) {}
+  constructor(
+    private readonly file: string,
+    private readonly retention: EventRetention = {},
+  ) {}
 
   async append(event: CcaEvent): Promise<void> {
-    await mkdir(dirname(this.file), { recursive: true, mode: 0o700 });
-    await appendFile(this.file, `${JSON.stringify(event)}\n`, { mode: 0o600 });
-    await chmod(this.file, 0o600);
+    await appendEventLine(this.file, JSON.stringify(event), this.retention);
+  }
+}
+
+async function appendEventLine(file: string, line: string, retention: EventRetention): Promise<void> {
+  await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+  await rotateIfNeeded(file, retention);
+  await appendFile(file, `${line}\n`, { mode: 0o600 });
+  await chmod(file, 0o600);
+}
+
+/** Moves `events.jsonl` to `.1` (shifting `.1` to `.2` and so on, dropping the oldest) when it is over the cap. */
+async function rotateIfNeeded(file: string, retention: EventRetention): Promise<void> {
+  const maxBytes = retention.maxBytes ?? EVENTS_MAX_BYTES;
+  const keep = retention.keepRotated ?? EVENTS_ROTATED_KEEP;
+  if ((await sizeOf(file)) <= maxBytes) return;
+  await withFileLock(file, async () => {
+    // Another process may have rotated while this one waited for the lock.
+    if ((await sizeOf(file)) <= maxBytes) return;
+    if (keep <= 0) {
+      await rm(file, { force: true });
+      return;
+    }
+    await rm(`${file}.${keep}`, { force: true });
+    for (let index = keep - 1; index >= 1; index -= 1) {
+      await renameIfExists(`${file}.${index}`, `${file}.${index + 1}`);
+    }
+    await renameIfExists(file, `${file}.1`);
+  });
+}
+
+async function sizeOf(file: string): Promise<number> {
+  try {
+    return (await stat(file)).size;
+  } catch (error) {
+    if (isNotFound(error)) return 0;
+    throw error;
+  }
+}
+
+async function renameIfExists(from: string, to: string): Promise<void> {
+  try {
+    await rename(from, to);
+  } catch (error) {
+    if (!isNotFound(error)) throw error;
   }
 }
 
@@ -57,7 +114,7 @@ export class EventLog {
 export interface GuardEvent {
   readonly version: 1;
   readonly at: string; // ISO
-  /** `guard.check`, `guard.pause`, `guard.resume`, `guard.heal` ou `guard.notify`. */
+  /** `guard.check`, `guard.pause`, `guard.resume`, `guard.heal` or `guard.notify`. */
   readonly type: string;
   /** Short result (`ok`, `failed`, `paused`, `sent`...). */
   readonly action: string;
@@ -70,8 +127,10 @@ export interface GuardEvent {
   readonly channel?: string;
 }
 
-export async function appendGuardEvent(file: string, event: GuardEvent): Promise<void> {
-  await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-  await appendFile(file, `${JSON.stringify(event)}\n`, { mode: 0o600 });
-  await chmod(file, 0o600);
+export async function appendGuardEvent(
+  file: string,
+  event: GuardEvent,
+  retention: EventRetention = {},
+): Promise<void> {
+  await appendEventLine(file, JSON.stringify(event), retention);
 }

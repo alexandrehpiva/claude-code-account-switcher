@@ -13,6 +13,7 @@ export type ProjectionParams = Pick<
   | "projectionHorizonMinutes"
   | "projectionLookbackMinutes"
   | "projectionShortMinutes"
+  | "projectionMinSpanMinutes"
   | "projectionSafetyFactor"
   | "safetyMarginPercent"
 >;
@@ -27,11 +28,11 @@ interface Point {
 
 /** Rates in percentage points per minute; null = fewer than two points. */
 export interface WindowRates {
-  /** Slope over the points of the last `projectionShortMinutes`. */
+  /** Slope over the points of the last `projectionShortMinutes` (null when they span less than `projectionMinSpanMinutes`). */
   readonly short: number | null;
-  /** Slope over all points of the lookback. */
+  /** Slope over all points of the lookback (null when they span less than `projectionMinSpanMinutes`). */
   readonly long: number | null;
-  /** Highest rate between two consecutive points (bursts). */
+  /** Highest rate between two points at least `projectionMinSpanMinutes` apart (bursts). */
   readonly peak: number | null;
   /** Pessimistic rate: the largest of the three (floor 0), times `projectionSafetyFactor`. */
   readonly pessimistic: number | null;
@@ -108,21 +109,30 @@ function pointsOf(
   return points.sort((a, b) => a.at - b.at);
 }
 
-function slope(points: readonly Point[]): number | null {
+/** Slope between the first and the last point; null when there are fewer than two points or they are closer than `minSpanMs`. */
+function slope(points: readonly Point[], minSpanMs: number): number | null {
   const first = points[0];
   const last = points.at(-1);
   if (first === undefined || last === undefined || points.length < 2 || last.at <= first.at) return null;
+  if (last.at - first.at < minSpanMs) return null;
   return Math.max(0, (last.percent - first.percent) / ((last.at - first.at) / MS_PER_MINUTE));
 }
 
-function peakPair(points: readonly Point[]): number | null {
-  if (points.length < 2) return null;
-  let rate = 0;
-  for (let index = 1; index < points.length; index += 1) {
-    const previous = points[index - 1];
-    const next = points[index];
-    if (previous === undefined || next === undefined || next.at <= previous.at) continue;
-    rate = Math.max(rate, (next.percent - previous.percent) / ((next.at - previous.at) / MS_PER_MINUTE));
+/**
+ * Highest rate of a burst: each point against the latest earlier point at least `minSpanMs` before it. Two points
+ * closer than that never make a rate (one integer-percent tick 30 s apart would read as 120 pp/min).
+ * null = no pair far enough apart.
+ */
+function peakPair(points: readonly Point[], minSpanMs: number): number | null {
+  let rate: number | null = null;
+  for (const [index, next] of points.entries()) {
+    const previous = points
+      .slice(0, index)
+      .reverse()
+      .find((candidate) => next.at - candidate.at >= Math.max(minSpanMs, 1));
+    if (previous === undefined) continue;
+    const value = (next.percent - previous.percent) / ((next.at - previous.at) / MS_PER_MINUTE);
+    rate = Math.max(rate ?? 0, value);
   }
   return rate;
 }
@@ -131,12 +141,19 @@ function peakPair(points: readonly Point[]): number | null {
 export function ratesOf(
   points: readonly Point[],
   now: Date,
-  params: Pick<ProjectionParams, "projectionShortMinutes" | "projectionSafetyFactor">,
+  params: Pick<
+    ProjectionParams,
+    "projectionShortMinutes" | "projectionMinSpanMinutes" | "projectionSafetyFactor"
+  >,
 ): WindowRates {
+  const minSpanMs = params.projectionMinSpanMinutes * MS_PER_MINUTE;
   const shortSince = now.getTime() - params.projectionShortMinutes * MS_PER_MINUTE;
-  const short = slope(points.filter((point) => point.at >= shortSince));
-  const long = slope(points);
-  const peak = peakPair(points);
+  const short = slope(
+    points.filter((point) => point.at >= shortSince),
+    minSpanMs,
+  );
+  const long = slope(points, minSpanMs);
+  const peak = peakPair(points, minSpanMs);
   if (peak === null) return { short, long, peak, pessimistic: null };
   const base = Math.max(short ?? 0, long ?? 0, peak, 0);
   return { short, long, peak, pessimistic: base * params.projectionSafetyFactor };

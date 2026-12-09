@@ -4,7 +4,13 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { UsageSample } from "../src/core/types.js";
 import { RateLimitSource } from "../src/meter/rate-limit-source.js";
 import { StatuslineSource } from "../src/meter/statusline-source.js";
-import { formatInstant, isValidTimeZone, wallClockOf, wallClockToDate } from "../src/meter/time.js";
+import {
+  formatInstant,
+  isValidTimeZone,
+  wallClockOf,
+  wallClockToDate,
+  zoneLabel,
+} from "../src/meter/time.js";
 import { UsageCache } from "../src/meter/usage-cache.js";
 import {
   blockState,
@@ -137,9 +143,15 @@ describe("meter: time helpers", () => {
     ).toBe("2026-12-01T14:00:00.000Z");
   });
 
-  it("given an instant as Date or string, when formatting, then it prints year-month-day hour:minute in the zone (UTC default)", () => {
-    expect(formatInstant(NOW)).toBe("2026-12-07 15:00");
-    expect(formatInstant(NOW.toISOString(), "Asia/Tokyo")).toBe("2026-12-08 00:00");
+  it("given an instant as Date or string, when formatting, then it prints year-month-day hour:minute and the zone label (UTC default)", () => {
+    expect(formatInstant(NOW)).toBe("2026-12-07 15:00 UTC");
+    expect(formatInstant(NOW.toISOString(), "Asia/Tokyo")).toBe("2026-12-08 00:00 GMT+9");
+    expect(formatInstant(NOW, "America/Sao_Paulo")).toBe("2026-12-07 12:00 GMT-3");
+  });
+
+  it("given a zone, when asking for its label, then it is the short offset name for that instant", () => {
+    expect(zoneLabel(NOW, "UTC")).toBe("UTC");
+    expect(zoneLabel(NOW, "Europe/London")).toBe("GMT");
   });
 });
 

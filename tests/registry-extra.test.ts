@@ -391,16 +391,16 @@ describe("registry: status report rendering", () => {
     // Then
     expect(text).toContain("Claude Code accounts: 7 (6 real accounts)");
     expect(text).toContain("ok · Org · work · u***@example.com");
-    expect(text).toContain("Headroom: 70%. 5 h window: 30% used, resets 2026-12-07 16:00.");
-    expect(text).toContain("Week: 10% used, resets 2026-12-09 15:00.");
+    expect(text).toContain("Headroom: 70%. 5 h window: 30% used, resets 2026-12-07 16:00 UTC.");
+    expect(text).toContain("Week: 10% used, resets 2026-12-09 15:00 UTC.");
     expect(text).toContain("blocked · personal");
-    expect(text).toContain("Blocked until 2026-12-07 16:00.");
+    expect(text).toContain("Blocked until 2026-12-07 16:00 UTC.");
     expect(text).toContain("Blocked, with no known time of return.");
     expect(text).toContain("Usage not measured right now.");
     expect(text).toContain("To measure now, run `cca status --live`.");
     expect(text).toContain("Source failed (usage-command).");
     expect(text).toContain("Not logged in in this folder.");
-    expect(text).toContain("Reserved by launcher until 2026-12-07 16:00.");
+    expect(text).toContain("Reserved by launcher until 2026-12-07 16:00 UTC.");
     expect(text).toContain("Note: ok, twin are the same real account (h1); they count once.");
     expect(text.match(/To measure now/g)).toHaveLength(1);
   });

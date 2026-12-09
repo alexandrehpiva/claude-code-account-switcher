@@ -43,7 +43,9 @@ For each window (5 hour and weekly) the history gives the points of the same per
 
 - short: the slope between the first and the last point of the last `projectionShortMinutes` (default 5);
 - long: the slope between the first and the last point of the lookback;
-- peak: the highest rate between two consecutive points (bursts).
+- peak: the highest rate between a point and the latest earlier point at least `projectionMinSpanMinutes` before it (bursts).
+
+A rate is only measured over a span of at least `projectionMinSpanMinutes` (default 2): percentages are whole numbers, so one tick between two points 30 seconds apart would read as 2 points per minute (or more) and trigger an urgent swap on noise. Points closer than the minimum span make no rate; a real sustained rise measured every minute is still seen within two measurements.
 
 The pessimistic rate is the largest of the three (never below 0) times `projectionSafetyFactor` (default 1.25), which covers agents and sessions that start between two measurements. Without at least two points there is no rate and no projection.
 
@@ -249,6 +251,7 @@ All parameters live in `auto.json` with defaults; `cca auto enable` changes them
 | `--ceiling`                  | `ceilingPercent`            | 97      | Any window at or above this leaves at once, skipping the minimum interval                                                                                        |
 | `--safety-margin`            | `safetyMarginPercent`       | 3       | The projection leaves at 100 minus this margin inside the horizon                                                                                                |
 | `--projection-short-min`     | `projectionShortMinutes`    | 5       | Window of the short-term rate                                                                                                                                    |
+| `--projection-min-span-min`  | `projectionMinSpanMinutes`  | 2       | Shortest span (min) a usage rate is measured over; points closer than this make no rate                                                                          |
 | `--projection-safety-factor` | `projectionSafetyFactor`    | 1.25    | Multiplier on the measured rate (minimum 1)                                                                                                                      |
 | `--check-min-seconds`        | `checkMinSeconds`           | 30      | Shortest wait between checks (near an exit or rising fast)                                                                                                       |
 | `--check-max-seconds`        | `checkMaxSeconds`           | 300     | Longest wait between checks (idle)                                                                                                                               |
@@ -283,3 +286,7 @@ The history that feeds the projection is `usage-history.json`: the last 6 hours,
 - **Always rebalance by expiry** (swap even below the threshold whenever another account expires earlier). It swaps too much for a small gain; the harvest covers the case that matters, leftovers that expire within hours.
 - **Projection by average rate.** It smooths the bursts that make accounts overflow; the largest of the short, long and peak rates is pessimistic on purpose.
 - **A fixed short interval.** Measuring every 30 seconds all day would run the usage command thousands of times for an idle account; the interval adapts instead.
+
+### Times in messages
+
+Every instant in a notification, log line or `cca auto simulate` output is written as `2026-12-08 14:30 UTC`: date, time and the time zone label. The zone is UTC unless the command is given another one, so a message never leaves the reader guessing which clock it uses.

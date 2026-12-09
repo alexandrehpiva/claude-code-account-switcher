@@ -62,6 +62,72 @@ describe("usage rates", () => {
   });
 });
 
+describe("usage rates: minimum span", () => {
+  it("given two points 30 s apart that differ by one tick, when it computes the rates, then there is no rate (no span to trust)", () => {
+    // Given: 43% then 44% half a minute later would read as 2 pp/min short and long, and the same as a peak
+    const points = [{ at: NOW_MS - 30_000, percent: 43 }, point(0, 44)];
+    // When
+    const rates = ratesOf(points, NOW_DATE, PARAMS);
+    // Then
+    expect(rates).toEqual({ short: null, long: null, peak: null, pessimistic: null });
+  });
+
+  it("given a one-tick rise 30 s apart after a calm hour, when it projects, then it does not project an exit", () => {
+    // Given
+    const reset = at(2 * HOUR);
+    const history = [
+      sample("a", { five: 60, fiveReset: reset, measuredAt: at(-40 * MIN) }),
+      sample("a", { five: 60, fiveReset: reset, measuredAt: at(-30_000) }),
+    ];
+    const current = sample("a", { five: 61, fiveReset: reset });
+    // When
+    const projection = projectUsage(current, history, PARAMS, NOW_DATE);
+    // Then: the only pair 2 min or more apart is flat (the 40 min ago point against the 30 s one is a flat span)
+    expect(projection?.exceeds ?? false).toBe(false);
+    expect(projection?.percent ?? 61).toBeLessThan(65);
+  });
+
+  it("given a sustained rise measured every minute, when it computes the rates, then the burst is still seen", () => {
+    // Given: 4 points per minute for 4 minutes
+    const points = [4, 3, 2, 1, 0].map((minutesAgo) => point(minutesAgo, 50 + (4 - minutesAgo) * 4));
+    // When
+    const rates = ratesOf(points, NOW_DATE, PARAMS);
+    // Then
+    expect(rates.peak).toBeCloseTo(4, 5);
+    expect(rates.short).toBeCloseTo(4, 5);
+    expect(rates.pessimistic).toBeCloseTo(5, 5);
+  });
+
+  it("given a sustained rise, when it projects, then the exit is triggered", () => {
+    // Given: 80% rising 3 pp/min for 6 min, measured every minute
+    const reset = at(2 * HOUR);
+    const history = [6, 5, 4, 3, 2, 1].map((minutesAgo) =>
+      sample("a", { five: 80 - (3 * minutesAgo) / 1, fiveReset: reset, measuredAt: at(-minutesAgo * MIN) }),
+    );
+    const current = sample("a", { five: 80, fiveReset: reset });
+    // When
+    const projection = projectUsage(current, history, PARAMS, NOW_DATE);
+    // Then
+    expect(projection?.exceeds).toBe(true);
+  });
+
+  it("given a minimum span of zero, when two points are 30 s apart, then the rate is measured as before", () => {
+    // When
+    const rates = ratesOf([{ at: NOW_MS - 30_000, percent: 43 }, point(0, 44)], NOW_DATE, {
+      ...PARAMS,
+      projectionMinSpanMinutes: 0,
+    });
+    // Then
+    expect(rates.peak).toBeCloseTo(2, 5);
+  });
+
+  it("given a negative minimum span, when the configuration is parsed, then it is rejected", () => {
+    expect(autoConfigSchema.safeParse({ ...defaultAutoConfig(), projectionMinSpanMinutes: -1 }).success).toBe(
+      false,
+    );
+  });
+});
+
 describe("usage projection", () => {
   const history = [
     sample("a", { five: 60, fiveReset: at(2 * HOUR), week: 20, weekReset: FAR, measuredAt: at(-5 * MIN) }),

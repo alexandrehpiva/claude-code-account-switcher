@@ -74,12 +74,18 @@ export function learnBurnProfile(samples: readonly UsageSample[], now: Date): Bu
   };
 }
 
-/** The freshly learned profile wins; without one, the stored profile stays (an idle account keeps its memory). */
+/**
+ * The profile behind more observations wins (a tie goes to the fresh one): a short recent history must not replace
+ * a richer stored profile. Without a fresh profile the stored one stays (an idle account keeps its memory); a kept
+ * profile keeps its own `updatedAt`, so it still ages out after `PROFILE_MAX_AGE_MS`.
+ */
 export function mergeBurnProfile(
   stored: BurnProfile | undefined,
   fresh: BurnProfile | null,
 ): BurnProfile | null {
-  return fresh ?? stored ?? null;
+  if (fresh === null) return stored ?? null;
+  if (stored !== undefined && stored.observations > fresh.observations) return stored;
+  return fresh;
 }
 
 /** A profile that is too old counts as unknown. */

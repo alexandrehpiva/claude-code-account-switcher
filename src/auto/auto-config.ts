@@ -29,6 +29,8 @@ export const DEFAULT_CEILING_PERCENT = 97;
 export const DEFAULT_SAFETY_MARGIN_PERCENT = 3;
 /** The recent slope (min) that counts as the short-window usage rate. */
 export const DEFAULT_PROJECTION_SHORT_MINUTES = 5;
+/** A usage rate is measured over at least this many minutes: one-point percentages 30 s apart would project absurd rates. */
+export const DEFAULT_PROJECTION_MIN_SPAN_MINUTES = 2;
 /** Multiplier on the measured rate, for agents that start between two measurements (1 = trust the measured rate). */
 export const DEFAULT_PROJECTION_SAFETY_FACTOR = 1.25;
 /** Adaptive check interval: shortest wait (s) between checks while usage is high or near an exit. */
@@ -85,6 +87,7 @@ const autoConfigShape = z.strictObject({
   ceilingPercent: z.number().min(1).max(MAX_PERCENT).default(DEFAULT_CEILING_PERCENT),
   safetyMarginPercent: z.number().min(0).max(MAX_PERCENT).default(DEFAULT_SAFETY_MARGIN_PERCENT),
   projectionShortMinutes: z.number().min(0).default(DEFAULT_PROJECTION_SHORT_MINUTES),
+  projectionMinSpanMinutes: z.number().min(0).default(DEFAULT_PROJECTION_MIN_SPAN_MINUTES),
   projectionSafetyFactor: z.number().min(1).default(DEFAULT_PROJECTION_SAFETY_FACTOR),
   checkMinSeconds: z.number().min(5).default(DEFAULT_CHECK_MIN_SECONDS),
   checkMaxSeconds: z.number().min(5).default(DEFAULT_CHECK_MAX_SECONDS),

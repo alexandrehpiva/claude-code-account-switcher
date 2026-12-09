@@ -171,7 +171,7 @@ async function recordNextCheck(
     : checkIntervalAfter(result.decision, config);
   const at = new Date(clock.now().getTime() + interval.seconds * MS_PER_SECOND).toISOString();
   const store = new AutoStateStore(paths.autoStateFile);
-  await store.save({ ...(await store.load()), nextCheckAt: at });
+  await store.update({ nextCheckAt: at });
   return { ...interval, at };
 }
 
@@ -207,12 +207,10 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
   const readings = await meter.measure(measurable, { live: true, fresh });
   const open = await discoverOpenFolders(context.commands);
   const { policy } = await new PolicyStore(paths.policyFile).load();
-  // Writes only what changed; the in-memory state follows, so later `save` calls in the run start from it.
+  // Applies the patch to the latest file (another run may have written it since this one started) and follows
+  // what is on disk, so the notify-once checks below see the current memory.
   const save = async (patch: Partial<AutoState>): Promise<void> => {
-    const next = { ...state, ...patch };
-    if (JSON.stringify(next) === JSON.stringify(state)) return;
-    state = next;
-    await stateStore.save(state);
+    state = await stateStore.update(patch);
   };
   const history = new UsageHistoryStore(paths.usageHistoryFile);
   const now = clock.now();
@@ -250,9 +248,18 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
     }
   }
   const swapping = decision.action === UnattendedAction.Swap && decision.to !== null;
-  await events.append(
-    eventOf(config, now, EventType.AutoDecision, decision, decision.action, swapping && context.apply),
-  );
+  // A `keep` with the same reason as the last decision event, a few minutes ago, is not written again: the log line
+  // below still shows it, but `events.jsonl` does not grow on every measured run.
+  if (!isRepeatedKeep(state, decision, now, context.apply)) {
+    await events.append(
+      eventOf(config, now, EventType.AutoDecision, decision, decision.action, swapping && context.apply),
+    );
+    if (context.apply) {
+      await save({
+        lastDecisionEvent: { action: decision.action, reason: decision.reason, at: now.toISOString() },
+      });
+    }
+  }
   log(`${decision.action}: ${decision.message}`);
 
   const notifier =
@@ -293,10 +300,11 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
     if (state.noCandidateKey === decision.situationKey) {
       return { decision, outcome: null, journalId: null, notified: null };
     }
-    await save({ noCandidateKey: decision.situationKey });
     const notified = await notify(
       noCandidateText(snapshot.views, decision, config.thresholdPercent, context.timeZone),
     );
+    // Remembered only after the message went out (or the fallback showed it): a failed send is retried next run.
+    if (notified) await save({ noCandidateKey: decision.situationKey });
     return { decision, outcome: null, journalId: null, notified };
   }
 
@@ -410,7 +418,8 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
     const previous = state.refusal;
     const sameSwap = previous !== null && previous.key === failureKey;
     const alreadyNotified = sameSwap && previous.notified;
-    await save({ refusal: { key: failureKey, rounds: sameSwap ? previous.rounds + 1 : 1, notified: true } });
+    const rounds = sameSwap ? previous.rounds + 1 : 1;
+    await save({ refusal: { key: failureKey, rounds, notified: alreadyNotified } });
     await events.append({
       ...eventOf(config, clock.now(), EventType.AutoSwap, decision, "deadline", true),
       reason: DeliveryCode.Deadline,
@@ -421,6 +430,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
     const notified = await notify(
       swapDeadlineText(snapshot.views, decision, config.swapPersistMinutes, delivery.attempts),
     );
+    if (notified) await save({ refusal: { key: failureKey, rounds, notified: true } });
     return { decision, outcome: report.outcome, journalId: report.journalId, notified };
   }
   if (report.outcome === SwapOutcome.Refused && report.refusalCode === SwapRefusalCode.RecentSlotWrite) {
@@ -429,17 +439,19 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
     const sameSwap = previous !== null && previous.key === failureKey;
     const rounds = sameSwap ? previous.rounds + 1 : 1;
     const due = rounds >= REFUSAL_NOTIFY_ROUNDS && !(sameSwap && previous.notified);
-    await save({ refusal: { key: failureKey, rounds, notified: due || (sameSwap && previous.notified) } });
+    const alreadyNotified = sameSwap && previous.notified;
+    await save({ refusal: { key: failureKey, rounds, notified: alreadyNotified } });
     if (!due) return { decision, outcome: report.outcome, journalId: report.journalId, notified: null };
     const notified = await notify(swapRefusedText(snapshot.views, decision, rounds));
+    if (notified) await save({ refusal: { key: failureKey, rounds, notified: true } });
     return { decision, outcome: report.outcome, journalId: report.journalId, notified };
   }
   const failed: readonly string[] = [SwapOutcome.RolledBack, SwapOutcome.RestoreFailed];
   if (failed.includes(report.outcome) && state.failureKey !== failureKey) {
-    await save({ failureKey });
     const notified = await notify(
       swapFailedText(snapshot.views, decision, report.outcome !== SwapOutcome.RestoreFailed),
     );
+    if (notified) await save({ failureKey });
     return { decision, outcome: report.outcome, journalId: report.journalId, notified };
   }
   if (report.outcome === SwapOutcome.Refused && report.refusalCode === SwapRefusalCode.IncoherentSlot) {
@@ -449,6 +461,22 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
   }
   // Refused (e.g. a recent write to the slot) or already notified: tries again on the next run, with no notification.
   return { decision, outcome: report.outcome, journalId: report.journalId, notified: null };
+}
+
+/** How long a repeated, unchanged `keep` decision stays out of `events.jsonl` (a heartbeat event is written after it). */
+export const KEEP_EVENT_COLLAPSE_MS = 30 * MS_PER_MINUTE;
+
+/** A `keep` with the same reason as the last decision event written less than `KEEP_EVENT_COLLAPSE_MS` ago. */
+function isRepeatedKeep(state: AutoState, decision: UnattendedDecision, now: Date, apply: boolean): boolean {
+  const last = state.lastDecisionEvent;
+  return (
+    apply &&
+    decision.action === UnattendedAction.Keep &&
+    last !== null &&
+    last.action === decision.action &&
+    last.reason === decision.reason &&
+    now.getTime() - Date.parse(last.at) < KEEP_EVENT_COLLAPSE_MS
+  );
 }
 
 /** Last swap, automatic (`auto-state.json`) or not (`swap-state.json`): the more recent of the two. */
