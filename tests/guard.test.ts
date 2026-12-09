@@ -42,7 +42,8 @@ class FakeCommands implements CommandRunner {
     if (command === "git" && this.failGit) throw new CommandError("failed", "");
     if (command === WA_PATH && args[0] === "--version") return "wa 1.0.0";
     if (command === WA_PATH && args[0] === "status") return this.waStatus;
-    if (command === WA_PATH && args[0] === "notify" && args[1] === "--help") return "Usage: wa notify --source <label>";
+    if (command === WA_PATH && args[0] === "notify" && args[1] === "--help")
+      return "Usage: wa notify --source <label>";
     if (command === WA_PATH && this.failNotify) throw new CommandError("failed", "");
     if (command === "my-notifier" && this.failCustom) throw new CommandError("failed", "");
     return "";
