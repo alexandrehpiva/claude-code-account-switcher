@@ -58,5 +58,14 @@
     "typescript": "7.0.2",
     "vitest": "5.1.1"
   },
-  "packageManager": "pnpm@11.0.8"
+  "packageManager": "pnpm@11.0.8",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/alexandrehpiva/claude-code-account-switcher.git"
+  },
+  "bugs": {
+    "url": "https://github.com/alexandrehpiva/claude-code-account-switcher/issues"
+  },
+  "homepage": "https://github.com/alexandrehpiva/claude-code-account-switcher#readme",
+  "author": "Alexandre Piva"
 }

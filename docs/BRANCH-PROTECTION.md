@@ -6,8 +6,8 @@
 
 ```sh
 gh auth login                                   # an account with admin rights on the repository
-scripts/configure-github.sh --dry-run OWNER/REPO   # prints the gh api calls, executes nothing
-scripts/configure-github.sh OWNER/REPO             # applies the settings
+scripts/configure-github.sh --dry-run alexandrehpiva/claude-code-account-switcher   # prints the gh api calls, executes nothing
+scripts/configure-github.sh alexandrehpiva/claude-code-account-switcher             # applies the settings
 ```
 
 The script is idempotent: running it again re-applies the same settings. Merge the first pull request that contains `.github/workflows/ci.yml` before relying on the required checks, because GitHub only offers a status check as required after it has run at least once.
@@ -41,6 +41,4 @@ The workflows use no repository secrets and request read-only permissions, so th
 
 ## After running the script
 
-- Add the maintainers' handles to `.github/CODEOWNERS`.
-- Add `repository`, `bugs` and `homepage` to `package.json`.
 - If the required checks do not appear in the settings, push a pull request first so that CI runs, then re-run the script.

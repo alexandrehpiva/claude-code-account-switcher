@@ -2,6 +2,7 @@
 
 Keep several Claude Code accounts, see how much of each is used, and move the machine's active account to one that still has headroom, without logging in again.
 
+[![CI](https://github.com/alexandrehpiva/claude-code-account-switcher/actions/workflows/ci.yml/badge.svg)](https://github.com/alexandrehpiva/claude-code-account-switcher/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Node >= 24](https://img.shields.io/badge/node-%3E%3D24-brightgreen.svg)](package.json)
 [![Platform: macOS](https://img.shields.io/badge/platform-macOS-lightgrey.svg)](#requirements)
@@ -50,7 +51,7 @@ It never needs your password or token typed anywhere: every login happens in you
 From source:
 
 ```sh
-git clone <repository-url>
+git clone https://github.com/alexandrehpiva/claude-code-account-switcher.git
 cd claude-code-account-switcher
 pnpm install --frozen-lockfile
 pnpm build
@@ -305,7 +306,7 @@ Follow these steps in order. Stop and ask the human whenever a step says so.
 1. Install the CLI:
 
    ```sh
-   git clone <repository-url>
+   git clone https://github.com/alexandrehpiva/claude-code-account-switcher.git
    cd claude-code-account-switcher
    pnpm install --frozen-lockfile
    pnpm build
