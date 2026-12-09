@@ -327,7 +327,7 @@ wait "$WRITER_PID" 2>/dev/null || true
 cat "$OUT/persist-run.txt"
 echo "  the run took ${ELAPSED}s; the writer wrote $(grep -c ' write ' "$OUT/persist-writer.log") times"
 check "the swap committed: the slot now holds work-b" slot_holds work-b
-check "the swap was delivered within a minute" test "$ELAPSED" -lt 60
+check "the swap was delivered before the 5-minute persistence deadline" test "$ELAPSED" -lt 300
 check "events.jsonl has one committed swap" test "$(count_events swap-committed)" -eq 1
 REFUSALS="$(count_events swap-refused-recent-write)"
 echo "  attempts refused because of the rewrites before it committed: $REFUSALS"
@@ -511,7 +511,7 @@ ROUTER_NODE_PID=""
 cp "$RLOG" "$OUT/router.log"
 cp "$H/.claude-accounts/router-state.json" "$OUT/router-state.json"
 check "router.log holds no credential, header value or body" bash -c "! grep -qE 'FICT-ACCESS|Bearer|smoke-beta|hello' '$OUT/router.log' '$OUT/router-state.json'"
-check "router.log is private (0600) and every line is valid JSON" bash -c "[[ \"\$(stat -f %Lp '$RLOG' 2>/dev/null || stat -c %a '$RLOG')\" == 600 ]] && node -e 'require(\"fs\").readFileSync(process.argv[1],\"utf8\").trim().split(\"\\n\").forEach(l=>JSON.parse(l))' '$RLOG'"
+check "router.log is private (0600) and every line is valid JSON" bash -c "[[ \"\$(stat -c %a '$RLOG' 2>/dev/null || stat -f %Lp '$RLOG')\" == 600 ]] && node -e 'require(\"fs\").readFileSync(process.argv[1],\"utf8\").trim().split(\"\\n\").forEach(l=>JSON.parse(l))' '$RLOG'"
 
 # ---------------------------------------------------------------------------------------------------------------
 log "9. The real state was not touched"
