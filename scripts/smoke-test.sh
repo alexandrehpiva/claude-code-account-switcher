@@ -71,9 +71,9 @@ snapshot_real() {
   local root="$REAL_HOME/.claude-accounts"
   if [[ -e "$root" ]]; then
     if [[ "$(uname)" == "Darwin" ]]; then
-      find "$root" -type f -exec stat -f '%N %m %z' {} + 2>/dev/null | sort
+      find "$root" -type f -exec stat -f '%N	%m	%z' {} + 2>/dev/null | sort
     else
-      find "$root" -type f -exec stat -c '%n %Y %s' {} + 2>/dev/null | sort
+      find "$root" -type f -exec stat -c '%n	%Y	%s' {} + 2>/dev/null | sort
     fi
   else
     echo "(no ~/.claude-accounts)"
@@ -203,7 +203,7 @@ inside_tmp "$OUT" || echo "  (outputs go to $OUT, outside the temp folder)"
 check "the temp folder is not under the real home state" bash -c "[[ '$TMP' != '$REAL_HOME/.claude'* ]]"
 check "no real wa or claude on the isolated PATH" bash -c "! PATH='$SAFE_PATH' command -v wa && [[ \"\$(PATH='$SAFE_PATH' command -v claude)\" == '$TMP/bin/claude' ]]"
 echo "  temp folder: $TMP (HOME and CCA_HOME of every run live inside it; CCA_KEYCHAIN_BACKEND=file)"
-snapshot_real >"$TMP/real-before.txt"
+snapshot_real | sort >"$TMP/real-before.txt"
 echo "  real state snapshot: $(wc -l <"$TMP/real-before.txt" | tr -d ' ') entries (read only)"
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -351,14 +351,24 @@ check "no secret reached the captured outputs" bash -c "! grep -rl 'FICT-ACCESS\
 
 # ---------------------------------------------------------------------------------------------------------------
 log "8. The real state was not touched"
-snapshot_real >"$TMP/real-after.txt"
-if diff "$TMP/real-before.txt" "$TMP/real-after.txt" >"$OUT/real-state-diff.txt"; then
-  check "~/.claude-accounts and the cca launch agents are unchanged" true
-else
-  echo "  differences (a scheduled cca job on this machine can cause them; stop it and run again):"
-  sed 's/^/    /' "$OUT/real-state-diff.txt"
-  check "~/.claude-accounts and the cca launch agents are unchanged" false
-fi
+snapshot_real | sort >"$TMP/real-after.txt"
+# Files that differ between the two snapshots. A change in a file that no isolated run of this script ever creates
+# (for example the log of an unrelated service that lives in the same folder) is reported but is not ours; a change
+# in a file with the same relative name as one the isolated runs write (accounts.json, auto-state.json, ...) fails.
+comm -3 "$TMP/real-before.txt" "$TMP/real-after.txt" | sed 's/^[[:space:]]*//' | cut -f1 | sort -u >"$OUT/real-state-changed.txt"
+(cd "$TMP" && find home-*/.claude-accounts -type f | sed 's|^home-[^/]*/\.claude-accounts/||' | sort -u) >"$TMP/our-names.txt"
+CONFLICTS=0
+while IFS= read -r changed; do
+  [[ -z "$changed" ]] && continue
+  relative="${changed#"$REAL_HOME"/.claude-accounts/}"
+  if grep -Fxq -- "$relative" "$TMP/our-names.txt" || [[ "$relative" == "$changed" ]]; then
+    echo "  CHANGED, same name as a file the smoke test writes: $changed"
+    CONFLICTS=$((CONFLICTS + 1))
+  else
+    echo "  changed, not a file this script ever creates (another process of yours): $changed"
+  fi
+done <"$OUT/real-state-changed.txt"
+check "no file the smoke test writes changed in the real ~/.claude-accounts, and no cca launch agent changed" test "$CONFLICTS" -eq 0
 
 printf '\nsmoke: %d checks passed, %d failed. Outputs: %s\n' "$PASS" "$FAIL" "$OUT"
 if ((FAIL > 0)); then
