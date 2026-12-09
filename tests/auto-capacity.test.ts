@@ -27,6 +27,7 @@ const PARAMS = {
   projectionHorizonMinutes: 10,
   projectionLookbackMinutes: 30,
   projectionShortMinutes: 5,
+  projectionMinSpanMinutes: 2,
   projectionSafetyFactor: 1.25,
   safetyMarginPercent: 3,
 };

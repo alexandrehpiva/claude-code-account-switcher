@@ -17,6 +17,7 @@ import {
   DEFAULT_NEAR_RESET_WEEK_HOURS,
   DEFAULT_PROJECTION_HORIZON_MINUTES,
   DEFAULT_PROJECTION_LOOKBACK_MINUTES,
+  DEFAULT_PROJECTION_MIN_SPAN_MINUTES,
   DEFAULT_PROJECTION_SAFETY_FACTOR,
   DEFAULT_PROJECTION_SHORT_MINUTES,
   DEFAULT_SAFETY_MARGIN_PERCENT,
@@ -115,6 +116,7 @@ interface SmartSwapParameter {
     | "ceilingPercent"
     | "safetyMarginPercent"
     | "projectionShortMinutes"
+    | "projectionMinSpanMinutes"
     | "projectionSafetyFactor"
     | "checkMinSeconds"
     | "checkMaxSeconds"
@@ -209,6 +211,13 @@ const SMART_SWAP_PARAMETERS: readonly SmartSwapParameter[] = [
     flag: "--projection-short-min <minutes>",
     description: "recent window (min) whose usage slope counts as the short-term rate",
     key: "projectionShortMinutes",
+    min: 0,
+    max: null,
+  },
+  {
+    flag: "--projection-min-span-min <minutes>",
+    description: "shortest span (min) a usage rate is measured over; closer points are not trusted",
+    key: "projectionMinSpanMinutes",
     min: 0,
     max: null,
   },
@@ -777,7 +786,7 @@ function describeConfig(config: AutoConfig): string {
     }`,
     `Near reset: 5 h window within ${config.nearResetFiveHourMinutes} min (default ${DEFAULT_NEAR_RESET_FIVE_HOUR_MINUTES}) or week within ${config.nearResetWeekHours} h (default ${DEFAULT_NEAR_RESET_WEEK_HOURS}); the active account stays until ${config.nearResetCeilingPercent}% (default ${DEFAULT_NEAR_RESET_CEILING_PERCENT}%)`,
     `Minimum headroom of a destination account: ${config.minCandidateSlackPercent}% (default ${DEFAULT_MIN_CANDIDATE_SLACK_PERCENT}%)`,
-    `Usage projection: horizon of ${config.projectionHorizonMinutes} min (default ${DEFAULT_PROJECTION_HORIZON_MINUTES}), history of ${config.projectionLookbackMinutes} min (default ${DEFAULT_PROJECTION_LOOKBACK_MINUTES}), short window of ${config.projectionShortMinutes} min (default ${DEFAULT_PROJECTION_SHORT_MINUTES}), safety factor ${config.projectionSafetyFactor} (default ${DEFAULT_PROJECTION_SAFETY_FACTOR})`,
+    `Usage projection: horizon of ${config.projectionHorizonMinutes} min (default ${DEFAULT_PROJECTION_HORIZON_MINUTES}), history of ${config.projectionLookbackMinutes} min (default ${DEFAULT_PROJECTION_LOOKBACK_MINUTES}), short window of ${config.projectionShortMinutes} min (default ${DEFAULT_PROJECTION_SHORT_MINUTES}), minimum span of ${config.projectionMinSpanMinutes} min (default ${DEFAULT_PROJECTION_MIN_SPAN_MINUTES}), safety factor ${config.projectionSafetyFactor} (default ${DEFAULT_PROJECTION_SAFETY_FACTOR})`,
     `Preventive exit: leaves when the projection reaches ${100 - config.safetyMarginPercent}% (safety margin ${config.safetyMarginPercent}%, default ${DEFAULT_SAFETY_MARGIN_PERCENT}%) inside the horizon`,
     `Absolute ceiling: any window at or above ${config.ceilingPercent}% (default ${DEFAULT_CEILING_PERCENT}%) leaves at once, skipping the minimum interval between swaps`,
     `Check interval: ${config.checkMinSeconds}-${config.checkMaxSeconds} s (default ${DEFAULT_CHECK_MIN_SECONDS}-${DEFAULT_CHECK_MAX_SECONDS}), at least ${config.minMeasureSeconds} s between real measurements (default ${DEFAULT_MIN_MEASURE_SECONDS})`,
