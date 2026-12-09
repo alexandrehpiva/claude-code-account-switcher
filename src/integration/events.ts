@@ -54,6 +54,8 @@ export interface CcaEvent {
   readonly unattended?: boolean;
   /** `auto.notify` only: `whatsapp`, `command` or `fallback`. */
   readonly channel?: string;
+  /** `auto.decision` only: the accounts that were not chosen, with a stable code each (see `RejectionCode`). */
+  readonly rejected?: readonly { accountId: string; reason: string }[];
   /** `auto.gap` only: seconds between the previous scheduled tick and this one. */
   readonly gapSeconds?: number;
   /** `auto.gap` only: when the previous scheduled tick started. */

@@ -251,9 +251,10 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
   // A `keep` with the same reason as the last decision event, a few minutes ago, is not written again: the log line
   // below still shows it, but `events.jsonl` does not grow on every measured run.
   if (!isRepeatedKeep(state, decision, now, context.apply)) {
-    await events.append(
-      eventOf(config, now, EventType.AutoDecision, decision, decision.action, swapping && context.apply),
-    );
+    await events.append({
+      ...eventOf(config, now, EventType.AutoDecision, decision, decision.action, swapping && context.apply),
+      ...(decision.rejected.length === 0 ? {} : { rejected: decision.rejected }),
+    });
     if (context.apply) {
       await save({
         lastDecisionEvent: { action: decision.action, reason: decision.reason, at: now.toISOString() },
