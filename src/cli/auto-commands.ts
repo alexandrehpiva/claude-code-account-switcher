@@ -76,6 +76,7 @@ import { PolicyStore } from "../policy/policy-store.js";
 import { RESERVATION_HOLDERS, ReservationStore } from "../registry/reservations.js";
 import { UserFacingError } from "../registry/user-error.js";
 import { SwapOutcome } from "../swap/constants.js";
+import type { WakeLauncher } from "../wake/detached-launcher.js";
 import { createSwapRuntime, type LiveFlags, type SwapCliDeps } from "./swap-commands.js";
 
 const JSON_INDENT = 2;
@@ -91,6 +92,8 @@ export interface AutoCliDeps extends SwapCliDeps {
   readonly commandRunner?: CommandRunner;
   /** Tests only: replaces the sending of the auto-swap notification. */
   readonly notifier?: Notifier;
+  /** Tests only: replaces the detached `claude --resume` used to wake stopped sessions. */
+  readonly wakeLauncher?: WakeLauncher;
   /** Terminal for the fallback notification. Default: stderr when it is a terminal, else none. */
   readonly writeTerminal?: ((text: string) => void) | null;
   /** Tests only: wait between attempts of a swap refused because of a recent write. Default: real `setTimeout`. */
@@ -526,6 +529,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       resolveExecutable,
       writeTerminal: deps.writeTerminal === undefined ? stderrTerminalWriter() : deps.writeTerminal,
       ...(deps.notifier === undefined ? {} : { notifier: deps.notifier }),
+      ...(deps.wakeLauncher === undefined ? {} : { wakeLauncher: deps.wakeLauncher }),
       ...(deps.sleep === undefined ? {} : { sleep: deps.sleep }),
       apply,
       fresh: options.fresh === true,

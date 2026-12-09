@@ -16,8 +16,10 @@ import { PolicyStore } from "../policy/policy-store.js";
 import { ReservationStore } from "../registry/reservations.js";
 import { SwapOutcome } from "../swap/constants.js";
 import { SwapRefusalCode } from "../swap/errors.js";
-import type { ProcessAliveCheck } from "../swap/lock.js";
+import { type ProcessAliveCheck, systemProcessAlive } from "../swap/lock.js";
 import type { HotSwapper } from "../swap/swapper.js";
+import { DetachedClaudeLauncher, type WakeLauncher } from "../wake/detached-launcher.js";
+import { hasSessionsToWake, runWake, WakeTrigger } from "../wake/wake-run.js";
 import type { AutoConfig } from "./auto-config.js";
 import { type AutoState, AutoStateStore, nextHarvestState } from "./auto-state.js";
 import { type CheckInterval, checkIntervalAfter } from "./check-interval.js";
@@ -84,6 +86,8 @@ export interface UnattendedContext {
   readonly sleep?: Sleep;
   /** Tests only: replaces the liveness check of the run-lock holder (default: `process.kill(pid, 0)`). */
   readonly isProcessAlive?: ProcessAliveCheck;
+  /** Tests only: replaces the detached `claude --resume` of the wake step. */
+  readonly wakeLauncher?: WakeLauncher;
   /** Tests only: poll interval (ms) while waiting for the run lock. */
   readonly runLockPollMs?: number;
   /** false = only decides and records the decision (no swap, no notification). */
@@ -310,6 +314,38 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
     }
   };
 
+  /**
+   * Wakes the sessions that a limit stopped (see `cca wake`). A failure here is only a log line and an event: it never
+   * undoes a swap and never throws. `onlyIfAny` skips the step (no event) when no session qualifies, so the cheap check
+   * can run on every measured run.
+   */
+  const wakeSessions = async (
+    trigger: WakeTrigger,
+    activeAccountId: string,
+    onlyIfAny: boolean,
+  ): Promise<void> => {
+    if (!context.apply) return;
+    try {
+      const claude = (await context.resolveExecutable?.("claude")) ?? context.claudeCommand;
+      const wakeContext = {
+        paths,
+        clock,
+        config: config.wake,
+        notifier,
+        launcher: context.wakeLauncher ?? new DetachedClaudeLauncher({ claudeCommand: claude }),
+        isProcessAlive: context.isProcessAlive ?? systemProcessAlive,
+        activeAccountId,
+        trigger,
+        origin,
+        log,
+      };
+      if (onlyIfAny && (config.wake.mode === "off" || !(await hasSessionsToWake(wakeContext)))) return;
+      await runWake(wakeContext);
+    } catch {
+      log("Notice: waking the stopped sessions failed; the swap was kept.");
+    }
+  };
+
   if (decision.action === UnattendedAction.Wait) {
     if (!context.apply) return { decision, outcome: null, journalId: null, notified: null };
     await save({ harvest: nextHarvestState(state.harvest, decision, null, activeId), refusal: null });
@@ -334,6 +370,13 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
       ) {
         // The situation has passed: a new squeeze in the future will be notified again.
         await save({ noCandidateKey: null, failureKey: null });
+      }
+      // The active account has headroom: sessions that stopped on an earlier account can go on.
+      if (
+        decision.action === UnattendedAction.Keep &&
+        decision.reason === UnattendedReason.ActiveWithinLimit
+      ) {
+        if (activeId !== null) await wakeSessions(WakeTrigger.Recovered, activeId, true);
       }
     }
     return { decision, outcome: null, journalId: null, notified: null };
@@ -427,6 +470,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
       swapDoneText(snapshot.views, decision) +
         (slow ? slowSwapSuffix(delivery.elapsedMs, delivery.attempts) : ""),
     );
+    await wakeSessions(WakeTrigger.Swap, decision.to, false);
     return { decision, outcome: report.outcome, journalId: report.journalId, notified };
   }
   await save({ harvest: nextHarvestState(state.harvest, decision, report.outcome, activeId) });

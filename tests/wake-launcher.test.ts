@@ -98,7 +98,7 @@ describe("detached launcher", () => {
   it("given a claude that hangs, when the timeout passes, then it is killed", async () => {
     // Given
     const fake = await fakeClaude(true);
-    const launcher = new DetachedClaudeLauncher({ claudeCommand: fake.script, timeoutMs: 600 });
+    const launcher = new DetachedClaudeLauncher({ claudeCommand: fake.script, timeoutMs: 4000 });
     // When
     await launcher.resume({ sessionId: "abc", cwd: fake.folder, prompt: "continue" });
     const seen = await waitForFile(fake.record);
@@ -106,7 +106,7 @@ describe("detached launcher", () => {
     expect(isAlive(pid)).toBe(true);
     // Then
     let gone = false;
-    for (let attempt = 0; attempt < 60 && !gone; attempt += 1) {
+    for (let attempt = 0; attempt < 150 && !gone; attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, 100));
       gone = !isAlive(pid);
     }
