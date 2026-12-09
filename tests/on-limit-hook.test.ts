@@ -26,14 +26,33 @@ async function project() {
   await copyFile(HOOK, join(root, "scripts", "on-limit-hook.sh"));
   const home = join(root, "home");
   const launches = join(root, "launches.txt");
+  const records = join(root, "records.jsonl");
+  // `auto ...` launches are logged one line each; `wake record` is logged with its stdin, after an optional delay.
   await writeFile(
     join(root, "dist", "cli", "main.js"),
-    `require("node:fs").appendFileSync(${JSON.stringify(launches)}, process.argv.slice(2).join(" ") + "\\n");\n`,
+    `const fs = require("node:fs");
+const argv = process.argv.slice(2);
+if (argv[0] === "wake") {
+  const stdin = fs.readFileSync(0, "utf8");
+  const delay = Number(process.env.FAKE_RECORD_DELAY_MS || 0);
+  setTimeout(() => {
+    fs.appendFileSync(${JSON.stringify(records)}, JSON.stringify({ argv, stdin }) + "\\n");
+    if (process.env.FAKE_RECORD_FAILS) process.exit(3);
+  }, delay);
+} else {
+  fs.appendFileSync(${JSON.stringify(launches)}, argv.join(" ") + "\\n");
+}
+`,
   );
-  return { root, home, launches };
+  return { root, home, launches, records };
 }
 
-function fire(root: string, home: string, extraEnv: Record<string, string> = {}): Promise<number> {
+function fire(
+  root: string,
+  home: string,
+  extraEnv: Record<string, string> = {},
+  event = '{"event":"StopFailure"}',
+): Promise<number> {
   return new Promise((resolve, reject) => {
     const child = spawn(ZSH, [join(root, "scripts", "on-limit-hook.sh")], {
       env: { PATH: process.env.PATH ?? "", CCA_HOME: home, CCA_NODE: process.execPath, ...extraEnv },
@@ -41,7 +60,7 @@ function fire(root: string, home: string, extraEnv: Record<string, string> = {})
     });
     child.on("error", reject);
     child.on("close", (code) => resolve(code ?? 1));
-    child.stdin.end('{"event":"StopFailure"}');
+    child.stdin.end(event);
   });
 }
 
@@ -89,5 +108,117 @@ describe.skipIf(!hasZsh)("limit hook: one run per burst of failures", () => {
     await fire(root, home, { CCA_HOOK_DEBOUNCE_SECONDS: "0" });
     // Then
     expect(await launchedCount(launches, 2)).toBe(2);
+  });
+});
+
+async function recordedLines(file: string, expected: number): Promise<{ argv: string[]; stdin: string }[]> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const text = await readFile(file, "utf8").catch(() => "");
+    const lines = text.split("\n").filter((line) => line !== "");
+    if (lines.length >= expected) return lines.map((line) => JSON.parse(line));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return [];
+}
+
+/** Fires the hook with piped output, so a background job that kept the pipe open would delay the close. */
+function fireTimed(root: string, home: string, extraEnv: Record<string, string>): Promise<number> {
+  const startedAt = Date.now();
+  return new Promise((resolve, reject) => {
+    const child = spawn(ZSH, [join(root, "scripts", "on-limit-hook.sh")], {
+      env: { PATH: process.env.PATH ?? "", CCA_HOME: home, CCA_NODE: process.execPath, ...extraEnv },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    child.on("error", reject);
+    child.on("close", () => resolve(Date.now() - startedAt));
+    child.stdin.end('{"session_id":"s1"}');
+  });
+}
+
+describe.skipIf(!hasZsh)("limit hook: it hands the event to cca wake record", () => {
+  it("given a StopFailure event, when the hook fires, then wake record gets the JSON on stdin and the pid of the hook's parent", async () => {
+    // Given
+    const { root, home, records } = await project();
+    const event = '{"session_id":"abc-123","cwd":"/work/app","hook_event_name":"StopFailure"}';
+    // When
+    const code = await fire(root, home, {}, event);
+    // Then
+    expect(code).toBe(0);
+    const [entry] = await recordedLines(records, 1);
+    expect(entry?.argv).toEqual(["wake", "record", "--pid", String(process.pid)]);
+    expect(entry?.stdin.trim()).toBe(event);
+  });
+
+  it("given nine sessions failing at once, when the hook fires nine times, then every session is recorded (no debounce) but only one auto run starts", async () => {
+    // Given
+    const { root, home, launches, records } = await project();
+    // When
+    const codes = await Promise.all(
+      Array.from({ length: 9 }, (_, index) => fire(root, home, {}, `{"session_id":"s${index}"}`)),
+    );
+    // Then
+    expect(codes).toEqual(Array.from({ length: 9 }, () => 0));
+    const recorded = await recordedLines(records, 9);
+    expect(new Set(recorded.map((entry) => entry.stdin.trim())).size).toBe(9);
+    expect(await launchedCount(launches, 1)).toBe(1);
+  });
+
+  it.each([
+    ["an empty event", ""],
+    ["invalid JSON", "{not json"],
+    ["an event with no fields", "{}"],
+    ["a JSON array", "[1,2,3]"],
+    ["fields of the wrong type", '{"session_id":42,"cwd":{"a":1},"transcript_path":[]}'],
+    ["a very large event", `{"session_id":"x","padding":"${"a".repeat(300_000)}"}`],
+  ])(
+    "given %s, when the hook fires, then it still exits 0 and the swap run still starts",
+    async (_name, event) => {
+      // Given
+      const { root, home, launches } = await project();
+      // When
+      const code = await fire(root, home, {}, event);
+      // Then
+      expect(code).toBe(0);
+      expect(await launchedCount(launches, 1)).toBe(1);
+    },
+  );
+
+  it("given an empty event, when the hook fires, then wake record is not started at all", async () => {
+    // Given
+    const { root, home, launches, records } = await project();
+    // When
+    await fire(root, home, {}, "");
+    await launchedCount(launches, 1);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    // Then
+    expect(await readFile(records, "utf8").catch(() => "")).toBe("");
+  });
+
+  it("given a wake record that fails with an error, when the hook fires, then the hook exits 0 and the swap run still starts", async () => {
+    // Given
+    const { root, home, launches } = await project();
+    // When
+    const code = await fire(root, home, { FAKE_RECORD_FAILS: "1" });
+    // Then
+    expect(code).toBe(0);
+    expect(await launchedCount(launches, 1)).toBe(1);
+  });
+
+  it("given a node that does not exist, when the hook fires, then it exits 0", async () => {
+    // Given
+    const { root, home } = await project();
+    // When
+    const code = await fire(root, home, { CCA_NODE: join(root, "no-such-node") });
+    // Then
+    expect(code).toBe(0);
+  });
+
+  it("given a wake record that takes 3 s, when the hook fires with its output piped, then the hook returns well before it ends", async () => {
+    // Given
+    const { root, home } = await project();
+    // When
+    const elapsedMs = await fireTimed(root, home, { FAKE_RECORD_DELAY_MS: "3000" });
+    // Then
+    expect(elapsedMs).toBeLessThan(2000);
   });
 });
