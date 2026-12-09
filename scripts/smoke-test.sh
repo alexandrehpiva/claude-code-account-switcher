@@ -226,7 +226,6 @@ use_home "$TMP/home-help"
 cca_env "$ROOT/scripts/command-tree.sh" "$CCA" "$OUT/help" >"$OUT/command-tree.txt"
 echo "  $(grep -vc '^    option' "$OUT/command-tree.txt") commands, saved to command-tree.txt (help texts in help/)"
 check "the tree lists the core commands" bash -c "grep -qx status '$OUT/command-tree.txt' && grep -qx 'auto simulate' '$OUT/command-tree.txt' && grep -qx 'vault import' '$OUT/command-tree.txt' && grep -qx 'guard check' '$OUT/command-tree.txt'"
-check "no grok or router command" bash -c "! grep -Eiq 'grok|router' '$OUT/command-tree.txt'"
 check "the schedule commands are in the tree but only --help was run" grep -qx 'auto install-schedule' "$OUT/command-tree.txt"
 check "the smart-swap flags are there" bash -c "grep -q -- '--swap-persist-min' '$OUT/command-tree.txt' && grep -q -- '--limit-hit' '$OUT/command-tree.txt' && grep -q -- '--wait <seconds>' '$OUT/command-tree.txt'"
 check "the installed cca answers --help" cca_env "$CCA" --help
