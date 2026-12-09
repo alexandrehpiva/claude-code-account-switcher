@@ -1,15 +1,34 @@
 {
-  "name": "claude-accounts",
+  "name": "claude-code-account-switcher",
   "version": "0.1.0",
-  "description": "Registro de contas do Claude Code, medidor de uso, launcher por conta e troca a quente do slot padrão.",
+  "description": "Claude Code Account Switcher: account registry, usage meter, per-account launcher and hot swap of the default credential slot.",
   "type": "module",
-  "private": true,
+  "license": "MIT",
+  "keywords": [
+    "claude",
+    "claude-code",
+    "anthropic",
+    "cli",
+    "account-switcher",
+    "usage",
+    "keychain",
+    "macos"
+  ],
   "engines": {
     "node": ">=24"
   },
   "bin": {
     "cca": "./dist/cli/main.js"
   },
+  "files": [
+    "dist",
+    "skills",
+    "scripts/on-limit-hook.sh",
+    "docs",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "dev": "tsx src/cli/main.ts",
@@ -17,7 +36,10 @@
     "lint": "biome check .",
     "format": "biome check --write .",
     "test": "vitest run",
-    "check": "pnpm lint && pnpm typecheck && pnpm test",
+    "test:coverage": "vitest run --coverage",
+    "audit": "pnpm audit --prod --audit-level high",
+    "check": "pnpm lint && pnpm typecheck && pnpm test:coverage && pnpm build",
+    "prepack": "pnpm build",
     "prepare": "lefthook install || true"
   },
   "dependencies": {
@@ -29,6 +51,7 @@
     "@commitlint/cli": "21.2.4",
     "@commitlint/config-conventional": "21.2.4",
     "@types/node": "26.6.6",
+    "@vitest/coverage-v8": "5.1.1",
     "lefthook": "2.2.2",
     "tsx": "4.23.15",
     "typescript": "7.0.2",

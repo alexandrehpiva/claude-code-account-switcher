@@ -1,5 +1,21 @@
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
-  test: { include: ["tests/**/*.test.ts"], environment: "node", testTimeout: 15000, maxWorkers: 4 },
+  test: {
+    include: ["tests/**/*.test.ts"],
+    environment: "node",
+    testTimeout: 15000,
+    maxWorkers: 4,
+    coverage: {
+      provider: "v8",
+      include: ["src/**/*.ts"],
+      reporter: ["text-summary", "lcov"],
+      // Exclusions, each with a reason:
+      // - src/cli/main.ts: thin commander entry glue; its commands are covered through the command modules.
+      exclude: ["src/cli/main.ts", "src/**/*.d.ts"],
+      // Floors a few points under the measured values (88.5 lines, 87.5 statements, 89.4 functions,
+      // 78.2 branches); raise them as tests grow.
+      thresholds: { lines: 85, statements: 84, functions: 86, branches: 75 },
+    },
+  },
 });

@@ -1,13 +1,15 @@
 node_modules/
 dist/
 coverage/
+*.tsbuildinfo
+*.tgz
 .env
 .env.*
 *.log
 .DS_Store
 .vscode/
 .idea/
-# estado e segredos nunca no git
+# local state and credentials never go in git
 .claude-accounts/
 *.credentials.json
 .credentials.json
