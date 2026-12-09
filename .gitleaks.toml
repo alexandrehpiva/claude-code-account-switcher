@@ -1,0 +1,8 @@
+# Test fixtures use obviously fictional credentials prefixed with FICT-.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Fictional credentials used by the tests and the smoke test"
+regexTarget = "match"
+regexes = ['''FICT-[A-Za-z0-9._-]+''']
