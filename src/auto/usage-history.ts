@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { AccountId, UsageSample } from "../core/types.js";
-import { readJsonIfExists, writeJsonAtomic } from "../registry/atomic-file.js";
+import { readJsonIfExists, withFileLock, writeJsonAtomic } from "../registry/atomic-file.js";
 import { type BurnProfile, learnBurnProfile, mergeBurnProfile, PROFILE_MAX_AGE_MS } from "./capacity.js";
 
 /** Points older than this (ms) are pruned. */
@@ -58,6 +58,12 @@ export class UsageHistoryStore {
   /** Appends the measurements (no duplicate account + time), prunes anything over 6 h old and caps at 100 per account. */
   async record(samples: readonly UsageSample[], now: Date): Promise<void> {
     if (samples.length === 0) return;
+    // Read-merge-write under the file lock: the scheduled tick and the limit hook record at the same time, and each
+    // must add to what the other wrote, not replace it.
+    await withFileLock(this.file, () => this.merge(samples, now));
+  }
+
+  private async merge(samples: readonly UsageSample[], now: Date): Promise<void> {
     const current = await this.read();
     const cutoff = now.getTime() - HISTORY_RETENTION_MS;
     const entries: Record<string, UsageSample[]> = {};

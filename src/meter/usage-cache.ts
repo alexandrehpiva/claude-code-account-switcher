@@ -48,7 +48,12 @@ export class UsageCache {
       const current = await this.read();
       const cachedAt = this.clock.now().toISOString();
       const entries = { ...current.entries };
-      for (const sample of samples) entries[sample.accountId] = { cachedAt, sample };
+      for (const sample of samples) {
+        // A slower process must not put an older measurement over a newer one another process just stored.
+        const known = entries[sample.accountId]?.sample;
+        if (known !== undefined && Date.parse(known.measuredAt) > Date.parse(sample.measuredAt)) continue;
+        entries[sample.accountId] = { cachedAt, sample };
+      }
       await writeJsonAtomic(this.file, { version: 1, entries });
     });
   }
