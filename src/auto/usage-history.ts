@@ -2,9 +2,9 @@ import { z } from "zod";
 import type { AccountId, UsageSample } from "../core/types.js";
 import { readJsonIfExists, writeJsonAtomic } from "../registry/atomic-file.js";
 
-/** Pontos mais velhos que isto (ms) são podados. */
+/** Points older than this (ms) are pruned. */
 export const HISTORY_RETENTION_MS = 6 * 60 * 60_000;
-/** Máximo de medições guardadas por conta. */
+/** Maximum number of measurements kept per account. */
 export const HISTORY_MAX_SAMPLES_PER_ACCOUNT = 100;
 
 const nullableIso = z.iso.datetime({ offset: true }).nullable();
@@ -25,14 +25,14 @@ const historySchema = z.strictObject({
 type HistoryFile = z.infer<typeof historySchema>;
 
 /**
- * Histórico curto de medições por conta (`usage-history.json`, 0600), para a projeção de consumo da troca
- * automática. Só ids, horários e percentuais (UsageSample não carrega segredo). Arquivo ausente ou ilegível
- * equivale a vazio: o histórico nunca derruba o job.
+ * Short per-account measurement history (`usage-history.json`, 0600), for the auto-swap usage projection.
+ * Only ids, times and percentages (UsageSample carries no secret). A missing or unreadable file is treated
+ * as empty: the history never brings the job down.
  */
 export class UsageHistoryStore {
   constructor(private readonly file: string) {}
 
-  /** Medições por conta, da mais antiga para a mais nova. */
+  /** Measurements per account, oldest to newest. */
   async load(): Promise<Map<AccountId, UsageSample[]>> {
     const file = await this.read();
     return new Map(
@@ -40,7 +40,7 @@ export class UsageHistoryStore {
     );
   }
 
-  /** Acrescenta as medições (sem repetir conta + horário), poda o que passou de 6 h e limita a 100 por conta. */
+  /** Appends the measurements (no duplicate account + time), prunes anything over 6 h old and caps at 100 per account. */
   async record(samples: readonly UsageSample[], now: Date): Promise<void> {
     if (samples.length === 0) return;
     const current = await this.read();

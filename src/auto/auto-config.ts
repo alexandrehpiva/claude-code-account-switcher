@@ -7,34 +7,34 @@ export const DEFAULT_THRESHOLD_PERCENT = 90;
 export const DEFAULT_MIN_MINUTES_BETWEEN_SWAPS = 30;
 export const DEFAULT_RETURN_MARGIN_PERCENT = 20;
 export const DEFAULT_PREFER_CLASS = "work";
-/** Reset da janela de 5 h que prende a ativa a até isto (min): fica nela até perto do limite. */
+/** A 5 h window reset within this many minutes pins the active account: it stays on it until close to the limit. */
 export const DEFAULT_NEAR_RESET_FIVE_HOUR_MINUTES = 45;
-/** Reset da semana que prende a ativa a até isto (h): fica nela até perto do limite. */
+/** A weekly reset within this many hours pins the active account: it stays on it until close to the limit. */
 export const DEFAULT_NEAR_RESET_WEEK_HOURS = 12;
-/** Com o reset próximo, até quanto (em %) segue na ativa. */
+/** With a reset nearby, how far (in %) it keeps using the active account. */
 export const DEFAULT_NEAR_RESET_CEILING_PERCENT = 98;
-/** Candidata com folga abaixo disto (em %) não entra. */
+/** A candidate with headroom below this (in %) is not considered. */
 export const DEFAULT_MIN_CANDIDATE_SLACK_PERCENT = 5;
-/** Horizonte da projeção de consumo (min): cobre a idade da medição e a próxima rodada. */
+/** Usage projection horizon (min): covers the age of the measurement and the next run. */
 export const DEFAULT_PROJECTION_HORIZON_MINUTES = 10;
-/** Quanto do histórico (min) entra no cálculo do ritmo de consumo. */
+/** How much of the history (min) goes into the usage-rate calculation. */
 export const DEFAULT_PROJECTION_LOOKBACK_MINUTES = 30;
-/** Colheita: semana de outra conta resetando em até isto (h) faz valer gastar a sobra dela antes. */
+/** Harvest: another account's week resetting within this many hours makes it worth spending its leftover first. */
 export const DEFAULT_HARVEST_WEEK_HOURS = 12;
-/** Colheita: sobra mínima (em %) da semana que vai resetar para valer as duas trocas. */
+/** Harvest: minimum leftover (in %) of the week about to reset for the two swaps to be worth it. */
 export const DEFAULT_HARVEST_MIN_SLACK_PERCENT = 5;
 const MAX_PERCENT = 100;
 
-/** Programa de aviso: argv (sem shell); o texto vai pelo stdin. Ex.: ["wa","send","text","<numero>","-"]. */
+/** Notification program: argv (no shell); the text goes through stdin. E.g.: ["wa","send","text","<target>","-"]. */
 const notifySchema = z.strictObject({ command: z.array(z.string().min(1)).min(1) });
 
 export const autoConfigSchema = z.strictObject({
   version: z.literal(1),
-  /** Chave geral: false desliga a troca automática (o arquivo e os parâmetros ficam). */
+  /** Master switch: false turns auto-swap off (the file and the parameters stay). */
   enabled: z.boolean(),
-  /** true = o dono autorizou trocar o slot real sem estar presente. */
+  /** true = you authorized swapping the real slot while not present. */
   unattended: z.boolean(),
-  /** Quem autorizou, em texto livre (registro; nunca segredo). */
+  /** Who authorized it, free text (a record; never a secret). */
   authorizedBy: z.string().nullable(),
   authorizedAt: z.iso.datetime({ offset: true }).nullable(),
   thresholdPercent: z.number().min(1).max(MAX_PERCENT).default(DEFAULT_THRESHOLD_PERCENT),
@@ -63,13 +63,13 @@ export function defaultAutoConfig(): AutoConfig {
   });
 }
 
-/** A troca automática sem o dono só vale com as duas chaves ligadas. */
+/** Unattended auto-swap only applies with both switches on. */
 export function isUnattendedAllowed(config: AutoConfig | null): config is AutoConfig {
   if (config === null) return false;
   return config.enabled && config.unattended;
 }
 
-/** `auto.json` (0600, escrita atômica). Arquivo ausente = nada autorizado. */
+/** `auto.json` (0600, atomic write). A missing file means nothing is authorized. */
 export class AutoConfigStore {
   constructor(private readonly file: string) {}
 
@@ -78,16 +78,16 @@ export class AutoConfigStore {
     try {
       raw = await readJsonIfExists(this.file);
     } catch {
-      throw new UserFacingError("O auto.json não é um JSON válido. Não mexi nele.");
+      throw new UserFacingError("auto.json is not valid JSON. I did not touch it.");
     }
     if (raw === undefined) return null;
     const parsed = autoConfigSchema.safeParse(raw);
     if (!parsed.success) {
       const where = parsed.error.issues
         .slice(0, 3)
-        .map((issue) => issue.path.join(".") || "(raiz)")
+        .map((issue) => issue.path.join(".") || "(root)")
         .join(", ");
-      throw new UserFacingError(`O auto.json tem formato inesperado (campos: ${where}). Não mexi nele.`);
+      throw new UserFacingError(`auto.json has an unexpected format (fields: ${where}). I did not touch it.`);
     }
     return parsed.data;
   }

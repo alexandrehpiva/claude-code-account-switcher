@@ -25,22 +25,22 @@ import {
 import { lastSwapOf } from "./unattended-run.js";
 import { UsageHistoryStore } from "./usage-history.js";
 
-/** O cache de uso é lido sem prazo: a simulação mostra o que o job mediu por último, com a idade. */
+/** The usage cache is read with no age limit: the simulation shows what the job last measured, with its age. */
 const ANY_AGE_MS = Number.MAX_SAFE_INTEGER;
 const USAGE_CACHE_FILE = "usage-cache.json";
 const MS_PER_MINUTE = 60_000;
 const MINUTES_PER_HOUR = 60;
-const UNKNOWN = "desconhecido";
+const UNKNOWN = "unknown";
 
 export interface SimulationContext {
   readonly paths: CcaPaths;
   readonly clock: ClockPort;
-  /** `ps`/`lsof`, só leitura. */
+  /** `ps`/`lsof`, read-only. */
   readonly commands: CommandRunner;
   readonly timeZone: string;
 }
 
-/** Idade da última medição de uma conta (a que a decisão usou). */
+/** Age of an account's latest measurement (the one the decision used). */
 export interface MeasurementAge {
   readonly accountId: AccountId;
   readonly measuredAt: string | null;
@@ -49,10 +49,10 @@ export interface MeasurementAge {
 
 export interface Simulation {
   readonly version: 1;
-  /** Sempre verdadeiro: nada foi trocado, medido nem gravado. */
+  /** Always true: nothing was swapped, measured or written. */
   readonly simulated: true;
   readonly at: string;
-  /** false = não há auto.json; valeram os parâmetros padrão. */
+  /** false = there is no auto.json; the default parameters applied. */
   readonly configFound: boolean;
   readonly decision: UnattendedDecision;
   readonly measurements: readonly MeasurementAge[];
@@ -72,26 +72,26 @@ const reservationsFileSchema = z.strictObject({
 });
 
 /**
- * Reservas vigentes, só leitura. `ReservationStore.list` tiraria as vencidas do arquivo (e cria trava), então a
- * simulação lê o arquivo sozinha e só descarta as vencidas na memória.
+ * Current reservations, read-only. `ReservationStore.list` would drop the expired ones from the file (and creates a
+ * lock), so the simulation reads the file on its own and only discards the expired ones in memory.
  */
 async function readReservations(file: string, now: Date): Promise<Reservation[]> {
   let raw: unknown;
   try {
     raw = await readJsonIfExists(file);
   } catch {
-    throw new UserFacingError("O reservations.json não é um JSON válido. Não mexi nele.");
+    throw new UserFacingError("reservations.json is not valid JSON. I did not touch it.");
   }
   if (raw === undefined) return [];
   const parsed = reservationsFileSchema.safeParse(raw);
   if (!parsed.success)
-    throw new UserFacingError("O reservations.json tem formato inesperado. Não mexi nele.");
+    throw new UserFacingError("reservations.json has an unexpected format. I did not touch it.");
   return parsed.data.reservations.filter((entry) => Date.parse(entry.expiresAt) > now.getTime());
 }
 
 /**
- * Roda `decideUnattended` sobre o estado atual em disco e devolve o que ele faria agora. Só leitura: não mede
- * (nem chama `claude`), não sincroniza com o slot, não grava evento, histórico, estado nem cache.
+ * Runs `decideUnattended` over the current state on disk and returns what it would do now. Read-only: it does not
+ * measure (nor call `claude`), does not sync with the slot, and writes no event, history, state or cache.
  */
 export async function simulateUnattended(context: SimulationContext): Promise<Simulation> {
   const { paths, clock, commands, timeZone } = context;
@@ -143,7 +143,7 @@ export async function simulateUnattended(context: SimulationContext): Promise<Si
   };
 }
 
-/** Saída estável em JSON: sem as views (que carregam o registro das contas); só decisão e idade das medições. */
+/** Stable JSON output: without the views (which carry the account registry); only the decision and the age of the measurements. */
 export function simulationJson(simulation: Simulation): object {
   return {
     version: simulation.version,
@@ -156,15 +156,15 @@ export function simulationJson(simulation: Simulation): object {
 }
 
 const WINDOW_LABEL: Record<WorstWindow, string> = {
-  [WorstWindow.Blocked]: "bloqueada por limite de uso",
-  [WorstWindow.FiveHour]: "janela de 5 h",
-  [WorstWindow.Week]: "semana",
+  [WorstWindow.Blocked]: "blocked by a usage limit",
+  [WorstWindow.FiveHour]: "5 h window",
+  [WorstWindow.Week]: "week",
 };
 
 const TIER_LABEL: Record<DestinationTier, string> = {
-  [DestinationTier.Harvest]: "colheita (sobra da semana que reseta logo)",
-  [DestinationTier.BelowThreshold]: "abaixo do limiar",
-  [DestinationTier.AboveThreshold]: "acima do limiar",
+  [DestinationTier.Harvest]: "harvest (leftover of a week that resets soon)",
+  [DestinationTier.BelowThreshold]: "below the threshold",
+  [DestinationTier.AboveThreshold]: "above the threshold",
 };
 
 function accountText(views: readonly AccountView[], accountId: AccountId): string {
@@ -176,47 +176,49 @@ function planLines(plan: ExitPlan, timeZone: string): string[] {
   const reset = plan.resetAt === null ? UNKNOWN : formatInstantPt(plan.resetAt, timeZone);
   const projection =
     plan.projectedPercent === null
-      ? "sem histórico para projetar"
-      : `${Math.round(plan.projectedPercent)}% no horizonte`;
+      ? "no history to project from"
+      : `${Math.round(plan.projectedPercent)}% at the horizon`;
   return [
-    `Plano de saída: a janela que prende a ativa é ${WINDOW_LABEL[plan.limitingWindow]}; reseta em ${reset} (${plan.nearReset ? "perto" : "longe"}).`,
-    `  Sai em ${Math.round(plan.exitAtPercent)}%. Projeção: ${projection}.`,
+    `Exit plan: the window holding the active account is ${WINDOW_LABEL[plan.limitingWindow]}; resets at ${reset} (${plan.nearReset ? "near" : "far"}).`,
+    `  Leaves at ${Math.round(plan.exitAtPercent)}%. Projection: ${projection}.`,
   ];
 }
 
 function ageText(age: MeasurementAge): string {
-  if (age.ageMinutes === null) return "sem medição";
+  if (age.ageMinutes === null) return "no measurement";
   if (age.ageMinutes < MINUTES_PER_HOUR) return `${age.ageMinutes} min`;
   return `${Math.floor(age.ageMinutes / MINUTES_PER_HOUR)} h ${age.ageMinutes % MINUTES_PER_HOUR} min`;
 }
 
-/** Texto para o dono: ação e motivo, frase, plano, ranking, excluídas e idade das medições. */
+/** Text for the user: action and reason, sentence, plan, ranking, excluded accounts and the age of the measurements. */
 export function formatSimulation(simulation: Simulation, timeZone: string): string[] {
   const { decision, views } = simulation;
   const lines = [
-    "Simulação: nada foi trocado.",
-    simulation.configFound ? "Parâmetros: os do auto.json." : "Parâmetros: os padrão (não há auto.json).",
-    `Ação: ${decision.action}. Motivo: ${decision.reason}.`,
+    "Simulation: nothing was swapped.",
+    simulation.configFound
+      ? "Parameters: the ones from auto.json."
+      : "Parameters: the defaults (there is no auto.json).",
+    `Action: ${decision.action}. Reason: ${decision.reason}.`,
     decision.message,
   ];
   if (decision.plan !== null) lines.push(...planLines(decision.plan, timeZone));
   if (decision.ranking.length === 0) {
-    lines.push("Ranking de destinos: nenhuma candidata avaliada.");
+    lines.push("Destination ranking: no candidate evaluated.");
   } else {
-    lines.push("Ranking de destinos (na ordem de preferência):");
+    lines.push("Destination ranking (in order of preference):");
     for (const [index, entry] of decision.ranking.entries()) {
       const expires =
         entry.slackExpiresAt === null ? UNKNOWN : formatInstantPt(entry.slackExpiresAt, timeZone);
       lines.push(
-        `  ${index + 1}. ${accountText(views, entry.accountId)} [${entry.class}]: ${TIER_LABEL[entry.tier]}; pior janela ${WINDOW_LABEL[entry.worst.window]} ${Math.round(entry.worst.percent)}%; folga ${Math.round(entry.slackPercent)}%; expira em ${expires}.`,
+        `  ${index + 1}. ${accountText(views, entry.accountId)} [${entry.class}]: ${TIER_LABEL[entry.tier]}; worst window ${WINDOW_LABEL[entry.worst.window]} ${Math.round(entry.worst.percent)}%; headroom ${Math.round(entry.slackPercent)}%; expires at ${expires}.`,
       );
     }
   }
   for (const entry of decision.excluded) {
-    lines.push(`Fora: ${accountText(views, entry.accountId)}. ${entry.reason}`);
+    lines.push(`Excluded: ${accountText(views, entry.accountId)}. ${entry.reason}`);
   }
   lines.push(
-    `Idade das medições: ${simulation.measurements.map((age) => `${accountText(views, age.accountId)} ${ageText(age)}`).join("; ") || "nenhuma conta medível"}.`,
+    `Age of the measurements: ${simulation.measurements.map((age) => `${accountText(views, age.accountId)} ${ageText(age)}`).join("; ") || "no measurable account"}.`,
   );
   return lines;
 }

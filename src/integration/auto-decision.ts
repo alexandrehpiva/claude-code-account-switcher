@@ -16,7 +16,7 @@ import { chooseAccount, Urgency } from "../policy/choose.js";
 import type { Policy } from "../policy/schema.js";
 import type { AccountView } from "./slot-model.js";
 
-/** Limiar padrão: troca quando a janela de 5 h passar disto (em %) ou a conta estiver bloqueada. */
+/** Default threshold: swap when the 5 h window goes past this (in %) or the account is blocked. */
 export const DEFAULT_SWITCH_THRESHOLD_PERCENT = 90;
 const FULL_PERCENT = 100;
 
@@ -24,18 +24,18 @@ export const AutoAction = { Keep: "keep", Swap: "swap", Undecided: "undecided" }
 export type AutoAction = (typeof AutoAction)[keyof typeof AutoAction];
 
 export const AutoReason = {
-  /** O cofre não tem conta ativa no slot: não há de onde sair. */
+  /** The vault has no active account in the slot: there is nothing to leave from. */
   NoActiveAccount: "no-active-account",
-  /** A conta ativa não foi medida: não troco às cegas. */
+  /** The active account was not measured: no blind swapping. */
   ActiveNotMeasured: "active-not-measured",
   ActiveWithinLimit: "active-within-limit",
-  /** Outro titular reservou a conta ativa: trocar o slot a tiraria dele. */
+  /** Another holder reserved the active account: swapping the slot would take it away from them. */
   ActiveReserved: "active-reserved",
-  /** A ativa passou do limiar mas nenhuma candidata permitida tem folga. */
+  /** The active account went past the threshold but no permitted candidate has headroom. */
   NoCandidate: "no-candidate",
   ActiveOverThreshold: "active-over-threshold",
   ActiveBlocked: "active-blocked",
-  /** Acima do limiar, mas o reset da janela que prende a ativa está perto: segue nela até perto do limite. */
+  /** Above the threshold, but the reset of the window holding the active account is near: stay on it until close to the limit. */
   StayNearReset: "stay-near-reset",
 } as const;
 export type AutoReason = (typeof AutoReason)[keyof typeof AutoReason];
@@ -44,14 +44,14 @@ export interface AutoInput {
   readonly folder: string;
   readonly thresholdPercent: number;
   readonly views: readonly AccountView[];
-  /** Conta ativa no slot segundo o cofre. */
+  /** Active account in the slot according to the vault. */
   readonly activeAccountId: AccountId | null;
   readonly usage: ReadonlyMap<AccountId, UsageSample>;
   readonly policy: Policy;
   readonly reservations: readonly Reservation[];
   readonly clock: ClockPort;
   readonly userHome: string;
-  /** Quem decide; uma reserva do próprio titular não conta contra ele. */
+  /** Who is deciding; a reservation by the holder itself does not count against it. */
   readonly holder?: string;
   readonly timeZone?: string;
 }
@@ -60,23 +60,24 @@ export interface AutoDecision {
   readonly action: AutoAction;
   readonly reason: AutoReason;
   readonly from: AccountId | null;
-  /** Conta de destino quando `action` = swap. */
+  /** Destination account when `action` = swap. */
   readonly to: AccountId | null;
   readonly fiveHourPercent: number | null;
   readonly blocked: boolean;
   readonly thresholdPercent: number;
-  /** Frase em português explicando a decisão. */
+  /** Sentence in English explaining the decision. */
   readonly message: string;
-  /** Candidatas que ficaram de fora, com o motivo (texto em português). */
+  /** Candidates left out, with the reason (text in English). */
   readonly excluded: readonly { accountId: AccountId; reason: string }[];
 }
 
 /**
- * Decide se a conta ativa no slot deve ser trocada. Pura (sem disco, sem relógio próprio).
- * Usa o mesmo plano de saída e a mesma ordem de destino da troca automática (ADR docs/TROCA-INTELIGENTE.md):
- * a pior janela (5 h ou semana) da ativa chegando ao limiar (>=) com o reset longe, ou ao teto com o reset
- * perto, ou a ativa bloqueada. Sem histórico não há projeção; sem colheita (isso é do job). A candidata é a que a
- * `chooseAccount` devolve (cofre, política da pasta, reserva, bloqueio); a ordem é por nível e folga que expira antes.
+ * Decides whether the account active in the slot should be swapped. Pure (no disk, no clock of its own).
+ * It uses the same exit plan and the same destination order as the auto-swap (see docs/SMART-SWAP.md):
+ * the active account's worst window (5 h or week) reaching the threshold (>=) with the reset far away, or
+ * the ceiling with the reset near, or the active account being blocked. Without history there is no projection;
+ * no harvest (that belongs to the job). The candidate is the one `chooseAccount` returns (vault, folder policy,
+ * reservation, block); the order is by tier and by the headroom that expires first.
  */
 export function decideAuto(input: AutoInput): AutoDecision {
   const now = input.clock.now();
@@ -96,7 +97,7 @@ export function decideAuto(input: AutoInput): AutoDecision {
       fiveHourPercent: null,
       blocked: false,
       message:
-        "Não sei qual conta está ativa no slot padrão (o cofre não tem conta ativa registrada). Guarde a do slot com `cca vault import <id> --from slot`.",
+        "I do not know which account is active in the default slot (the vault has no active account recorded). Store the slot's account with `cca vault import <id> --from slot`.",
     };
   }
   const sample = input.usage.get(input.activeAccountId);
@@ -111,7 +112,7 @@ export function decideAuto(input: AutoInput): AutoDecision {
       ...common,
       action: AutoAction.Keep,
       reason: AutoReason.ActiveNotMeasured,
-      message: `O uso da conta ativa (${input.activeAccountId}) não foi medido; não troco às cegas. Rode \`cca status --live\` e tente de novo.`,
+      message: `The active account's (${input.activeAccountId}) usage was not measured; not swapping blindly. Run \`cca status --live\` and try again.`,
     };
   }
   const percent = Math.round(worst.percent);
@@ -124,13 +125,13 @@ export function decideAuto(input: AutoInput): AutoDecision {
       action: AutoAction.Keep,
       reason: nearReset ? AutoReason.StayNearReset : AutoReason.ActiveWithinLimit,
       message: nearReset
-        ? `A conta ativa (${input.activeAccountId}) está em ${percent}% (limiar ${input.thresholdPercent}%); ${stay}; mantenho.`
-        : `A conta ativa (${input.activeAccountId}) está em ${percent}%, abaixo do limiar de ${input.thresholdPercent}%; ${stay}; mantenho.`,
+        ? `The active account (${input.activeAccountId}) is at ${percent}% (threshold ${input.thresholdPercent}%); ${stay}; keeping it.`
+        : `The active account (${input.activeAccountId}) is at ${percent}%, below the ${input.thresholdPercent}% threshold; ${stay}; keeping it.`,
     };
   }
   const why = block.blocked
-    ? `está bloqueada${block.until ? ` até ${formatInstantPt(block.until, zone)}` : ""}`
-    : `chegou a ${percent}%; ${describeLeave(plan, now, zone)}`;
+    ? `is blocked${block.until ? ` until ${formatInstantPt(block.until, zone)}` : ""}`
+    : `reached ${percent}%; ${describeLeave(plan, now, zone)}`;
   const activeHash = activeView.account.accountHash;
   const heldBy = reservationHeldByOther(input, activeView, now);
   if (heldBy !== undefined && !block.blocked) {
@@ -138,7 +139,7 @@ export function decideAuto(input: AutoInput): AutoDecision {
       ...common,
       action: AutoAction.Keep,
       reason: AutoReason.ActiveReserved,
-      message: `A conta ativa (${input.activeAccountId}) ${why}, mas está reservada por ${heldBy.holder}; trocar o slot a tiraria dele. Mantenho.`,
+      message: `The active account (${input.activeAccountId}) ${why}, but it is reserved by ${heldBy.holder}; swapping the slot would take it away from them. Keeping it.`,
     };
   }
 
@@ -148,8 +149,8 @@ export function decideAuto(input: AutoInput): AutoDecision {
       view.account.id !== input.activeAccountId &&
       (activeHash === null || view.account.accountHash !== activeHash),
   );
-  // A chooseAccount segue dona da política das pastas, da reserva e das exclusões; a ordem do destino é a mesma
-  // do job (nível, folga que expira antes). Sem colheita aqui: o `cca auto` manual só decide a saída da ativa.
+  // chooseAccount still owns the folder policy, the reservation and the exclusions; the destination order is the
+  // same as the job's (tier, headroom that expires first). No harvest here: the manual `cca auto` only decides the active account's exit.
   const choice = chooseAccount({
     folder: input.folder,
     urgency: Urgency.Background,
@@ -184,7 +185,7 @@ export function decideAuto(input: AutoInput): AutoDecision {
     ...choice.excluded,
     ...tooTight.map((entry) => ({
       accountId: entry.accountId,
-      reason: `folga de ${Math.round(FULL_PERCENT - entry.worst.percent)}%, abaixo do mínimo de ${params.minCandidateSlackPercent}% para receber o slot`,
+      reason: `headroom of ${Math.round(FULL_PERCENT - entry.worst.percent)}%, below the ${params.minCandidateSlackPercent}% minimum to receive the slot`,
     })),
   ];
   const chosen = pickDestination(ranking, worst);
@@ -197,8 +198,8 @@ export function decideAuto(input: AutoInput): AutoDecision {
       action: AutoAction.Keep,
       reason: AutoReason.NoCandidate,
       message: keepsUntilLimit
-        ? `A conta ativa (${input.activeAccountId}) ${why}, mas nenhuma outra que ainda responde está mais leve. Sigo nela até o limite.`
-        : `A conta ativa (${input.activeAccountId}) ${why}, mas nenhuma conta guardada no cofre está permitida para esta pasta e ainda responde. Mantenho.`,
+        ? `The active account (${input.activeAccountId}) ${why}, but no other responsive account is lighter. Staying on it until the limit.`
+        : `The active account (${input.activeAccountId}) ${why}, but no account stored in the vault is permitted for this folder and still responding. Keeping it.`,
     };
   }
   return {
@@ -207,7 +208,7 @@ export function decideAuto(input: AutoInput): AutoDecision {
     action: AutoAction.Swap,
     reason,
     to: chosen.accountId,
-    message: `A conta ativa (${input.activeAccountId}) ${why}. ${describeDestination(chosen, now, zone, "Proponho trocar o slot para")}.`,
+    message: `The active account (${input.activeAccountId}) ${why}. ${describeDestination(chosen, now, zone, "Proposing to swap the slot to")}.`,
   };
 }
 

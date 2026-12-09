@@ -6,13 +6,13 @@ import { type HarvestState, type UnattendedDecision, UnattendedReason } from "./
 
 const autoStateSchema = z.strictObject({
   version: z.literal(1),
-  /** Quando a última troca automática terminou. */
+  /** When the last auto-swap finished. */
   lastSwapAt: z.iso.datetime({ offset: true }).nullable(),
-  /** Situação "sem candidata" já avisada (conjunto de contas + horário de volta). */
+  /** "No candidate" situation already notified (set of accounts + comeback time). */
   noCandidateKey: z.string().nullable(),
-  /** Falha de troca já avisada (de -> para). */
+  /** Swap failure already notified (from -> to). */
   failureKey: z.string().nullable(),
-  /** Colheita em andamento: conta colhida, conta de origem e reset da semana colhida. Arquivo antigo = nenhuma. */
+  /** Harvest in progress: harvested account, origin account and reset of the harvested week. An old file means none. */
   harvest: z
     .strictObject({
       harvestedAccountId: z.string().min(1),
@@ -21,7 +21,7 @@ const autoStateSchema = z.strictObject({
     })
     .nullable()
     .default(null),
-  /** Troca recusada por escrita recente no slot em rodadas seguidas (de -> para, rodadas, se já avisou). */
+  /** Swap refused because of recent slot writes in consecutive runs (from -> to, runs, whether already notified). */
   refusal: z
     .strictObject({
       key: z.string().min(1),
@@ -32,7 +32,7 @@ const autoStateSchema = z.strictObject({
     .default(null),
 });
 export type AutoState = z.infer<typeof autoStateSchema>;
-/** O que se pode gravar: os campos novos são opcionais (valem null), como no arquivo antigo. */
+/** What can be saved: the newer fields are optional (default to null), as in the older file. */
 export type AutoStateInput = z.input<typeof autoStateSchema>;
 
 export function emptyAutoState(): AutoState {
@@ -47,9 +47,9 @@ export function emptyAutoState(): AutoState {
 }
 
 /**
- * Colheita depois desta rodada. Troca `committed` por `harvest-expiring` abre a colheita (reset da semana
- * colhida = expiração da folga do destino no ranking; sem ele, nenhuma colheita). Qualquer outra troca
- * `committed` encerra. Sem troca, a colheita só segue se a conta colhida ainda é a ativa.
+ * Harvest state after this run. A `committed` swap for `harvest-expiring` opens the harvest (reset of the
+ * harvested week = expiry of the destination's headroom in the ranking; without it, no harvest). Any other
+ * `committed` swap ends it. Without a swap, the harvest only continues if the harvested account is still active.
  */
 export function nextHarvestState(
   current: HarvestState | null,
@@ -72,7 +72,7 @@ export function nextHarvestState(
   return null;
 }
 
-/** Memória da troca automática (`auto-state.json`). Arquivo ilegível equivale a vazio: só custa um aviso repetido. */
+/** Auto-swap memory (`auto-state.json`). An unreadable file is treated as empty: it only costs a repeated notification. */
 export class AutoStateStore {
   constructor(private readonly file: string) {}
 

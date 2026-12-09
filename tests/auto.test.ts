@@ -91,8 +91,8 @@ function decide(scenario: Scenario) {
   });
 }
 
-describe("decisão do cca auto", () => {
-  it("dado A em 50% na janela de 5 h, quando decide, então mantém", () => {
+describe("cca auto decision", () => {
+  it("given A at 50% in the 5 h window, when it decides, then it keeps", () => {
     // When
     const decision = decide({ usage: [sample("a", 50), sample("b", 10)] });
     // Then
@@ -100,16 +100,16 @@ describe("decisão do cca auto", () => {
     expect(decision.reason).toBe(AutoReason.ActiveWithinLimit);
   });
 
-  it("dado A em exatamente 90% com o reset longe, quando decide, então propõe trocar (o limiar vale com >=)", () => {
+  it("given A at exactly 90% with the reset far away, when it decides, then it proposes a swap (the threshold applies with >=)", () => {
     // When
     const decision = decide({ usage: [sample("a", 90), sample("b", 10)] });
     // Then
     expect(decision.action).toBe(AutoAction.Swap);
     expect(decision.to).toBe("b");
-    expect(decision.message).toContain("saio em 90%");
+    expect(decision.message).toContain("leaving at 90%");
   });
 
-  it("dado A em 95% na 5 h com o reset em 20 min, quando decide, então segue nela até perto do limite", () => {
+  it("given A at 95% in the 5 h window with the reset in 20 min, when it decides, then it stays on it until close to the limit", () => {
     // When
     const decision = decide({
       usage: [sample("a", 95, { fiveHourResetsAt: "2026-12-07T15:20:00.000Z" }), sample("b", 10)],
@@ -117,11 +117,11 @@ describe("decisão do cca auto", () => {
     // Then
     expect(decision.action).toBe(AutoAction.Keep);
     expect(decision.reason).toBe(AutoReason.StayNearReset);
-    expect(decision.message).toContain("reset da janela de 5 h em 20 min");
-    expect(decision.message).toContain("sigo nela até 98%");
+    expect(decision.message).toContain("reset of the 5 h window in 20 min");
+    expect(decision.message).toContain("staying on it until 98%");
   });
 
-  it("dado A a 92% na semana (5 h em 10%) com o reset longe, quando decide, então a semana também faz sair", () => {
+  it("given A at 92% in the week (5 h at 10%) with the reset far away, when it decides, then the week also makes it leave", () => {
     // When
     const decision = decide({
       usage: [
@@ -132,10 +132,10 @@ describe("decisão do cca auto", () => {
     // Then
     expect(decision.action).toBe(AutoAction.Swap);
     expect(decision.reason).toBe(AutoReason.ActiveOverThreshold);
-    expect(decision.message).toContain("reset da semana longe");
+    expect(decision.message).toContain("reset of the week far away");
   });
 
-  it("dado duas candidatas com a mesma folga e resets diferentes, quando decide, então vai para a que expira antes", () => {
+  it("given two candidates with the same headroom and different resets, when it decides, then it goes to the one that expires first", () => {
     // When
     const decision = decide({
       usage: [
@@ -148,7 +148,7 @@ describe("decisão do cca auto", () => {
     expect(decision.to).toBe("c");
   });
 
-  it("dado A em 95% e B com folga, quando decide, então propõe trocar para B (a de maior folga)", () => {
+  it("given A at 95% and B with headroom, when it decides, then it proposes swapping to B (the one with the most headroom)", () => {
     // When
     const decision = decide({ usage: [sample("a", 95), sample("b", 30), sample("c", 10)] });
     // Then
@@ -158,7 +158,7 @@ describe("decisão do cca auto", () => {
     expect(decision.to).toBe("c");
   });
 
-  it("dado A bloqueada (mesmo abaixo do limiar) e B com folga, quando decide, então propõe trocar", () => {
+  it("given A blocked (even below the threshold) and B with headroom, when it decides, then it proposes a swap", () => {
     // When
     const decision = decide({
       usage: [sample("a", 40, { blocked: true }), sample("b", 20)],
@@ -169,7 +169,7 @@ describe("decisão do cca auto", () => {
     expect(decision.to).toBe("b");
   });
 
-  it("dado A acima do limiar e B mais leve ainda que acima do limiar, quando decide, então troca para B", () => {
+  it("given A above the threshold and B lighter though also above the threshold, when it decides, then it swaps to B", () => {
     // When
     const decision = decide({ usage: [sample("a", 95), sample("b", 92), sample("c", 97)] });
     // Then
@@ -178,16 +178,16 @@ describe("decisão do cca auto", () => {
     expect(decision.to).toBe("b");
   });
 
-  it("dado A acima do limiar e as guardadas ainda mais cheias, quando decide, então segue em A até o limite", () => {
+  it("given A above the threshold and the stored accounts even fuller, when it decides, then it stays on A until the limit", () => {
     // When
     const decision = decide({ usage: [sample("a", 95), sample("b", 97), sample("c", 98)] });
     // Then
     expect(decision.action).toBe(AutoAction.Keep);
     expect(decision.reason).toBe(AutoReason.NoCandidate);
-    expect(decision.message).toContain("até o limite");
+    expect(decision.message).toContain("until the limit");
   });
 
-  it("dado candidata sem medição, quando A passa do limiar, então ela não conta como folga", () => {
+  it("given a candidate without a measurement, when A passes the threshold, then it does not count as headroom", () => {
     // When
     const decision = decide({ usage: [sample("a", 95)] });
     // Then
@@ -195,7 +195,7 @@ describe("decisão do cca auto", () => {
     expect(decision.to).toBeNull();
   });
 
-  it("dado limiar configurado em 50, quando A está em 60% e B em 20%, então troca", () => {
+  it("given a threshold configured at 50, when A is at 60% and B at 20%, then it swaps", () => {
     // When
     const decision = decide({ threshold: 50, usage: [sample("a", 60), sample("b", 20)] });
     // Then
@@ -203,7 +203,7 @@ describe("decisão do cca auto", () => {
     expect(decision.thresholdPercent).toBe(50);
   });
 
-  it("dado pasta de trabalho e candidata pessoal, quando A passa do limiar, então a política corta a candidata", () => {
+  it("given a work folder and a personal candidate, when A passes the threshold, then the policy cuts the candidate", () => {
     // Given
     const accounts = [account("a"), account("b", { class: "personal" })];
     // When
@@ -215,10 +215,10 @@ describe("decisão do cca auto", () => {
     });
     // Then
     expect(decision.reason).toBe(AutoReason.NoCandidate);
-    expect(decision.excluded.find((entry) => entry.accountId === "b")?.reason).toContain("Não pode");
+    expect(decision.excluded.find((entry) => entry.accountId === "b")?.reason).toContain("Not allowed");
   });
 
-  it("dado candidata bloqueada, quando A passa do limiar, então ela não é escolhida", () => {
+  it("given a blocked candidate, when A passes the threshold, then it is not chosen", () => {
     // When
     const decision = decide({
       usage: [sample("a", 95), sample("b", 10, { blocked: true }), sample("c", 40)],
@@ -227,7 +227,7 @@ describe("decisão do cca auto", () => {
     expect(decision.to).toBe("c");
   });
 
-  it("dado candidata reservada por outro titular, quando A passa do limiar, então ela é pulada", () => {
+  it("given a candidate reserved by another holder, when A passes the threshold, then it is skipped", () => {
     // Given
     const reservation: Reservation = {
       accountId: "b",
@@ -244,7 +244,7 @@ describe("decisão do cca auto", () => {
     expect(decision.to).toBe("c");
   });
 
-  it("dado A reservada por outro titular e acima do limiar, quando decide, então mantém para não tirar a conta dele", () => {
+  it("given A reserved by another holder and above the threshold, when it decides, then it keeps it so as not to take the account away from them", () => {
     // Given
     const reservation: Reservation = {
       accountId: "a",
@@ -259,11 +259,11 @@ describe("decisão do cca auto", () => {
     expect(decision.action).toBe(AutoAction.Keep);
   });
 
-  it("dado A não medida, quando decide, então mantém sem trocar às cegas", () => {
+  it("given A not measured, when it decides, then it keeps it without swapping blindly", () => {
     expect(decide({ usage: [sample("b", 5)] }).reason).toBe(AutoReason.ActiveNotMeasured);
   });
 
-  it("dado o cofre sem conta ativa, quando decide, então fica indeciso e explica o passo", () => {
+  it("given the vault with no active account, when it decides, then it stays undecided and explains the step", () => {
     // When
     const decision = decide({ active: null, usage: [sample("b", 5)] });
     // Then
@@ -271,7 +271,7 @@ describe("decisão do cca auto", () => {
     expect(decision.message).toContain("cca vault import");
   });
 
-  it("dado B que é a mesma conta real de A, quando A passa do limiar, então B não é candidata", () => {
+  it("given B being the same real account as A, when A passes the threshold, then B is not a candidate", () => {
     // Given
     const accounts = [account("a", { accountHash: "abcdef" }), account("b", { accountHash: "abcdef" })];
     // When
@@ -284,7 +284,7 @@ describe("decisão do cca auto", () => {
     expect(decision.to).toBeNull();
   });
 
-  it("dado reset da janela já passado, quando a amostra é velha, então vale zero e mantém", () => {
+  it("given a window reset already past, when the sample is old, then it counts as zero and keeps", () => {
     // When
     const decision = decide({
       usage: [sample("a", 99, { fiveHourResetsAt: "2026-12-07T14:00:00.000Z" }), sample("b", 5)],
@@ -365,8 +365,8 @@ async function readEvents(lab: Lab): Promise<Record<string, unknown>[]> {
   }
 }
 
-describe("cca auto na CLI (laboratório)", () => {
-  it("dado A em 95% e B em 20%, quando roda sem --apply, então mostra o plano, não troca nada e grava um evento", async () => {
+describe("cca auto in the CLI (lab)", () => {
+  it("given A at 95% and B at 20%, when it runs without --apply, then it shows the plan, swaps nothing and records an event", async () => {
     // Given
     const lab = await labWithAAndB();
     await seedUsage(lab, "a", 95);
@@ -376,9 +376,9 @@ describe("cca auto na CLI (laboratório)", () => {
     const run = await runAuto(lab, []);
     // Then
     const text = run.out.join("\n");
-    expect(text).toContain("Proponho trocar o slot para b");
-    expect(text).toContain("gravar no slot a credencial da conta de entrada (b)");
-    expect(text).toContain("Nada foi trocado");
+    expect(text).toContain("Proposing to swap the slot to b");
+    expect(text).toContain("write the incoming account's credential (b) to the slot");
+    expect(text).toContain("Nothing was swapped");
     expect(await lab.readSlotCredential()).toBe(slotBefore);
     expect((await lab.swapper().loadState()).activeAccountId).toBe("a");
     const events = await readEvents(lab);
@@ -397,7 +397,7 @@ describe("cca auto na CLI (laboratório)", () => {
     expect((await stat(lab.paths.eventsFile)).mode & 0o777).toBe(0o600);
   });
 
-  it("dado A em 40%, quando roda, então mantém e o evento registra keep", async () => {
+  it("given A at 40%, when it runs, then it keeps and the event records keep", async () => {
     // Given
     const lab = await labWithAAndB();
     await seedUsage(lab, "a", 40);
@@ -411,7 +411,7 @@ describe("cca auto na CLI (laboratório)", () => {
     expect((await readEvents(lab))[0]).toMatchObject({ action: "keep", reason: "active-within-limit" });
   });
 
-  it("dado --apply em laboratório, quando A passa do limiar, então troca para B, o slot muda e há dois eventos", async () => {
+  it("given --apply in the lab, when A passes the threshold, then it swaps to B, the slot changes and there are two events", async () => {
     // Given
     const lab = await labWithAAndB();
     await seedUsage(lab, "a", 99);
@@ -429,7 +429,7 @@ describe("cca auto na CLI (laboratório)", () => {
     expect(typeof events[1]?.journalId).toBe("string");
   });
 
-  it("dado --limiar acima do uso, quando passa --threshold 99, então mantém mesmo com A em 95%", async () => {
+  it("given --threshold above the usage, when --threshold 99 is passed, then it keeps even with A at 95%", async () => {
     // Given
     const lab = await labWithAAndB();
     await seedUsage(lab, "a", 95);
@@ -437,11 +437,11 @@ describe("cca auto na CLI (laboratório)", () => {
     // When
     const run = await runAuto(lab, ["--threshold", "99", "--apply"]);
     // Then
-    expect(run.out.join("\n")).toContain("abaixo do limiar de 99%");
+    expect(run.out.join("\n")).toContain("below the 99% threshold");
     expect((await lab.swapper().loadState()).activeAccountId).toBe("a");
   });
 
-  it("dado limiar inválido, quando roda, então recusa com código 2 sem gravar evento", async () => {
+  it("given an invalid threshold, when it runs, then it refuses with code 2 without recording an event", async () => {
     // Given
     const lab = await labWithAAndB();
     // When
@@ -451,7 +451,7 @@ describe("cca auto na CLI (laboratório)", () => {
     expect(await readEvents(lab)).toEqual([]);
   });
 
-  it("dado o slot real (backend não é arquivo), quando roda --apply sem --live, então recusa, o slot não muda e o evento marca not-authorized", async () => {
+  it("given the real slot (backend is not a file), when it runs --apply without --live, then it refuses, the slot does not change and the event marks not-authorized", async () => {
     // Given
     const lab = await labWithAAndB();
     await seedUsage(lab, "a", 99);
@@ -471,7 +471,7 @@ describe("cca auto na CLI (laboratório)", () => {
     expect(events[1]).toMatchObject({ type: "auto.swap", action: "not-authorized" });
   });
 
-  it("dado o slot real com --live e confirmação digitada, quando roda --apply, então só então troca (no cofre de laboratório injetado)", async () => {
+  it("given the real slot with --live and a typed confirmation, when it runs --apply, then only then does it swap (in the injected lab vault)", async () => {
     // Given
     const lab = await labWithAAndB();
     await seedUsage(lab, "a", 99);
@@ -494,7 +494,7 @@ describe("cca auto na CLI (laboratório)", () => {
     expect((await lab.swapper().loadState()).activeAccountId).toBe("b");
   });
 
-  it("dado o slot real com --live mas sem terminal interativo, quando roda --apply, então recusa", async () => {
+  it("given the real slot with --live but without an interactive terminal, when it runs --apply, then it refuses", async () => {
     // Given
     const lab = await labWithAAndB();
     await seedUsage(lab, "a", 99);
@@ -511,7 +511,7 @@ describe("cca auto na CLI (laboratório)", () => {
     expect((await lab.swapper().loadState()).activeAccountId).toBe("a");
   });
 
-  it("dado o `auto` sem --apply no slot real, quando só decide, então não pede --live nem confirmação (não troca nada)", async () => {
+  it("given `auto` without --apply on the real slot, when it only decides, then it asks for neither --live nor confirmation (it swaps nothing)", async () => {
     // Given
     const lab = await labWithAAndB();
     await seedUsage(lab, "a", 99);
@@ -524,10 +524,10 @@ describe("cca auto na CLI (laboratório)", () => {
     const run = await runAuto(lab, [], real);
     // Then
     expect(run.exitCode).toBe(0);
-    expect(run.out.join("\n")).toContain("Proponho trocar");
+    expect(run.out.join("\n")).toContain("Proposing to swap");
   });
 
-  it("dado a decisão e a troca feitas, quando varre eventos, saída e pasta de estado, então nenhum segredo fictício aparece", async () => {
+  it("given the decision and the swap done, when it scans events, output and the state folder, then no fictional secret appears", async () => {
     // Given
     const lab = await labWithAAndB();
     await seedUsage(lab, "a", 99);
@@ -545,32 +545,32 @@ describe("cca auto na CLI (laboratório)", () => {
     expect(everything).not.toMatch(/FICT-/);
   });
 
-  it("dado --measure, quando a conta guardada não tem pasta, então o claude -p /usage só roda para a conta que abre agora", async () => {
+  it("given --measure, when the stored account has no folder, then claude -p /usage only runs for the account that opens now", async () => {
     // Given
     const lab = await labWithAAndB();
     const calls: { args: readonly string[] }[] = [];
     const meterRunner = {
       run: async (request: { args: readonly string[] }) => {
         calls.push(request);
-        return "Current session: 40% used · resets Dec 7 at 6:00pm (America/Sao_Paulo)";
+        return "Current session: 40% used · resets Dec 7 at 6:00pm (UTC)";
       },
     };
     // When
-    await runAuto(lab, ["--measure"], { meterRunner, timeZone: "America/Sao_Paulo" });
+    await runAuto(lab, ["--measure"], { meterRunner, timeZone: "UTC" });
     // Then
     expect(calls).toHaveLength(1);
   });
 });
 
-describe("janela de escrita recente da troca", () => {
-  it("dado o padrão do motor, quando lê a constante, então são 10 segundos", async () => {
+describe("recent-write window of the swap", () => {
+  it("given the engine default, when it reads the constant, then it is 10 seconds", async () => {
     // Given / When
     const { DEFAULT_RECENT_WRITE_WINDOW_MS } = await import("../src/swap/constants.js");
     // Then
     expect(DEFAULT_RECENT_WRITE_WINDOW_MS).toBe(10_000);
   });
 
-  it("dado o slot escrito há 5 s e nenhuma janela informada, quando troca, então recusa pelo padrão de 10 s", async () => {
+  it("given the slot written 5 s ago and no window given, when it swaps, then it refuses by the 10 s default", async () => {
     // Given
     const lab = await labWithAAndB();
     const { utimes } = await import("node:fs/promises");
@@ -591,6 +591,6 @@ describe("janela de escrita recente da troca", () => {
     const report = await swapper.swap("b");
     // Then
     expect(report.outcome).toBe("refused");
-    expect(report.messages.join(" ")).toMatch(/escrita no slot há 5 s \(janela de 10 s\)/);
+    expect(report.messages.join(" ")).toMatch(/the slot was written 5 s ago \(window of 10 s\)/);
   });
 });

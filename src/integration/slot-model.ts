@@ -3,21 +3,21 @@ import type { VaultState } from "../swap/constants.js";
 import type { SwapState } from "../swap/state-store.js";
 
 /**
- * MODELO DO SLOT DINÂMICO (decisão da onda 4)
+ * DYNAMIC SLOT MODEL
  *
- * Antes, uma conta com `configDir` nulo era "a conta fixa do slot padrão (~/.claude)". Com a troca a quente o slot
- * passa a ser um lugar que muda de dono: a pasta nula significa "a conta que estiver ativa no slot agora".
- * Quem diz qual é a conta ativa é o estado do cofre (`swap-state.json`, fonte única, gravado só pela troca):
+ * An account with a null `configDir` used to be "the fixed account of the default slot (~/.claude)". With hot swap
+ * the slot becomes a place that changes hands: a null folder means "whichever account is active in the slot now".
+ * The vault state (`swap-state.json`, the single source, written only by the swap) says which account is active:
  *
- * - conta com pasta própria: continua sendo ela (papel `folder`); roda com CLAUDE_CONFIG_DIR dela;
- * - conta sem pasta e igual à ativa do cofre: está no slot agora (`active`), roda sem a variável;
- * - conta sem pasta, no cofre, que não é a ativa: guardada (`parked`); usar exige trocar o slot antes;
- * - conta sem pasta, fora do cofre, enquanto o cofre tem outra conta ativa: registro velho (`stale`), o slot hoje
- *   é de outra conta; não serve para rodar nem para medir por comando;
- * - conta sem pasta e o cofre sem conta ativa: o slot não está sob controle do cca; vale o comportamento anterior
- *   (`assumed`: a conta do registro é a do slot).
+ * - account with its own folder: stays itself (role `folder`); runs with its own CLAUDE_CONFIG_DIR;
+ * - account without a folder that equals the vault's active one: is in the slot now (`active`), runs without the variable;
+ * - account without a folder, in the vault, that is not the active one: parked (`parked`); using it requires swapping the slot first;
+ * - account without a folder, outside the vault, while the vault has another active account: stale registry entry
+ *   (`stale`), the slot today belongs to another account; it is neither runnable nor measurable by command;
+ * - account without a folder and the vault with no active account: the slot is not under cca's control; the
+ *   previous behaviour applies (`assumed`: the registry's account is the slot's).
  *
- *  * O campo `vaulted` do registro deixa de ser lido do arquivo: é derivado do estado do cofre (nenhuma duplicação).
+ * The registry's `vaulted` field is no longer read from the file: it is derived from the vault state (no duplication).
  */
 export const SlotRole = {
   Folder: "folder",
@@ -30,20 +30,20 @@ export type SlotRole = (typeof SlotRole)[keyof typeof SlotRole];
 
 export interface VaultInfo {
   readonly state: typeof VaultState.Parked | typeof VaultState.Active;
-  /** true = a cópia do cofre é só backup (a viva está no slot) ou pode estar velha. */
+  /** true = the vault copy is only a backup (the live one is in the slot) or may be stale. */
   readonly copyObsolete: boolean;
 }
 
 export interface AccountView {
-  /** O registro com `vaulted` derivado do cofre. */
+  /** The registry record with `vaulted` derived from the vault. */
   readonly account: AccountRecord;
   readonly role: SlotRole;
-  /** A conta vive hoje no slot padrão (o cofre a marca como ativa). */
+  /** The account lives in the default slot today (the vault marks it as active). */
   readonly inSlot: boolean;
   readonly vault: VaultInfo | null;
-  /** Dá para abrir o `claude` nesta conta agora, sem trocar o slot. */
+  /** `claude` can be opened on this account now, without swapping the slot. */
   readonly runnableNow: boolean;
-  /** Por que não dá (texto em português), quando `runnableNow` é false. */
+  /** Why not (text in English), when `runnableNow` is false. */
   readonly blockedReason: string | null;
 }
 
@@ -56,10 +56,10 @@ function roleOf(account: AccountRecord, state: SwapState): SlotRole {
 
 function blockedReasonOf(role: SlotRole, account: AccountRecord, state: SwapState): string | null {
   if (role === SlotRole.Parked) {
-    return `Está guardada no cofre; para usá-la troque o slot padrão (cca swap ${account.id}).`;
+    return `It is stored in the vault; to use it, swap the default slot (cca swap ${account.id}).`;
   }
   if (role === SlotRole.Stale) {
-    return `O slot padrão hoje é da conta ${state.activeAccountId ?? "?"}; esta conta não tem pasta própria e não está nele.`;
+    return `The default slot currently belongs to account ${state.activeAccountId ?? "?"}; this account has no folder of its own and is not in it.`;
   }
   return null;
 }
@@ -83,17 +83,17 @@ export function buildAccountViews(
   });
 }
 
-/** Contas que estão no cofre mas não no registro (o `vault import`/`login` as registra; isto cobre estado antigo). */
+/** Accounts that are in the vault but not in the registry (`vault import`/`login` registers them; this covers old state). */
 export function vaultOnlyIds(accounts: readonly AccountRecord[], state: SwapState): readonly AccountId[] {
   const known = new Set(accounts.map((account) => account.id));
   return Object.keys(state.accounts).filter((id) => !known.has(id));
 }
 
 export interface SlotSummary {
-  /** Conta ativa no slot segundo o cofre; null = o cofre não sabe (slot fora do controle do cca). */
+  /** Active account in the slot according to the vault; null = the vault does not know (slot outside cca's control). */
   readonly activeAccountId: AccountId | null;
   readonly activeLabel: string | null;
-  /** Contas guardadas no cofre (que não são a ativa). */
+  /** Accounts stored in the vault (that are not the active one). */
   readonly parkedIds: readonly AccountId[];
   readonly vaultOnlyIds: readonly AccountId[];
 }
@@ -112,7 +112,7 @@ export function summarizeSlot(
   };
 }
 
-/** Conta cuja cota Anthropic dá para medir e que entra na escolha automática: nem a de registro velho. */
+/** Account whose Anthropic quota can be measured and that takes part in the automatic choice: not a stale registry entry. */
 export function isAnthropicMeasurable(view: AccountView): boolean {
   return view.role !== SlotRole.Stale;
 }

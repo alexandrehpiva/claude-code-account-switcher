@@ -11,6 +11,7 @@ import {
 } from "../src/auto/unattended-decision.js";
 import type { AccountClass, AccountRecord, Reservation, UsageSample } from "../src/core/types.js";
 import { buildAccountViews } from "../src/integration/slot-model.js";
+import { formatInstantPt } from "../src/meter/time.js";
 import { PROPOSED_POLICY } from "../src/policy/schema.js";
 import { SourceKind, VaultState } from "../src/swap/constants.js";
 import { emptyState, type SwapState } from "../src/swap/state-store.js";
@@ -21,11 +22,17 @@ const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 const HOME = "/home/fake";
 const WORK_FOLDER = "/home/fake/work/app";
+const ZONE = "UTC";
+
+/** Time as the messages print it, in the test time zone. */
+function at(instant: string): string {
+  return formatInstantPt(new Date(instant), ZONE);
+}
 
 interface Spec {
   readonly id: string;
   readonly cls?: AccountClass;
-  /** false = não guardada no cofre. */
+  /** false = not stored in the vault. */
   readonly vaulted?: boolean;
 }
 
@@ -117,6 +124,7 @@ function decide(scenario: Scenario) {
     userHome: HOME,
     folders: scenario.folders ?? [],
     foldersUnknown: false,
+    timeZone: ZONE,
     lastSwapAt:
       scenario.lastSwapAt === undefined || scenario.lastSwapAt === null
         ? null
@@ -131,18 +139,18 @@ function decide(scenario: Scenario) {
   });
 }
 
-const REAL_0631_NOW = "2026-12-09T09:30:21.000Z";
-const REAL_0631_ACCOUNTS: readonly Spec[] = [
+const PERSONAL_NOW = "2026-12-09T09:30:21.000Z";
+const PERSONAL_ACCOUNTS: readonly Spec[] = [
   { id: "personal", cls: "personal" },
   { id: "work-a" },
   { id: "work-b", vaulted: false },
   { id: "dev-a" },
 ];
-function real0631(five: Window, extra: Partial<Scenario> = {}): Scenario {
+function personalScenario(five: Window, extra: Partial<Scenario> = {}): Scenario {
   return {
-    now: REAL_0631_NOW,
+    now: PERSONAL_NOW,
     active: "personal",
-    accounts: REAL_0631_ACCOUNTS,
+    accounts: PERSONAL_ACCOUNTS,
     usage: {
       personal: { ...five, week: 35, weekReset: "2026-12-15T00:00:00.000Z" },
       "work-a": {
@@ -158,7 +166,7 @@ function real0631(five: Window, extra: Partial<Scenario> = {}): Scenario {
   };
 }
 
-const REAL_0631_HISTORY = [
+const PERSONAL_HISTORY = [
   { five: 91, fiveReset: "2026-12-09T09:50:00.000Z", measuredAt: "2026-12-09T09:04:48.000Z" },
   { five: 94, fiveReset: "2026-12-09T09:50:00.000Z", measuredAt: "2026-12-09T09:09:57.000Z" },
   { five: 94, fiveReset: "2026-12-09T09:50:00.000Z", measuredAt: "2026-12-09T09:15:04.000Z" },
@@ -166,10 +174,10 @@ const REAL_0631_HISTORY = [
   { five: 97, fiveReset: "2026-12-09T09:50:00.000Z", measuredAt: "2026-12-09T09:25:15.000Z" },
 ];
 
-describe("troca inteligente: casos reais de 09/12", () => {
-  it("dado a pessoal a 97% na 5 h com o reset longe e a work-a em 93% na semana, quando decide, então sai no limiar para a work-a e explica o reset longe", () => {
+describe("smart swap: realistic cases", () => {
+  it("given the personal account at 97% in the 5 h window with the reset far away and work-a at 93% in the week, when it decides, then it leaves at the threshold to work-a and explains the far reset", () => {
     // Given
-    const scenario = real0631({ five: 97, fiveReset: "2026-12-09T12:10:00.000Z" });
+    const scenario = personalScenario({ five: 97, fiveReset: "2026-12-09T12:10:00.000Z" });
     // When
     const decision = decide(scenario);
     // Then
@@ -182,16 +190,20 @@ describe("troca inteligente: casos reais de 09/12", () => {
       exitAtPercent: 90,
       projectedPercent: null,
     });
-    expect(decision.message).toContain("reset da janela de 5 h longe (09/12 09:10): saio em 90%");
-    expect(decision.message).toContain("Troco para work-a: folga de 7% que expira em 3 dias (12/12 21:00)");
+    expect(decision.message).toContain(
+      `reset of the 5 h window far away (${at("2026-12-09T12:10:00.000Z")}): leaving at 90%`,
+    );
+    expect(decision.message).toContain(
+      `Swapping to work-a: headroom of 7% that expires in 3 days (${at(WEEK_ENDS)})`,
+    );
     expect(decision.excluded.map((entry) => entry.accountId).sort()).toEqual(["dev-a", "work-b"]);
   });
 
-  it("dado a mesma pessoal com o reset da 5 h a 20 min e o histórico real de subida, quando decide, então sai pela projeção antes de estourar", () => {
+  it("given the same personal account with the 5 h reset in 20 min and the real rising history, when it decides, then it leaves by the projection before overflowing", () => {
     // Given
-    const scenario = real0631(
+    const scenario = personalScenario(
       { five: 97, fiveReset: "2026-12-09T09:50:00.000Z" },
-      { history: { personal: REAL_0631_HISTORY } },
+      { history: { personal: PERSONAL_HISTORY } },
     );
     // When
     const decision = decide(scenario);
@@ -202,34 +214,36 @@ describe("troca inteligente: casos reais de 09/12", () => {
     expect(decision.plan?.nearReset).toBe(true);
     expect(decision.plan?.exitAtPercent).toBe(98);
     expect(decision.plan?.projectedPercent).toBeGreaterThanOrEqual(100);
-    expect(decision.message).toContain("no ritmo das últimas medições chega a");
-    expect(decision.message).toContain("saio antes de estourar");
+    expect(decision.message).toContain("at the pace of the latest measurements it reaches");
+    expect(decision.message).toContain("leaving before it overflows");
   });
 
-  it("dado o mesmo estado sem histórico, quando decide, então segue na pessoal até perto do limite (StayNearReset)", () => {
+  it("given the same state without history, when it decides, then it stays on the personal account until close to the limit (StayNearReset)", () => {
     // Given
-    const scenario = real0631({ five: 97, fiveReset: "2026-12-09T09:50:00.000Z" });
+    const scenario = personalScenario({ five: 97, fiveReset: "2026-12-09T09:50:00.000Z" });
     // When
     const decision = decide(scenario);
     // Then
     expect(decision.action).toBe(UnattendedAction.Keep);
     expect(decision.reason).toBe(UnattendedReason.StayNearReset);
     expect(decision.plan?.projectedPercent).toBeNull();
-    expect(decision.message).toContain("reset da janela de 5 h em 19 min (09/12 06:50): sigo nela até 98%");
+    expect(decision.message).toContain(
+      `reset of the 5 h window in 19 min (${at("2026-12-09T09:50:00.000Z")}): staying on it until 98%`,
+    );
   });
 });
 
-const REAL_0903_ACCOUNTS: readonly Spec[] = [
+const WEEK_LIMIT_ACCOUNTS: readonly Spec[] = [
   { id: "work-a" },
   { id: "work-b" },
   { id: "personal", cls: "personal" },
   { id: "dev-a" },
 ];
-function real0903(now: string, extra: Partial<Scenario> = {}): Scenario {
+function weekLimitScenario(now: string, extra: Partial<Scenario> = {}): Scenario {
   return {
     now,
     active: "work-a",
-    accounts: REAL_0903_ACCOUNTS,
+    accounts: WEEK_LIMIT_ACCOUNTS,
     usage: {
       "work-a": {
         five: 16,
@@ -252,10 +266,10 @@ function real0903(now: string, extra: Partial<Scenario> = {}): Scenario {
   };
 }
 
-describe("troca inteligente: o caso das 09:03:50", () => {
-  it("dado a work-a a 95% na semana com o reset longe e a work-b livre, quando decide, então troca para a work-b no limiar", () => {
+describe("smart swap: weekly window far from its reset", () => {
+  it("given work-a at 95% in the week with the reset far away and work-b free, when it decides, then it swaps to work-b at the threshold", () => {
     // Given
-    const scenario = real0903("2026-12-09T12:03:50.000Z");
+    const scenario = weekLimitScenario("2026-12-09T12:03:50.000Z");
     // When
     const decision = decide(scenario);
     // Then
@@ -263,12 +277,12 @@ describe("troca inteligente: o caso das 09:03:50", () => {
     expect(decision.reason).toBe(UnattendedReason.ExitThreshold);
     expect(decision.to).toBe("work-b");
     expect(decision.plan).toMatchObject({ limitingWindow: WorstWindow.Week, nearReset: false });
-    expect(decision.message).toContain("reset da semana longe (12/12 21:00): saio em 90%");
+    expect(decision.message).toContain(`reset of the week far away (${at(WEEK_ENDS)}): leaving at 90%`);
   });
 
-  it("dado o mesmo estado às 12:10:30 (a 5 h da pessoal resetou) e a política aceitando a pessoal, quando decide, então vai para a pessoal, que expira antes da work-b", () => {
+  it("given the same state at 12:10:30 (the personal 5 h window reset) and the policy accepting the personal account, when it decides, then it goes to the personal account, which expires before work-b", () => {
     // Given
-    const scenario = real0903("2026-12-09T12:10:30.000Z");
+    const scenario = weekLimitScenario("2026-12-09T12:10:30.000Z");
     // When
     const decision = decide(scenario);
     // Then
@@ -277,14 +291,14 @@ describe("troca inteligente: o caso das 09:03:50", () => {
     expect(decision.ranking[0]?.slackExpiresAt?.toISOString()).toBe("2026-12-15T00:00:00.000Z");
   });
 
-  it("dado o mesmo estado com sessão em pasta de trabalho que a política nega à pessoal, quando decide, então vai para a work-b", () => {
+  it("given the same state with a session in a work folder that the policy denies to the personal account, when it decides, then it goes to work-b", () => {
     // Given
-    const scenario = real0903("2026-12-09T12:10:30.000Z", { folders: [WORK_FOLDER] });
+    const scenario = weekLimitScenario("2026-12-09T12:10:30.000Z", { folders: [WORK_FOLDER] });
     // When
     const decision = decide(scenario);
     // Then
     expect(decision.to).toBe("work-b");
-    expect(decision.excluded.find((entry) => entry.accountId === "personal")?.reason).toContain("política");
+    expect(decision.excluded.find((entry) => entry.accountId === "personal")?.reason).toContain("policy");
   });
 });
 
@@ -311,8 +325,8 @@ function saturday(extra: Partial<Scenario> = {}): Scenario {
   };
 }
 
-describe("troca inteligente: colheita da sobra que expira (sábado 21h)", () => {
-  it("dado a ativa livre e outra conta com 6% de sobra na semana que reseta em 6 h, quando decide, então colhe a sobra", () => {
+describe("smart swap: harvesting an expiring leftover (Saturday evening)", () => {
+  it("given a free active account and another account with 6% leftover in the week that resets in 6 h, when it decides, then it harvests the leftover", () => {
     // When
     const decision = decide(saturday());
     // Then
@@ -322,11 +336,11 @@ describe("troca inteligente: colheita da sobra que expira (sábado 21h)", () => 
     expect(decision.ranking[0]).toMatchObject({ accountId: "work-a", tier: DestinationTier.Harvest });
     expect(decision.ranking[0]?.slackExpiresAt?.toISOString()).toBe(WEEK_ENDS);
     expect(decision.message).toContain(
-      "a conta work-a tem 6% de sobra na semana, que reseta em 6 h (12/12 21:00): vou gastar a sobra antes que expire e depois volto para work-b",
+      `account work-a has 6% leftover in the week, which resets in 6 h (${at(WEEK_ENDS)}): will spend the leftover before it expires and then go back to work-b`,
     );
   });
 
-  it("dado a colheita em andamento e a work-a a 97% na semana com reset em 4 h, quando decide, então segue nela (StayNearReset)", () => {
+  it("given a harvest in progress and work-a at 97% in the week with the reset in 4 h, when it decides, then it stays on it (StayNearReset)", () => {
     // Given
     const now = "2026-12-12T20:00:00.000Z";
     const scenario = saturday({
@@ -347,7 +361,7 @@ describe("troca inteligente: colheita da sobra que expira (sábado 21h)", () => 
     expect(decision.plan).toMatchObject({ limitingWindow: WorstWindow.Week, nearReset: true });
   });
 
-  it("dado a work-a a 98% na semana (a sobra acabou), quando decide, então sai para a work-b", () => {
+  it("given work-a at 98% in the week (the leftover is gone), when it decides, then it leaves for work-b", () => {
     // Given
     const scenario = saturday({
       now: "2026-12-12T20:30:00.000Z",
@@ -376,7 +390,7 @@ describe("troca inteligente: colheita da sobra que expira (sábado 21h)", () => 
     harvest: HARVEST,
   } as const;
 
-  it("dado a semana da work-a resetada, quando decide, então volta para a work-b (HarvestReturn)", () => {
+  it("given the work-a week reset, when it decides, then it goes back to work-b (HarvestReturn)", () => {
     // When
     const decision = decide(saturday({ ...AFTER_RESET, lastSwapAt: "2026-12-12T20:00:00.000Z" }));
     // Then
@@ -385,7 +399,7 @@ describe("troca inteligente: colheita da sobra que expira (sábado 21h)", () => 
     expect(decision.to).toBe("work-b");
   });
 
-  it("dado o mesmo caso com a última troca há 10 min, quando decide, então espera o intervalo mínimo", () => {
+  it("given the same case with the last swap 10 min ago, when it decides, then it waits for the minimum interval", () => {
     // When
     const decision = decide(saturday({ ...AFTER_RESET, lastSwapAt: "2026-12-12T23:55:00.000Z" }));
     // Then
@@ -393,7 +407,7 @@ describe("troca inteligente: colheita da sobra que expira (sábado 21h)", () => 
     expect(decision.reason).toBe(UnattendedReason.MinInterval);
   });
 
-  it("dado a conta de origem sem servir (bloqueada) depois do reset, quando decide, então fica e segue a regra normal", () => {
+  it("given the origin account unusable (blocked) after the reset, when it decides, then it stays and follows the normal rule", () => {
     // Given
     const scenario = saturday({
       ...AFTER_RESET,
@@ -409,10 +423,10 @@ describe("troca inteligente: colheita da sobra que expira (sábado 21h)", () => 
     expect(decision.action).toBe(UnattendedAction.Keep);
     expect(decision.reason).toBe(UnattendedReason.ActiveWithinLimit);
     expect(decision.to).toBeNull();
-    expect(decision.message).toContain("abaixo do limiar");
+    expect(decision.message).toContain("below the 90% threshold");
   });
 
-  it("dado a work-a a 98% de folga de 2% (colhida e esgotada), quando a ativa livre decide, então não a colhe de novo", () => {
+  it("given work-a at 98% with 2% headroom (harvested and exhausted), when the free active account decides, then it does not harvest it again", () => {
     // Given
     const scenario = saturday({
       usage: {
@@ -425,10 +439,12 @@ describe("troca inteligente: colheita da sobra que expira (sábado 21h)", () => 
     // Then
     expect(decision.action).toBe(UnattendedAction.Keep);
     expect(decision.reason).toBe(UnattendedReason.ActiveWithinLimit);
-    expect(decision.excluded.find((entry) => entry.accountId === "work-a")?.reason).toContain("folga de 2%");
+    expect(decision.excluded.find((entry) => entry.accountId === "work-a")?.reason).toContain(
+      "headroom of 2%",
+    );
   });
 
-  it("dado a work-a com a semana nova (1%, reset em 20/12), quando a ativa livre decide, então ela não é colheita", () => {
+  it("given work-a with the new week (1%, reset on Dec 20), when the free active account decides, then it is not a harvest", () => {
     // Given
     const scenario = saturday({
       now: "2026-12-13T00:10:00.000Z",
@@ -449,7 +465,7 @@ describe("troca inteligente: colheita da sobra que expira (sábado 21h)", () => 
     expect(decision.ranking[0]?.tier).toBe(DestinationTier.BelowThreshold);
   });
 
-  it("dado a ativa colhendo a própria semana (reseta em 5 h com 15% de sobra), quando outra tem colheita, então não colhe outra", () => {
+  it("given the active account harvesting its own week (resets in 5 h with 15% leftover), when another has a harvest, then it does not harvest another", () => {
     // Given
     const scenario = saturday({
       active: "work-b",
@@ -466,20 +482,20 @@ describe("troca inteligente: colheita da sobra que expira (sábado 21h)", () => 
     expect(decision.ranking[0]?.tier).toBe(DestinationTier.Harvest);
   });
 
-  it("dado a colheita possível e a última troca há 10 min, quando decide, então espera o intervalo mínimo e diz que dá para colher", () => {
+  it("given a possible harvest and the last swap 10 min ago, when it decides, then it waits for the minimum interval and says it can harvest", () => {
     // When
     const decision = decide(saturday({ lastSwapAt: "2026-12-12T17:50:00.000Z" }));
     // Then
     expect(decision.action).toBe(UnattendedAction.Keep);
     expect(decision.reason).toBe(UnattendedReason.MinInterval);
-    expect(decision.message).toContain("Dá para colher: a conta work-a tem 6% de sobra na semana");
+    expect(decision.message).toContain("Can harvest: account work-a has 6% leftover in the week");
   });
 
-  it("dado a colheita possível e a ativa reservada por outro titular, quando decide, então não tira a ativa", () => {
+  it("given a possible harvest and the active account reserved by another holder, when it decides, then it does not take the active account away", () => {
     // Given
     const reservation: Reservation = {
       accountId: "work-b",
-      holder: "owner-session",
+      holder: "other-session",
       reason: "",
       expiresAt: iso(SAT_NOW, HOUR),
     };
@@ -506,8 +522,8 @@ function pair(active: Window, other: Window, extra: Partial<Scenario> = {}): Sce
   };
 }
 
-describe("troca inteligente: bordas do plano de saída", () => {
-  it("dado a 5 h em 95% resetando em 20 min e a semana em 92% com reset longe, quando decide, então sai no limiar (a semana prende)", () => {
+describe("smart swap: exit plan edge cases", () => {
+  it("given the 5 h window at 95% resetting in 20 min and the week at 92% with a far reset, when it decides, then it leaves at the threshold (the week holds)", () => {
     // Given
     const scenario = pair(
       { five: 95, fiveReset: iso(NOW, 20 * MIN), week: 92, weekReset: FAR },
@@ -521,7 +537,7 @@ describe("troca inteligente: bordas do plano de saída", () => {
     expect(decision.plan).toMatchObject({ limitingWindow: WorstWindow.Week, nearReset: false });
   });
 
-  it("dado a semana em 95% resetando em 2 h e a 5 h em 60%, quando decide, então segue (StayNearReset)", () => {
+  it("given the week at 95% resetting in 2 h and the 5 h window at 60%, when it decides, then it stays (StayNearReset)", () => {
     // Given
     const scenario = pair(
       { five: 60, fiveReset: iso(NOW, 3 * HOUR), week: 95, weekReset: iso(NOW, 2 * HOUR) },
@@ -538,7 +554,7 @@ describe("troca inteligente: bordas do plano de saída", () => {
     });
   });
 
-  it("dado a 5 h em 95% resetando em 3 h e a semana em 96% resetando em 10 min, quando decide, então sai (a 5 h prende e está longe)", () => {
+  it("given the 5 h window at 95% resetting in 3 h and the week at 96% resetting in 10 min, when it decides, then it leaves (the 5 h window holds and is far away)", () => {
     // Given
     const scenario = pair(
       { five: 95, fiveReset: iso(NOW, 3 * HOUR), week: 96, weekReset: iso(NOW, 10 * MIN) },
@@ -551,7 +567,7 @@ describe("troca inteligente: bordas do plano de saída", () => {
     expect(decision.plan).toMatchObject({ limitingWindow: WorstWindow.FiveHour, nearReset: false });
   });
 
-  it("dado a ativa em 98% com o reset perto, quando decide, então sai pelo teto e a frase cita o teto", () => {
+  it("given the active account at 98% with the reset near, when it decides, then it leaves by the ceiling and the sentence mentions the ceiling", () => {
     // Given
     const scenario = pair(
       { five: 98, fiveReset: iso(NOW, 20 * MIN), week: 10, weekReset: FAR },
@@ -561,11 +577,11 @@ describe("troca inteligente: bordas do plano de saída", () => {
     const decision = decide(scenario);
     // Then
     expect(decision.reason).toBe(UnattendedReason.ExitThreshold);
-    expect(decision.message).toContain("reset da janela de 5 h em 20 min");
-    expect(decision.message).toContain("chegou ao teto de 98%");
+    expect(decision.message).toContain("reset of the 5 h window in 20 min");
+    expect(decision.message).toContain("reached the 98% ceiling");
   });
 
-  it("dado a ativa abaixo do limiar e sem colheita, quando decide, então mantém e diz quando sai", () => {
+  it("given the active account below the threshold and no harvest, when it decides, then it keeps it and says when it leaves", () => {
     // Given
     const scenario = pair(
       { five: 40, fiveReset: iso(NOW, 3 * HOUR), week: 30, weekReset: FAR },
@@ -576,11 +592,11 @@ describe("troca inteligente: bordas do plano de saída", () => {
     // Then
     expect(decision.action).toBe(UnattendedAction.Keep);
     expect(decision.reason).toBe(UnattendedReason.ActiveWithinLimit);
-    expect(decision.message).toContain("saio em 90%");
+    expect(decision.message).toContain("leaving at 90%");
     expect(decision.plan?.exitAtPercent).toBe(90);
   });
 
-  it("dado a ativa bloqueada dentro do intervalo mínimo, quando decide, então troca mesmo assim", () => {
+  it("given the active account blocked within the minimum interval, when it decides, then it swaps anyway", () => {
     // Given
     const scenario = pair(
       { five: 100, fiveReset: iso(NOW, HOUR), week: 20, weekReset: FAR },
@@ -600,7 +616,7 @@ describe("troca inteligente: bordas do plano de saída", () => {
     });
   });
 
-  it("dado a ativa bloqueada e nenhuma candidata, quando decide, então espera (contrato do roteador)", () => {
+  it("given the active account blocked and no candidate, when it decides, then it waits", () => {
     // Given
     const scenario = pair(
       { five: 100, fiveReset: iso(NOW, HOUR), week: 20, weekReset: FAR },
@@ -616,11 +632,11 @@ describe("troca inteligente: bordas do plano de saída", () => {
   });
 });
 
-describe("troca inteligente: projeção do ritmo de consumo", () => {
+describe("smart swap: usage pace projection", () => {
   const ACTIVE = { five: 85, fiveReset: iso(NOW, 2 * HOUR), week: 10, weekReset: FAR };
   const OTHER = { five: 5, week: 10, weekReset: OTHER_FAR };
 
-  it("dado 70% há 10 min e 85% agora no mesmo período, quando decide, então projeta 100% e sai antes de estourar", () => {
+  it("given 70% 10 min ago and 85% now in the same period, when it decides, then it projects 100% and leaves before overflowing", () => {
     // Given
     const history = { a: [{ five: 70, fiveReset: ACTIVE.fiveReset, measuredAt: iso(NOW, -10 * MIN) }] };
     // When
@@ -629,11 +645,11 @@ describe("troca inteligente: projeção do ritmo de consumo", () => {
     expect(decision.reason).toBe(UnattendedReason.ExitProjected);
     expect(decision.plan?.projectedPercent).toBeCloseTo(100, 5);
     expect(decision.message).toContain(
-      "no ritmo das últimas medições chega a 100% em 10 min: saio antes de estourar",
+      "at the pace of the latest measurements it reaches 100% in 10 min: leaving before it overflows",
     );
   });
 
-  it("dado o ponto anterior de outro período da janela (outro reset), quando decide, então ignora o ponto e não projeta", () => {
+  it("given the earlier point from another period of the window (another reset), when it decides, then it ignores the point and does not project", () => {
     // Given
     const history = { a: [{ five: 70, fiveReset: iso(NOW, -3 * HOUR), measuredAt: iso(NOW, -10 * MIN) }] };
     // When
@@ -643,7 +659,7 @@ describe("troca inteligente: projeção do ritmo de consumo", () => {
     expect(decision.plan?.projectedPercent).toBeNull();
   });
 
-  it("dado o ponto anterior fora do lookback de 30 min, quando decide, então ignora o ponto", () => {
+  it("given the earlier point outside the 30 min lookback, when it decides, then it ignores the point", () => {
     // Given
     const history = { a: [{ five: 70, fiveReset: ACTIVE.fiveReset, measuredAt: iso(NOW, -40 * MIN) }] };
     // When
@@ -653,7 +669,7 @@ describe("troca inteligente: projeção do ritmo de consumo", () => {
     expect(decision.plan?.projectedPercent).toBeNull();
   });
 
-  it("dado o reset em 3 min e um ritmo que estouraria em 10 min, quando decide, então a projeção para no reset e a ativa fica", () => {
+  it("given the reset in 3 min and a pace that would overflow in 10 min, when it decides, then the projection stops at the reset and the active account stays", () => {
     // Given
     const reset = iso(NOW, 3 * MIN);
     const active = { five: 97, fiveReset: reset, week: 10, weekReset: FAR };
@@ -666,8 +682,8 @@ describe("troca inteligente: projeção do ritmo de consumo", () => {
   });
 });
 
-describe("troca inteligente: ordem de destino e candidatas", () => {
-  it("dado várias candidatas acima do limiar com resets diferentes, quando a ativa sai, então vai para a que expira antes e é mais leve que a ativa", () => {
+describe("smart swap: destination order and candidates", () => {
+  it("given several candidates above the threshold with different resets, when the active account leaves, then it goes to the one that expires first and is lighter than the active account", () => {
     // Given
     const scenario: Scenario = {
       now: NOW,
@@ -687,7 +703,7 @@ describe("troca inteligente: ordem de destino e candidatas", () => {
     expect(decision.ranking.map((entry) => entry.accountId)).toEqual(["y", "x"]);
   });
 
-  it("dado candidatas acima do limiar mais pesadas que a ativa, quando a ativa sai no limiar, então fica nela (NoLighterAccount)", () => {
+  it("given candidates above the threshold that are heavier than the active account, when the active account leaves at the threshold, then it stays on it (NoLighterAccount)", () => {
     // Given
     const scenario: Scenario = {
       now: NOW,
@@ -704,7 +720,7 @@ describe("troca inteligente: ordem de destino e candidatas", () => {
     expect(decision.ranking).toHaveLength(1);
   });
 
-  it("dado candidata com folga de 3%, quando a ativa sai, então ela é excluída com o motivo e os números", () => {
+  it("given a candidate with 3% headroom, when the active account leaves, then it is excluded with the reason and the numbers", () => {
     // Given
     const scenario = pair(
       { five: 95, fiveReset: iso(NOW, 3 * HOUR), week: 10, weekReset: FAR },
@@ -716,11 +732,11 @@ describe("troca inteligente: ordem de destino e candidatas", () => {
     expect(decision.action).toBe(UnattendedAction.Keep);
     expect(decision.reason).toBe(UnattendedReason.NoLighterAccount);
     expect(decision.excluded).toEqual([
-      { accountId: "b", reason: "folga de 3%, abaixo do mínimo de 5% para receber o slot" },
+      { accountId: "b", reason: "headroom of 3%, below the 5% minimum to receive the slot" },
     ]);
   });
 
-  it("dado candidata não medida, quando a ativa sai, então ela nunca é candidata", () => {
+  it("given an unmeasured candidate, when the active account leaves, then it is never a candidate", () => {
     // Given
     const scenario = pair({ five: 95, fiveReset: iso(NOW, 3 * HOUR), week: 10, weekReset: FAR }, {});
     const unmeasured: Scenario = { ...scenario, usage: { a: scenario.usage.a ?? {} } };
@@ -728,11 +744,11 @@ describe("troca inteligente: ordem de destino e candidatas", () => {
     const decision = decide(unmeasured);
     // Then
     expect(decision.ranking).toEqual([]);
-    expect(decision.excluded).toEqual([{ accountId: "b", reason: "uso não medido" }]);
+    expect(decision.excluded).toEqual([{ accountId: "b", reason: "usage not measured" }]);
   });
 });
 
-describe("troca inteligente: volta para a classe preferida", () => {
+describe("smart swap: return to the preferred class", () => {
   const personalActive = (preferredExpiresInDays: number, activeWeekResetDays: number): Scenario => ({
     now: NOW,
     active: "p",
@@ -749,15 +765,15 @@ describe("troca inteligente: volta para a classe preferida", () => {
     lastSwapAt: iso(NOW, -3 * HOUR),
   });
 
-  it("dado a folga da ativa expirando antes da preferida, quando decide, então não volta", () => {
-    // When: a ativa pessoal tem a pior janela (semana 30%) expirando em 2 dias; a preferida em 4
+  it("given the active account's headroom expiring before the preferred one's, when it decides, then it does not go back", () => {
+    // When: the personal active account has its worst window (week 30%) expiring in 2 days; the preferred one in 4
     const decision = decide(personalActive(4, 2));
     // Then
     expect(decision.action).toBe(UnattendedAction.Keep);
     expect(decision.reason).toBe(UnattendedReason.ActiveWithinLimit);
   });
 
-  it("dado a folga da preferida expirando antes da da ativa, quando decide, então volta", () => {
+  it("given the preferred account's headroom expiring before the active one's, when it decides, then it goes back", () => {
     // When
     const decision = decide(personalActive(2, 5));
     // Then
@@ -767,13 +783,13 @@ describe("troca inteligente: volta para a classe preferida", () => {
   });
 });
 
-describe("troca inteligente: duração em português", () => {
-  it("dado durações de segundos a dias, quando descreve, então usa min, h e dias", () => {
+describe("smart swap: duration in English", () => {
+  it("given durations from seconds to days, when it describes them, then it uses min, h and days", () => {
     // When / Then
-    expect(describeDuration(30_000)).toBe("menos de 1 min");
+    expect(describeDuration(30_000)).toBe("less than 1 min");
     expect(describeDuration(18 * MIN)).toBe("18 min");
     expect(describeDuration(6 * HOUR)).toBe("6 h");
-    expect(describeDuration(5 * DAY + 14 * HOUR)).toBe("5 dias");
-    expect(describeDuration(DAY)).toBe("1 dia");
+    expect(describeDuration(5 * DAY + 14 * HOUR)).toBe("5 days");
+    expect(describeDuration(DAY)).toBe("1 day");
   });
 });

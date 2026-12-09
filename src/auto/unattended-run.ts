@@ -30,21 +30,21 @@ const NOTIFY_SENT = "sent";
 const NOTIFY_FAILED = "failed";
 const NOTIFY_SKIPPED = "skipped";
 
-/** Tentativas da mesma troca na mesma rodada quando o slot acabou de ser escrito (no total, a primeira inclusa). */
+/** Attempts at the same swap in the same run when the slot was just written (in total, the first one included). */
 export const SWAP_MAX_ATTEMPTS = 4;
-/** Espera entre as tentativas: mais que a janela de escrita recente do slot (10 s), então a próxima já a vê vazia. */
+/** Wait between attempts: longer than the slot's recent-write window (10 s), so the next one already sees it empty. */
 export const SWAP_RETRY_DELAY_MS = 15_000;
-/** Rodadas seguidas totalmente recusadas por escrita recente até avisar o dono (uma vez). */
+/** Consecutive runs fully refused because of a recent write before notifying you (once). */
 export const REFUSAL_NOTIFY_ROUNDS = 2;
 const MS_PER_SECOND = 1000;
 
 export type Sleep = (ms: number) => Promise<void>;
 
-/** Espera de verdade (`setTimeout`); testes injetam um `sleep` que só avança o relógio. */
+/** Real wait (`setTimeout`); tests inject a `sleep` that only advances the clock. */
 export const realSleep: Sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export interface UnattendedContext {
-  /** true = mede de novo ignorando o cache (disparo pelo hook de limite do Claude Code). */
+  /** true = measure again ignoring the cache (triggered by the Claude Code limit hook). */
   readonly fresh?: boolean;
   readonly paths: CcaPaths;
   readonly config: AutoConfig;
@@ -54,32 +54,33 @@ export interface UnattendedContext {
   readonly claudeCommand: string;
   readonly timeZone: string;
   readonly commands: CommandRunner;
-  /** Só testes: troca o envio do aviso. Padrão: `notify.command` do auto.json. */
+  /** Tests only: replaces the notification sending. Default: `notify.command` from auto.json. */
   readonly notifier?: Notifier;
-  /** Só testes: troca a espera entre as tentativas da troca recusada por escrita recente. Padrão: `setTimeout`. */
+  /** Tests only: replaces the wait between attempts of a swap refused because of a recent write. Default: `setTimeout`. */
   readonly sleep?: Sleep;
-  /** false = só decide e grava a decisão (sem trocar nem avisar). */
+  /** false = only decides and records the decision (no swap, no notification). */
   readonly apply: boolean;
   readonly log: (line: string) => void;
 }
 
 export interface UnattendedResult {
   readonly decision: UnattendedDecision;
-  /** Resultado da troca (`committed`, `refused`...) ou null se não houve tentativa. */
+  /** Swap outcome (`committed`, `refused`...) or null if there was no attempt. */
   readonly outcome: string | null;
   readonly journalId: string | null;
-  /** O aviso saiu? null = não houve aviso a dar. */
+  /** Was the notification sent? null = there was nothing to notify. */
   readonly notified: boolean | null;
 }
 
 /**
- * Um ciclo da troca automática: sincroniza com o slot, mede, decide e (com `apply`) troca e avisa.
- * Falha do aviso nunca desfaz a troca; vira evento. Com `apply` também grava as medições novas no histórico
- * curto (`usage-history.json`) e a colheita em andamento (`auto-state.json`); sem `apply` não grava nada além
- * do evento de decisão. Troca recusada por escrita recente no slot é repetida na mesma rodada (até
- * `SWAP_MAX_ATTEMPTS`, com `SWAP_RETRY_DELAY_MS` entre elas); sem sucesso, `lastSwapAt` não é gravado e a
- * próxima rodada repete a decisão. Duas rodadas seguidas totalmente recusadas (`auto-state.json`, campo
- * `refusal`) avisam o dono uma vez; troca concluída ou decisão que não é troca zera o registro.
+ * One auto-swap cycle: syncs with the slot, measures, decides and (with `apply`) swaps and notifies.
+ * A notification failure never undoes the swap; it becomes an event. With `apply` it also records the new
+ * measurements in the short history (`usage-history.json`) and the harvest in progress (`auto-state.json`);
+ * without `apply` it writes nothing besides the decision event. A swap refused because of a recent slot write
+ * is repeated in the same run (up to `SWAP_MAX_ATTEMPTS`, with `SWAP_RETRY_DELAY_MS` between them); without
+ * success, `lastSwapAt` is not written and the next run repeats the decision. Two consecutive runs fully
+ * refused (`auto-state.json`, `refusal` field) notify you once; a completed swap or a non-swap decision
+ * clears the record.
  */
 export async function runUnattendedCycle(context: UnattendedContext): Promise<UnattendedResult> {
   const { paths, config, clock, log } = context;
@@ -87,7 +88,7 @@ export async function runUnattendedCycle(context: UnattendedContext): Promise<Un
   const stateStore = new AutoStateStore(paths.autoStateFile);
 
   const external = await context.swapper.syncWithSlot();
-  if (external !== null) log(`Aviso: ${external}.`);
+  if (external !== null) log(`Notice: ${external}.`);
 
   const snapshot = await new AccountSource(paths).load();
   const activeId = snapshot.state.activeAccountId;
@@ -105,7 +106,7 @@ export async function runUnattendedCycle(context: UnattendedContext): Promise<Un
   const open = await discoverOpenFolders(context.commands);
   const { policy } = await new PolicyStore(paths.policyFile).load();
   let state = await stateStore.load();
-  // Grava só o que mudou; o estado em memória acompanha, para os `save` seguintes da rodada partirem dele.
+  // Writes only what changed; the in-memory state follows, so later `save` calls in the run start from it.
   const save = async (patch: Partial<AutoState>): Promise<void> => {
     const next = { ...state, ...patch };
     if (JSON.stringify(next) === JSON.stringify(state)) return;
@@ -138,8 +139,8 @@ export async function runUnattendedCycle(context: UnattendedContext): Promise<Un
         now,
       );
     } catch {
-      // O histórico só alimenta a projeção; falhar em gravá-lo não pode travar a troca.
-      log("Aviso: não consegui gravar o histórico de medições.");
+      // The history only feeds the projection; failing to write it must not block the swap.
+      log("Notice: could not write the measurement history.");
     }
   }
   const swapping = decision.action === UnattendedAction.Swap && decision.to !== null;
@@ -154,7 +155,7 @@ export async function runUnattendedCycle(context: UnattendedContext): Promise<Un
   const notify = async (text: string): Promise<boolean> => {
     if (notifier === null) {
       await events.append(
-        notifyEvent(config, clock.now(), decision, NOTIFY_SKIPPED, "sem destino de aviso configurado"),
+        notifyEvent(config, clock.now(), decision, NOTIFY_SKIPPED, "no notification target configured"),
       );
       return false;
     }
@@ -163,17 +164,17 @@ export async function runUnattendedCycle(context: UnattendedContext): Promise<Un
       await events.append(notifyEvent(config, clock.now(), decision, NOTIFY_SENT, text));
       return true;
     } catch {
-      // Texto fixo: a mensagem do erro pode carregar argumentos do comando.
+      // Fixed text: the error message may carry the command's arguments.
       await events.append(
         notifyEvent(
           config,
           clock.now(),
           decision,
           NOTIFY_FAILED,
-          "falha ao enviar o aviso; a troca foi mantida",
+          "failed to send the notification; the swap was kept",
         ),
       );
-      log("Falha ao enviar o aviso; a troca foi mantida.");
+      log("Failed to send the notification; the swap was kept.");
       return false;
     }
   };
@@ -199,15 +200,15 @@ export async function runUnattendedCycle(context: UnattendedContext): Promise<Un
         (decision.reason === UnattendedReason.ActiveWithinLimit ||
           decision.reason === UnattendedReason.NoLighterAccount)
       ) {
-        // A situação passou: um novo aperto futuro volta a ser avisado.
+        // The situation has passed: a new squeeze in the future will be notified again.
         await save({ noCandidateKey: null, failureKey: null });
       }
     }
     return { decision, outcome: null, journalId: null, notified: null };
   }
 
-  // Vigia: com a troca pausada (versão nova do Claude Code que não passou, ou slot incoerente) não troca nada.
-  // A autorização do dono em auto.json fica intacta; só o vigia religa (cca guard resume).
+  // Guard: with swapping paused (a new Claude Code version that did not pass, or an incoherent slot) nothing is swapped.
+  // The authorization in auto.json stays intact; only the guard turns it back on (cca guard resume).
   const guard = new GuardService({ paths, clock, notifier, log });
   const pause = await guard.currentPause();
   if (pause !== null) {
@@ -224,8 +225,8 @@ export async function runUnattendedCycle(context: UnattendedContext): Promise<Un
   const failureKey = `${decision.from ?? "?"}->${decision.to}`;
   const sleep = context.sleep ?? realSleep;
   let report: SwapReport;
-  // Algum Claude Code abre sessão ou renova a credencial a cada ~25 s e a trava recusa a troca por 10 s; a recusa
-  // por escrita recente passa sozinha, então repete na mesma rodada. Cada tentativa é um evento e uma linha de log.
+  // Some Claude Code opens a session or refreshes the credential every ~25 s and the lock refuses the swap for 10 s;
+  // a refusal because of a recent write clears by itself, so it repeats in the same run. Each attempt is an event and a log line.
   for (let attempt = 1; ; attempt += 1) {
     report = await context.swapper.swap(decision.to);
     await events.append({
@@ -234,11 +235,10 @@ export async function runUnattendedCycle(context: UnattendedContext): Promise<Un
     });
     const retryable =
       report.outcome === SwapOutcome.Refused && report.refusalCode === SwapRefusalCode.RecentSlotWrite;
-    const label =
-      attempt === 1 && !retryable ? "troca" : `troca (tentativa ${attempt} de ${SWAP_MAX_ATTEMPTS})`;
+    const label = attempt === 1 && !retryable ? "swap" : `swap (attempt ${attempt} of ${SWAP_MAX_ATTEMPTS})`;
     log(`${label}: ${report.outcome}. ${report.messages.join(" ")}`);
     if (!retryable || attempt >= SWAP_MAX_ATTEMPTS) break;
-    log(`Escrita recente no slot; tento de novo em ${SWAP_RETRY_DELAY_MS / MS_PER_SECOND} s.`);
+    log(`Recent write to the slot; trying again in ${SWAP_RETRY_DELAY_MS / MS_PER_SECOND} s.`);
     await sleep(SWAP_RETRY_DELAY_MS);
   }
 
@@ -255,7 +255,7 @@ export async function runUnattendedCycle(context: UnattendedContext): Promise<Un
   }
   await save({ harvest: nextHarvestState(state.harvest, decision, report.outcome, activeId) });
   if (report.outcome === SwapOutcome.Refused && report.refusalCode === SwapRefusalCode.RecentSlotWrite) {
-    // Todas as tentativas da rodada recusadas: conta a rodada; na segunda seguida avisa o dono, uma vez só.
+    // All attempts of the run refused: count the run; on the second in a row notify you, only once.
     const previous = state.refusal;
     const sameSwap = previous !== null && previous.key === failureKey;
     const rounds = sameSwap ? previous.rounds + 1 : 1;
@@ -274,15 +274,15 @@ export async function runUnattendedCycle(context: UnattendedContext): Promise<Un
     return { decision, outcome: report.outcome, journalId: report.journalId, notified };
   }
   if (report.outcome === SwapOutcome.Refused && report.refusalCode === SwapRefusalCode.IncoherentSlot) {
-    // Estado incoerente do slot: o que o Claude Code grava não bate com o esperado. O vigia pausa e avisa uma vez.
+    // Incoherent slot state: what Claude Code writes does not match what is expected. The guard pauses and notifies once.
     const notified = await guard.pauseForIncoherentSlot(report.messages.join(" "));
     return { decision, outcome: report.outcome, journalId: report.journalId, notified };
   }
-  // Recusada (ex.: escrita recente no slot) ou já avisada: tenta na próxima execução, sem aviso.
+  // Refused (e.g. a recent write to the slot) or already notified: tries again on the next run, with no notification.
   return { decision, outcome: report.outcome, journalId: report.journalId, notified: null };
 }
 
-/** Última troca, automática (`auto-state.json`) ou não (`swap-state.json`): a mais recente das duas. */
+/** Last swap, automatic (`auto-state.json`) or not (`swap-state.json`): the more recent of the two. */
 export function lastSwapOf(autoLastSwapAt: string | null, vaultLastSwapAt: string | null): Date | null {
   const times = [autoLastSwapAt, vaultLastSwapAt].flatMap((value) =>
     value === null ? [] : [Date.parse(value)],

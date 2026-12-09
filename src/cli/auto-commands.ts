@@ -56,29 +56,29 @@ const MAX_PERCENT = 100;
 const NOT_AUTHORIZED = "not-authorized";
 
 export interface AutoCliDeps extends SwapCliDeps {
-  /** Processo do `claude -p /usage` (só com `--measure`). Padrão: o real. */
+  /** `claude -p /usage` process (only with `--measure`). Default: the real one. */
   readonly meterRunner?: ProcessRunner;
   readonly timeZone?: string;
   readonly cwd?: string;
-  /** Programas externos (`ps`, `lsof`, `launchctl`, aviso). Padrão: os reais; testes injetam um fake. */
+  /** External programs (`ps`, `lsof`, `launchctl`, notification). Default: the real ones; tests inject a fake. */
   readonly commandRunner?: CommandRunner;
-  /** Só testes: troca o envio do aviso da troca automática. */
+  /** Tests only: replaces the sending of the auto-swap notification. */
   readonly notifier?: Notifier;
-  /** Só testes: espera entre as tentativas da troca recusada por escrita recente. Padrão: `setTimeout` real. */
+  /** Tests only: wait between attempts of a swap refused because of a recent write. Default: real `setTimeout`. */
   readonly sleep?: Sleep;
-  /** Caminho do `.plist` do agendamento. Padrão: `~/Library/LaunchAgents/com.claude-accounts.auto.plist`. */
+  /** Path of the schedule's `.plist`. Default: `~/Library/LaunchAgents/com.claude-accounts.auto.plist`. */
   readonly launchAgentFile?: string;
-  /** Script `dist/cli/main.js` gravado no agendamento. */
+  /** `dist/cli/main.js` script written into the schedule. */
   readonly mainScript?: string;
-  /** Node gravado no agendamento. Padrão: `process.execPath`. */
+  /** Node written into the schedule. Default: `process.execPath`. */
   readonly nodePath?: string;
   readonly uid?: number;
-  /** Acha `wa`/`claude` ao agendar. Padrão: procura no PATH. */
+  /** Finds the notification program and `claude` when scheduling. Default: searches the PATH. */
   readonly resolveExecutable?: (name: string) => Promise<string | null>;
   readonly fileExists?: (file: string) => Promise<boolean>;
 }
 
-/** Parâmetro numérico da troca inteligente (ADR docs/TROCA-INTELIGENTE.md) que o `enable` aceita. */
+/** Numeric smart-swap parameter (see docs/SMART-SWAP.md) that `enable` accepts. */
 interface SmartSwapParameter {
   readonly flag: string;
   readonly description: string;
@@ -92,63 +92,66 @@ interface SmartSwapParameter {
     | "harvestWeekHours"
     | "harvestMinSlackPercent";
   readonly min: number;
-  /** null = sem teto (minutos e horas). */
+  /** null = no ceiling (minutes and hours). */
   readonly max: number | null;
 }
 
 const SMART_SWAP_PARAMETERS: readonly SmartSwapParameter[] = [
   {
-    flag: "--near-reset-5h-min <minutos>",
-    description: "reset da janela de 5 h a até isto (min) conta como perto: segue na ativa até o teto",
+    flag: "--near-reset-5h-min <minutes>",
+    description:
+      "a 5 h window reset within this many minutes counts as near: stay on the active account up to the ceiling",
     key: "nearResetFiveHourMinutes",
     min: 0,
     max: null,
   },
   {
-    flag: "--near-reset-week-h <horas>",
-    description: "reset da semana a até isto (h) conta como perto: segue na ativa até o teto",
+    flag: "--near-reset-week-h <hours>",
+    description:
+      "a weekly reset within this many hours counts as near: stay on the active account up to the ceiling",
     key: "nearResetWeekHours",
     min: 0,
     max: null,
   },
   {
-    flag: "--near-reset-ceiling <percentual>",
-    description: "com o reset perto, até onde (em %) segue na ativa",
+    flag: "--near-reset-ceiling <percent>",
+    description: "with a reset near, how far (in %) to stay on the active account",
     key: "nearResetCeilingPercent",
     min: 1,
     max: MAX_PERCENT,
   },
   {
-    flag: "--min-candidate-slack <percentual>",
-    description: "folga mínima (em %) para uma conta ser destino",
+    flag: "--min-candidate-slack <percent>",
+    description: "minimum headroom (in %) for an account to be a destination",
     key: "minCandidateSlackPercent",
     min: 0,
     max: MAX_PERCENT,
   },
   {
-    flag: "--projection-horizon-min <minutos>",
-    description: "horizonte (min) da projeção de consumo da ativa",
+    flag: "--projection-horizon-min <minutes>",
+    description: "horizon (min) of the active account's usage projection",
     key: "projectionHorizonMinutes",
     min: 0,
     max: null,
   },
   {
-    flag: "--projection-lookback-min <minutos>",
-    description: "quanto do histórico (min) entra no ritmo de consumo",
+    flag: "--projection-lookback-min <minutes>",
+    description: "how much of the history (min) goes into the usage pace",
     key: "projectionLookbackMinutes",
     min: 0,
     max: null,
   },
   {
-    flag: "--harvest-week-h <horas>",
-    description: "semana de outra conta resetando em até isto (h) vale colher a sobra dela antes",
+    flag: "--harvest-week-h <hours>",
+    description:
+      "another account's week resetting within this many hours makes it worth harvesting its leftover first",
     key: "harvestWeekHours",
     min: 0,
     max: null,
   },
   {
-    flag: "--harvest-min-slack <percentual>",
-    description: "sobra mínima (em %) da semana que vai resetar para valer a colheita",
+    flag: "--harvest-min-slack <percent>",
+    description: "minimum leftover (in %) of the week about to reset for the harvest to be worth it",
     key: "harvestMinSlackPercent",
     min: 0,
     max: MAX_PERCENT,
@@ -168,11 +171,12 @@ interface AutoOptions extends LiveFlags {
 }
 
 /**
- * `cca auto`: decide, com base no uso medido e na política, se a conta ativa no slot deve ser trocada, mostra o
- * plano e grava a decisão em `events.jsonl`. Sem `--apply` nunca troca nada. Com `--apply` chama a troca da onda 3
- * e herda as mesmas exigências (`--live` + confirmação interativa para o slot real).
+ * `cca auto`: decides, based on measured usage and the policy, whether the account active in the slot should be
+ * swapped, shows the plan and records the decision in `events.jsonl`. Without `--apply` it never swaps anything.
+ * With `--apply` it calls the swap and inherits the same requirements (`--live` + interactive confirmation for the
+ * real slot).
  *
- * Sem o dono presente: `--apply --unattended` (exige `cca auto enable`) e o agendamento `install-schedule`.
+ * With nobody present: `--apply --unattended` (requires `cca auto enable`) and the `install-schedule` schedule.
  */
 export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): void {
   const runtime = createSwapRuntime(deps);
@@ -182,32 +186,33 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
   const auto = program
     .command("auto")
     .description(
-      "Decide se a conta ativa do slot deve ser trocada (uso medido + política) e mostra o plano; --apply troca.",
+      "Decides whether the slot's active account should be swapped (measured usage + policy) and shows the plan; --apply swaps.",
     )
-    .option("--folder <pasta>", "pasta de trabalho para a política (padrão: a atual)")
+    .option("--folder <path>", "working folder for the policy (default: the current one)")
     .option(
-      "--threshold <percentual>",
-      "troca quando a janela de 5 h passar disto (ou estiver bloqueada)",
+      "--threshold <percent>",
+      "swap when the 5 h window goes past this (or is blocked)",
       String(DEFAULT_SWITCH_THRESHOLD_PERCENT),
     )
     .addOption(
-      new Option("--holder <titular>", "quem decide (reserva dele não conta contra ele)").choices(
-        RESERVATION_HOLDERS,
-      ),
+      new Option(
+        "--holder <holder>",
+        "who is deciding (its own reservation does not count against it)",
+      ).choices(RESERVATION_HOLDERS),
     )
     .option(
       "--measure",
-      "mede o uso agora (roda `claude -p /usage` por conta); sem isso usa só cache e arquivos",
+      "measure usage now (runs `claude -p /usage` per account); without it, only the cache and files are used",
     )
-    .option("--apply", "executa a troca proposta (exige --live e confirmação no slot real)")
-    .option("--recent-window-ms <ms>", "janela (ms) de escrita recente no slot que bloqueia a troca")
-    .option("--live", "confirma que é a conta real, com o dono presente (só vale com --apply)")
+    .option("--apply", "performs the proposed swap (requires --live and confirmation on the real slot)")
+    .option("--recent-window-ms <ms>", "window (ms) of recent slot writes that blocks the swap")
+    .option("--live", "confirms this is the real account and you are present (only applies with --apply)")
     .option(
       "--unattended",
-      "regra da troca automática sem o dono (auto.json); com --apply só vale se `cca auto enable` foi feito",
+      "unattended auto-swap rule (auto.json); with --apply it only applies if `cca auto enable` was run",
     )
-    .option("--fresh", "mede de novo ignorando o cache de 5 min (usado pelo hook de limite)")
-    .option("--json", "saída estável em JSON")
+    .option("--fresh", "measure again ignoring the 5 min cache (used by the limit hook)")
+    .option("--json", "stable JSON output")
     .action(async (options: AutoOptions) => {
       if (options.unattended === true) {
         await runUnattended(options);
@@ -215,7 +220,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       }
       const threshold = Number(options.threshold);
       if (!Number.isFinite(threshold) || threshold <= 0 || threshold > MAX_PERCENT) {
-        io.err("o limiar precisa ser um percentual entre 1 e 100");
+        io.err("the threshold must be a percentage between 1 and 100");
         setExitCode(2);
         return;
       }
@@ -262,15 +267,17 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       const plan = swapTo === null ? null : await swapper.plan(swapTo);
       if (options.json !== true) {
         io.out(decision.message);
-        for (const entry of decision.excluded) io.out(`  fora: ${entry.accountId}. ${entry.reason}`);
+        for (const entry of decision.excluded) io.out(`  excluded: ${entry.accountId}. ${entry.reason}`);
         for (const line of plan?.plan ?? []) io.out(`  ${line.step}. ${line.text}`);
         for (const message of plan?.messages ?? []) io.out(message);
         if (swapTo !== null && options.apply !== true) {
-          io.out("Nada foi trocado. Para executar, rode de novo com --apply (e --live, com você presente).");
+          io.out(
+            "Nothing was swapped. To perform it, run again with --apply (and --live, with you present).",
+          );
         }
       }
       if (plan !== null && plan.outcome === SwapOutcome.Refused) {
-        // O plano recusou (ex.: item sumiu do cofre): não há o que aplicar.
+        // The plan was refused (e.g. an item vanished from the vault): there is nothing to apply.
         io.err(plan.messages.join(" "));
         setExitCode(1);
         return;
@@ -278,7 +285,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       let outcome: string | null = null;
       let journalId: string | null = null;
       if (wantsApply && swapTo !== null) {
-        if (await runtime.authorize(touchesReal, options, "troca a conta ativa")) {
+        if (await runtime.authorize(touchesReal, options, "swaps the active account")) {
           const report = await swapper.swap(swapTo);
           outcome = report.outcome;
           journalId = report.journalId;
@@ -322,14 +329,14 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
     try {
       config = await new AutoConfigStore(paths.autoConfigFile).load();
     } catch (error) {
-      io.err(error instanceof UserFacingError ? error.message : "não consegui ler o auto.json");
+      io.err(error instanceof UserFacingError ? error.message : "could not read auto.json");
       setExitCode(2);
       return;
     }
     const apply = options.apply === true;
     if (apply && !isUnattendedAllowed(config)) {
       io.err(
-        "a troca automática sem o dono não está autorizada (auto.json ausente ou desligado). Para autorizar: cca auto enable. Nada foi feito.",
+        "unattended auto-swap is not authorized (auto.json missing or turned off). To authorize: cca auto enable. Nothing was done.",
       );
       setExitCode(2);
       return;
@@ -357,19 +364,22 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
     setExitCode(result.outcome !== null && failedOutcomes.includes(result.outcome) ? 1 : 0);
   }
 
-  // Opções do `auto` valem só antes do subcomando; `enable --threshold` é do subcomando.
+  // `auto` options only apply before the subcommand; `enable --threshold` belongs to the subcommand.
   program.enablePositionalOptions();
   auto.enablePositionalOptions();
 
   const enable = auto
     .command("enable")
-    .description("Autoriza a troca automática do slot real sem você presente (grava o auto.json).")
-    .option("--threshold <percentual>", "limiar da pior janela (5 h ou semana) para sair da conta ativa")
+    .description("Authorizes auto-swap of the real slot without you present (writes auto.json).")
     .option(
-      "--notify-to <numero>",
-      "número do WhatsApp que recebe o aviso de cada troca (usa `wa send text`)",
+      "--threshold <percent>",
+      "threshold of the worst window (5 h or week) for leaving the active account",
     )
-    .option("--authorized-by <texto>", "quem autorizou e onde (registro)");
+    .option(
+      "--notify-to <target>",
+      "notification target that receives a message after each swap (sent with `wa send text`)",
+    )
+    .option("--authorized-by <text>", "who authorized it and where (a record)");
   const smartSwapOptions = SMART_SWAP_PARAMETERS.map((parameter) => ({
     parameter,
     option: new Option(parameter.flag, parameter.description),
@@ -384,7 +394,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       try {
         current = (await store.load()) ?? defaultAutoConfig();
       } catch (error) {
-        io.err(error instanceof UserFacingError ? error.message : "não consegui ler o auto.json");
+        io.err(error instanceof UserFacingError ? error.message : "could not read auto.json");
         setExitCode(2);
         return;
       }
@@ -392,7 +402,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       if (options.threshold !== undefined) {
         thresholdPercent = Number(options.threshold);
         if (!Number.isFinite(thresholdPercent) || thresholdPercent <= 0 || thresholdPercent > MAX_PERCENT) {
-          io.err("o limiar precisa ser um percentual entre 1 e 100");
+          io.err("the threshold must be a percentage between 1 and 100");
           setExitCode(2);
           return;
         }
@@ -407,8 +417,8 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
         if (given.trim() === "" || !Number.isFinite(value) || value < parameter.min || aboveMax) {
           io.err(
             parameter.max === null
-              ? `${flagName} precisa ser um número maior ou igual a ${parameter.min}`
-              : `${flagName} precisa ser um número entre ${parameter.min} e ${parameter.max}`,
+              ? `${flagName} must be a number greater than or equal to ${parameter.min}`
+              : `${flagName} must be a number between ${parameter.min} and ${parameter.max}`,
           );
           setExitCode(2);
           return;
@@ -420,7 +430,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
         ...smart,
         enabled: true,
         unattended: true,
-        authorizedBy: options.authorizedBy ?? current.authorizedBy ?? "dono, pelo cca auto enable",
+        authorizedBy: options.authorizedBy ?? current.authorizedBy ?? "the user, via cca auto enable",
         authorizedAt: clock.now().toISOString(),
         thresholdPercent,
         notify:
@@ -429,51 +439,51 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
             : { command: ["wa", "send", "text", options.notifyTo, "-"] },
       };
       await store.save(next);
-      io.out("Troca automática LIGADA. Para desligar: cca auto disable.");
+      io.out("Auto-swap turned ON. To turn it off: cca auto disable.");
       io.out(describeConfig(next));
       if (next.notify === null) {
-        io.out("Atenção: sem --notify-to, as trocas acontecem sem aviso no WhatsApp.");
+        io.out("Warning: without --notify-to, swaps happen without any notification.");
       }
-      io.out("Falta agendar: cca auto install-schedule");
+      io.out("Still to do: schedule it with cca auto install-schedule");
     },
   );
 
   auto
     .command("disable")
-    .description("Desliga a troca automática (os parâmetros ficam no auto.json).")
+    .description("Turns auto-swap off (the parameters stay in auto.json).")
     .action(async () => {
       const store = configStore();
       try {
         const current = await store.load();
         if (current === null) {
-          io.out("A troca automática já estava desligada (não há auto.json).");
+          io.out("Auto-swap was already off (there is no auto.json).");
           return;
         }
         await store.save({ ...current, enabled: false, unattended: false });
-        io.out("Troca automática DESLIGADA. O agendamento, se existir, segue rodando mas não troca nada.");
-        io.out("Para remover o agendamento: cca auto uninstall-schedule");
+        io.out("Auto-swap turned OFF. The schedule, if there is one, keeps running but swaps nothing.");
+        io.out("To remove the schedule: cca auto uninstall-schedule");
       } catch (error) {
-        io.err(error instanceof UserFacingError ? error.message : "não consegui ler o auto.json");
+        io.err(error instanceof UserFacingError ? error.message : "could not read auto.json");
         setExitCode(2);
       }
     });
 
   auto
     .command("config")
-    .description("Mostra a autorização e os parâmetros da troca automática.")
-    .option("--json", "saída estável em JSON")
+    .description("Shows the authorization and the auto-swap parameters.")
+    .option("--json", "stable JSON output")
     .action(async (options: { json?: boolean }) => {
       try {
         const current = await configStore().load();
         if (options.json === true) {
           io.out(JSON.stringify(current ?? defaultAutoConfig(), null, JSON_INDENT));
         } else if (current === null) {
-          io.out("Troca automática desligada (não há auto.json). Para ligar: cca auto enable.");
+          io.out("Auto-swap is off (there is no auto.json). To turn it on: cca auto enable.");
         } else {
           io.out(describeConfig(current));
         }
       } catch (error) {
-        io.err(error instanceof UserFacingError ? error.message : "não consegui ler o auto.json");
+        io.err(error instanceof UserFacingError ? error.message : "could not read auto.json");
         setExitCode(2);
       }
     });
@@ -481,12 +491,12 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
   auto
     .command("simulate")
     .description(
-      "Mostra o que a troca automática faria agora, sobre o estado atual, e por quê. Só leitura: não mede, não troca, não grava nada.",
+      "Shows what auto-swap would do now, over the current state, and why. Read-only: it does not measure, swap or write anything.",
     )
-    .option("--json", "saída estável em JSON")
+    .option("--json", "stable JSON output")
     .action(async (options: { json?: boolean }) => {
       try {
-        // Sem runtime.context(): ele monta o trocador e o Keychain, e a simulação não toca em nenhum dos dois.
+        // No runtime.context(): it builds the swapper and the Keychain, and the simulation touches neither.
         const timeZone = deps.timeZone ?? DEFAULT_TIME_ZONE;
         const simulation = await simulateUnattended({
           paths: resolvePaths(deps.env),
@@ -500,7 +510,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
           for (const line of formatSimulation(simulation, timeZone)) io.out(line);
         }
       } catch (error) {
-        io.err(error instanceof UserFacingError ? error.message : "não consegui simular");
+        io.err(error instanceof UserFacingError ? error.message : "could not simulate");
         setExitCode(2);
       }
     });
@@ -519,7 +529,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       if (value !== undefined) extraEnv[key] = value;
     }
     const uid = deps.uid ?? process.getuid?.();
-    if (uid === undefined) throw new UserFacingError("não consegui descobrir o seu uid para o launchctl");
+    if (uid === undefined) throw new UserFacingError("could not determine your uid for launchctl");
     return {
       commands,
       plistFile: deps.launchAgentFile ?? paths.launchAgentFile,
@@ -537,12 +547,12 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
 
   auto
     .command("install-schedule")
-    .description("Agenda a troca automática no launchd (a cada --every segundos) e carrega o agendamento.")
-    .option("--every <segundos>", "intervalo entre execuções", String(DEFAULT_INTERVAL_SECONDS))
+    .description("Schedules auto-swap in launchd (every --every seconds) and loads the schedule.")
+    .option("--every <seconds>", "interval between runs", String(DEFAULT_INTERVAL_SECONDS))
     .action(async (options: { every: string }) => {
       const seconds = Number(options.every);
       if (!Number.isInteger(seconds) || seconds < MIN_INTERVAL_SECONDS) {
-        io.err(`o intervalo precisa ser um número inteiro de segundos, no mínimo ${MIN_INTERVAL_SECONDS}`);
+        io.err(`the interval must be a whole number of seconds, at least ${MIN_INTERVAL_SECONDS}`);
         setExitCode(2);
         return;
       }
@@ -556,25 +566,25 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
         for (const message of result.messages) (result.ok ? io.out : io.err)(message);
         if (!isUnattendedAllowed(config)) {
           io.out(
-            "Atenção: a troca automática ainda não está ligada; o agendamento não troca nada até: cca auto enable",
+            "Warning: auto-swap is not turned on yet; the schedule swaps nothing until you run: cca auto enable",
           );
         }
         setExitCode(result.ok ? 0 : 1);
       } catch (error) {
-        io.err(error instanceof UserFacingError ? error.message : "não consegui agendar");
+        io.err(error instanceof UserFacingError ? error.message : "could not schedule");
         setExitCode(1);
       }
     });
 
   auto
     .command("uninstall-schedule")
-    .description("Descarrega e remove o agendamento da troca automática.")
+    .description("Unloads and removes the auto-swap schedule.")
     .action(async () => {
       try {
         const result = await uninstallSchedule(scheduleContext());
         for (const message of result.messages) io.out(message);
       } catch (error) {
-        io.err(error instanceof UserFacingError ? error.message : "não consegui desagendar");
+        io.err(error instanceof UserFacingError ? error.message : "could not unschedule");
         setExitCode(1);
       }
     });
@@ -582,16 +592,16 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
 
 function describeConfig(config: AutoConfig): string {
   const lines = [
-    `Ligada: ${config.enabled && config.unattended ? "sim" : "não"} (enabled=${config.enabled}, unattended=${config.unattended})`,
-    `Autorizada por: ${config.authorizedBy ?? "-"}${config.authorizedAt === null ? "" : ` em ${config.authorizedAt}`}`,
-    `Limiar da pior janela (5 h ou semana): ${config.thresholdPercent}% (padrão ${DEFAULT_THRESHOLD_PERCENT}%)`,
-    `Intervalo mínimo entre trocas: ${config.minMinutesBetweenSwaps} min (sem efeito com a ativa bloqueada)`,
-    `Classe preferida: ${config.preferClass}; volta para ela com folga de ${config.returnMarginPercent}% abaixo do limiar`,
-    `Aviso: ${config.notify === null ? "nenhum" : config.notify.command.join(" ")}`,
-    `Reset perto: janela de 5 h em até ${config.nearResetFiveHourMinutes} min (padrão ${DEFAULT_NEAR_RESET_FIVE_HOUR_MINUTES}) ou semana em até ${config.nearResetWeekHours} h (padrão ${DEFAULT_NEAR_RESET_WEEK_HOURS}); a ativa segue até ${config.nearResetCeilingPercent}% (padrão ${DEFAULT_NEAR_RESET_CEILING_PERCENT}%)`,
-    `Folga mínima de uma conta destino: ${config.minCandidateSlackPercent}% (padrão ${DEFAULT_MIN_CANDIDATE_SLACK_PERCENT}%)`,
-    `Projeção de consumo: horizonte de ${config.projectionHorizonMinutes} min (padrão ${DEFAULT_PROJECTION_HORIZON_MINUTES}), histórico de ${config.projectionLookbackMinutes} min (padrão ${DEFAULT_PROJECTION_LOOKBACK_MINUTES})`,
-    `Colheita: semana de outra conta resetando em até ${config.harvestWeekHours} h (padrão ${DEFAULT_HARVEST_WEEK_HOURS}) com sobra de pelo menos ${config.harvestMinSlackPercent}% (padrão ${DEFAULT_HARVEST_MIN_SLACK_PERCENT}%)`,
+    `On: ${config.enabled && config.unattended ? "yes" : "no"} (enabled=${config.enabled}, unattended=${config.unattended})`,
+    `Authorized by: ${config.authorizedBy ?? "-"}${config.authorizedAt === null ? "" : ` at ${config.authorizedAt}`}`,
+    `Worst-window threshold (5 h or week): ${config.thresholdPercent}% (default ${DEFAULT_THRESHOLD_PERCENT}%)`,
+    `Minimum interval between swaps: ${config.minMinutesBetweenSwaps} min (no effect when the active account is blocked)`,
+    `Preferred class: ${config.preferClass}; goes back to it with ${config.returnMarginPercent}% headroom below the threshold`,
+    `Notification: ${config.notify === null ? "none" : config.notify.command.join(" ")}`,
+    `Near reset: 5 h window within ${config.nearResetFiveHourMinutes} min (default ${DEFAULT_NEAR_RESET_FIVE_HOUR_MINUTES}) or week within ${config.nearResetWeekHours} h (default ${DEFAULT_NEAR_RESET_WEEK_HOURS}); the active account stays until ${config.nearResetCeilingPercent}% (default ${DEFAULT_NEAR_RESET_CEILING_PERCENT}%)`,
+    `Minimum headroom of a destination account: ${config.minCandidateSlackPercent}% (default ${DEFAULT_MIN_CANDIDATE_SLACK_PERCENT}%)`,
+    `Usage projection: horizon of ${config.projectionHorizonMinutes} min (default ${DEFAULT_PROJECTION_HORIZON_MINUTES}), history of ${config.projectionLookbackMinutes} min (default ${DEFAULT_PROJECTION_LOOKBACK_MINUTES})`,
+    `Harvest: another account's week resetting within ${config.harvestWeekHours} h (default ${DEFAULT_HARVEST_WEEK_HOURS}) with at least ${config.harvestMinSlackPercent}% leftover (default ${DEFAULT_HARVEST_MIN_SLACK_PERCENT}%)`,
   ];
   return lines.join("\n");
 }
@@ -622,8 +632,8 @@ function eventOf(
 }
 
 /**
- * O `process.execPath` do Homebrew aponta para a pasta da versão (Cellar/node/<versão>), que some na próxima
- * atualização. Se o atalho estável do Homebrew leva ao mesmo binário, grava o atalho no agendamento.
+ * Homebrew's `process.execPath` points to the version folder (Cellar/node/<version>), which disappears on the next
+ * update. If Homebrew's stable shortcut leads to the same binary, the shortcut is written into the schedule.
  */
 export function stableNodePath(execPath: string): string {
   for (const candidate of ["/opt/homebrew/bin/node", "/usr/local/bin/node"]) {
@@ -632,7 +642,7 @@ export function stableNodePath(execPath: string): string {
         return candidate;
       }
     } catch {
-      // atalho inexistente: tenta o próximo
+      // shortcut does not exist: try the next one
     }
   }
   return execPath;

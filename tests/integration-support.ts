@@ -9,12 +9,12 @@ import { SourceKind, VaultState } from "../src/swap/constants.js";
 import { emptyState, type SwapState, SwapStateStore, swapStatePath } from "../src/swap/state-store.js";
 import { makeAccount, type Sandbox } from "./registry-support.js";
 
-/** Runner que derruba o teste se for usado: prova que nada roda `claude` sem `--live`/medição pedida. */
+/** Runner that fails the test if used: proves nothing runs `claude` without `--live`/a requested measurement. */
 export class ForbiddenRunner implements ProcessRunner {
   readonly requests: ProcessRequest[] = [];
   async run(request: ProcessRequest): Promise<string> {
     this.requests.push(request);
-    throw new Error("processo não deveria rodar");
+    throw new Error("process should not run");
   }
 }
 
@@ -29,7 +29,7 @@ export function account(id: string, overrides: Partial<AccountRecord> = {}): Acc
   });
 }
 
-/** 6 hex estável por id, só para os testes (a conta real do registro). */
+/** Stable 6-hex string per id, for tests only (the registry's real account). */
 export function hashFor(id: string): string {
   let value = 0;
   for (const character of id) value = (value * 31 + character.charCodeAt(0)) % 0xffffff;
@@ -45,7 +45,7 @@ export interface SeedVaultEntry {
   readonly obsolete?: boolean;
 }
 
-/** Grava o `swap-state.json` como a troca grava (sem segredo). */
+/** Writes `swap-state.json` the way the swap writes it (no secret). */
 export async function seedSwapState(
   box: Sandbox,
   active: string | null,
@@ -74,7 +74,7 @@ export async function seedSwapState(
   return state;
 }
 
-/** Medição por cabeçalhos de limite em arquivo (fonte de arquivo do medidor): 5 h em `fivePercent` %. */
+/** Measurement by limit headers in a file (the meter's file source): 5 h at `fivePercent` %. */
 export async function seedUsage(
   box: Sandbox,
   id: string,
@@ -118,7 +118,7 @@ export async function runRegistry(
     runner,
     write: (text) => out.push(text),
     claudeCommand: "claude",
-    timeZone: "America/Sao_Paulo",
+    timeZone: "UTC",
     limitGuardDir: join(box.userHome, ".claude", "limit-guard"),
   });
   let code = 0;

@@ -22,8 +22,8 @@ import {
 } from "./auto-unattended-support.js";
 import { KEYCHAIN_ACCOUNT, type Lab } from "./swap-helpers.js";
 
-describe("troca automática sem o dono: regra de decisão", () => {
-  it("dado o limiar atingido e duas candidatas com a mesma folga e a mesma expiração, quando roda, então troca para a da classe preferida e avisa pelo WhatsApp", async () => {
+describe("unattended auto-swap: decision rule", () => {
+  it("given the threshold reached and two candidates with the same headroom and expiry, when it runs, then it swaps to the preferred class and notifies", async () => {
     // Given
     const lab = await setup(WORK_A_B_PERSONAL_C);
     const commands = new FakeCommands();
@@ -37,7 +37,7 @@ describe("troca automática sem o dono: regra de decisão", () => {
     expect(run.exitCode).toBe(0);
     expect(await activeId(lab)).toBe("b");
     expect(commands.messages).toEqual([
-      "Troquei a conta do Claude Code: saiu Work A (mail), 91% da semana usada; entrou Work B, 0% usado. As conversas abertas seguem; a próxima mensagem já sai pela conta nova. Para voltar: cca swap --undo.",
+      "Swapped the Claude Code account: left Work A (mail), 91% of the week used; entered Work B, 0% used. Open conversations carry on; the next message already goes out through the new account. To go back: cca swap --undo.",
     ]);
     const wa = commands.calls.find((call) => call.command === "wa");
     expect(wa?.args).toEqual(["send", "text", WA_NUMBER, "-"]);
@@ -48,7 +48,7 @@ describe("troca automática sem o dono: regra de decisão", () => {
     ]);
   });
 
-  it("dado duas candidatas da mesma classe, quando roda, então vence a de mais folga", async () => {
+  it("given two candidates of the same class, when it runs, then the one with more headroom wins", async () => {
     // Given
     const lab = await setup([
       { id: "a", cls: "work" },
@@ -66,7 +66,7 @@ describe("troca automática sem o dono: regra de decisão", () => {
     expect(await activeId(lab)).toBe("d");
   });
 
-  it("dado o intervalo mínimo, quando a ativa passa do limiar de novo logo após uma troca, então segura; bloqueada troca mesmo assim", async () => {
+  it("given the minimum interval, when the active account passes the threshold again right after a swap, then it holds; blocked swaps anyway", async () => {
     // Given
     const lab = await setup([
       { id: "a", cls: "work" },
@@ -78,26 +78,26 @@ describe("troca automática sem o dono: regra de decisão", () => {
     await seedUsage(lab, "b", 10);
     await runCca(lab, commands, UNATTENDED);
     expect(await activeId(lab)).toBe("b");
-    // When: 10 min depois, B em 95% e A com folga
+    // When: 10 min later, B at 95% and A with headroom
     lab.clock.advance(10 * 60_000);
     await seedUsage(lab, "a", 10);
     await seedUsage(lab, "b", 95);
     await rmCache(lab);
     await runCca(lab, commands, UNATTENDED);
-    // Then: segura
+    // Then: holds
     expect(await activeId(lab)).toBe("b");
     const held = (await readEvents(lab)).filter((event) => event.type === "auto.decision").at(-1);
     expect(held).toMatchObject({ reason: "min-interval", action: "keep" });
-    // When: B bloqueada (100%) dentro do mesmo intervalo
+    // When: B blocked (100%) within the same interval
     lab.clock.advance(60_000);
     await seedUsage(lab, "b", 100);
     await rmCache(lab);
     await runCca(lab, commands, UNATTENDED);
-    // Then: troca apesar do intervalo
+    // Then: swaps despite the interval
     expect(await activeId(lab)).toBe("a");
   });
 
-  it("dado a ativa bloqueada dentro do intervalo, quando roda, então troca", async () => {
+  it("given the active account blocked within the interval, when it runs, then it swaps", async () => {
     // Given
     const lab = await setup([
       { id: "a", cls: "work" },
@@ -119,8 +119,8 @@ describe("troca automática sem o dono: regra de decisão", () => {
     expect(await activeId(lab)).toBe("b");
   });
 
-  it("dado a ativa pessoal e a preferida com folga de sobra, quando roda, então volta para a preferida; sem folga de sobra, fica", async () => {
-    // Given: C pessoal ativa
+  it("given a personal active account and the preferred one with plenty of headroom, when it runs, then it goes back to the preferred one; without plenty of headroom, it stays", async () => {
+    // Given: personal account C active
     const lab = await setup([
       { id: "c", cls: "personal", label: "Pessoal (Pro)" },
       { id: "a", cls: "work", label: "Work A (mail)" },
@@ -128,21 +128,21 @@ describe("troca automática sem o dono: regra de decisão", () => {
     const commands = new FakeCommands();
     await enable(lab, commands);
     await seedUsage(lab, "c", 30);
-    await seedUsage(lab, "a", 75); // 75 > 90 - 20: ainda sem folga de sobra
+    await seedUsage(lab, "a", 75); // 75 > 90 - 20: still without plenty of headroom
     // When
     await runCca(lab, commands, UNATTENDED);
     // Then
     expect(await activeId(lab)).toBe("c");
-    // When: a preferida cai para 60%
+    // When: the preferred one drops to 60%
     await seedUsage(lab, "a", 60);
     await rmCache(lab);
     await runCca(lab, commands, UNATTENDED);
     // Then
     expect(await activeId(lab)).toBe("a");
-    expect(commands.messages[0]).toContain("entrou Work A (mail), 60% usado");
+    expect(commands.messages[0]).toContain("entered Work A (mail), 60% used");
   });
 
-  it("dado uma sessão claude aberta em pasta de trabalho, quando a ativa estoura e só a pessoal tem folga, então não troca; sem sessão, troca", async () => {
+  it("given a claude session open in a work folder, when the active account overflows and only the personal one has headroom, then it does not swap; without a session, it swaps", async () => {
     // Given
     const lab = await setup([
       { id: "a", cls: "work" },
@@ -162,19 +162,19 @@ describe("troca automática sem o dono: regra de decisão", () => {
     const decision = (await readEvents(lab)).find((event) => event.type === "auto.decision");
     expect(decision).toMatchObject({ reason: "no-lighter", action: "keep" });
     expect(commands.calls.some((call) => call.command === "lsof" && call.args.includes("200"))).toBe(true);
-    // When: a sessão fecha
+    // When: the session closes
     commands.psOutput = "";
     await runCca(lab, commands, UNATTENDED);
     // Then
     expect(await activeId(lab)).toBe("c");
   });
 
-  it("dado a conta bloqueada com a cópia do cofre velha que volta antes das outras, quando nenhuma tem folga, então o aviso a cita como a primeira a voltar", async () => {
+  it("given the blocked account with a stale vault copy that comes back before the others, when none has headroom, then the notification names it as the first to come back", async () => {
     // Given
     const lab = await setup([
       { id: "a", cls: "work", label: "Work A" },
       { id: "b", cls: "work", label: "Work B" },
-      { id: "c", cls: "work", label: "Conta C" },
+      { id: "c", cls: "work", label: "Account C" },
     ]);
     const commands = new FakeCommands();
     await enable(lab, commands);
@@ -184,16 +184,16 @@ describe("troca automática sem o dono: regra de decisão", () => {
     const store = new SwapStateStore(swapStatePath(lab.paths));
     const state = await store.load();
     const entry = state.accounts.b;
-    if (entry === undefined) throw new Error("conta b ausente do estado");
+    if (entry === undefined) throw new Error("account b missing from the state");
     await store.save({ ...state, accounts: { ...state.accounts, b: { ...entry, vaultObsolete: true } } });
     // When
     await runCca(lab, commands, UNATTENDED);
     // Then
     expect(commands.messages).toHaveLength(1);
-    expect(commands.messages[0]).toContain("A primeira a voltar é Work B");
+    expect(commands.messages[0]).toContain("The first to come back is Work B");
   });
 
-  it("dado nenhuma conta abaixo do limiar e outra mais leve que ainda responde, quando roda, então troca para a mais leve", async () => {
+  it("given no account below the threshold and another lighter one still responding, when it runs, then it swaps to the lighter one", async () => {
     // Given
     const lab = await setup([
       { id: "a", cls: "work", label: "Work A" },
@@ -208,10 +208,10 @@ describe("troca automática sem o dono: regra de decisão", () => {
     // Then
     expect(await activeId(lab)).toBe("b");
     expect(commands.messages).toHaveLength(1);
-    expect(commands.messages[0]).toContain("entrou Work B, 93% usado");
+    expect(commands.messages[0]).toContain("entered Work B, 93% used");
   });
 
-  it("dado todas as contas bloqueadas, quando roda várias vezes, então avisa uma vez só e diz quando a primeira volta", async () => {
+  it("given all accounts blocked, when it runs several times, then it notifies only once and says when the first one comes back", async () => {
     // Given
     const lab = await setup([
       { id: "a", cls: "work", label: "Work A" },
@@ -228,12 +228,12 @@ describe("troca automática sem o dono: regra de decisão", () => {
     await runCca(lab, commands, UNATTENDED);
     // Then
     expect(commands.messages).toHaveLength(1);
-    expect(commands.messages[0]).toContain("Nenhuma conta do Claude Code com folga: Work A, Work B");
-    expect(commands.messages[0]).toContain("A primeira a voltar é");
+    expect(commands.messages[0]).toContain("No Claude Code account has headroom: Work A, Work B");
+    expect(commands.messages[0]).toContain("The first to come back is");
     expect(await activeId(lab)).toBe("a");
   });
 
-  it("dado uma candidata não medida, quando a ativa estoura, então ela não é candidata", async () => {
+  it("given an unmeasured candidate, when the active account overflows, then it is not a candidate", async () => {
     // Given
     const lab = await setup([
       { id: "a", cls: "work" },
@@ -251,7 +251,7 @@ describe("troca automática sem o dono: regra de decisão", () => {
     expect(decision).toMatchObject({ reason: "no-lighter", action: "keep" });
   });
 
-  it("dado a única candidata com a cópia do cofre velha (token renovado por fora), quando a ativa estoura, então não troca para ela", async () => {
+  it("given the only candidate with a stale vault copy (token refreshed elsewhere), when the active account overflows, then it does not swap to it", async () => {
     // Given
     const lab = await setup([
       { id: "a", cls: "work" },
@@ -264,7 +264,7 @@ describe("troca automática sem o dono: regra de decisão", () => {
     const store = new SwapStateStore(swapStatePath(lab.paths));
     const state = await store.load();
     const entry = state.accounts.b;
-    if (entry === undefined) throw new Error("conta b ausente do estado");
+    if (entry === undefined) throw new Error("account b missing from the state");
     await store.save({ ...state, accounts: { ...state.accounts, b: { ...entry, vaultObsolete: true } } });
     // When
     const run = await runCca(lab, commands, UNATTENDED);
@@ -276,8 +276,8 @@ describe("troca automática sem o dono: regra de decisão", () => {
   });
 });
 
-describe("troca automática sem o dono: autorização", () => {
-  it("dado nenhum auto.json, quando roda --apply --unattended, então recusa e não troca", async () => {
+describe("unattended auto-swap: authorization", () => {
+  it("given no auto.json, when it runs --apply --unattended, then it refuses and does not swap", async () => {
     // Given
     const lab = await setup([
       { id: "a", cls: "work" },
@@ -295,7 +295,7 @@ describe("troca automática sem o dono: autorização", () => {
     expect(commands.calls).toEqual([]);
   });
 
-  it("dado auto.json desligado por disable, quando roda, então recusa", async () => {
+  it("given auto.json turned off by disable, when it runs, then it refuses", async () => {
     // Given
     const lab = await setup([
       { id: "a", cls: "work" },
@@ -313,7 +313,7 @@ describe("troca automática sem o dono: autorização", () => {
     expect(await activeId(lab)).toBe("a");
   });
 
-  it("dado o slot real com auto.json ligado, quando roda --apply --unattended sem --live nem terminal, então troca sem pedir confirmação", async () => {
+  it("given the real slot with auto.json turned on, when it runs --apply --unattended without --live or a terminal, then it swaps without asking for confirmation", async () => {
     // Given
     const lab = await setup([
       { id: "a", cls: "work" },
@@ -335,7 +335,7 @@ describe("troca automática sem o dono: autorização", () => {
     expect(await activeId(lab)).toBe("b");
   });
 
-  it("dado o slot real sem --unattended, quando roda --apply sem --live, então segue recusando (comportamento antigo)", async () => {
+  it("given the real slot without --unattended, when it runs --apply without --live, then it keeps refusing (previous behaviour)", async () => {
     // Given
     const lab = await setup([
       { id: "a", cls: "work" },
@@ -356,7 +356,7 @@ describe("troca automática sem o dono: autorização", () => {
     expect(await activeId(lab)).toBe("a");
   });
 
-  it("dado enable, config e disable, quando roda, então o auto.json é 0600 e reflete as chaves", async () => {
+  it("given enable, config and disable, when it runs, then auto.json is 0600 and reflects the switches", async () => {
     // Given
     const lab = await setup([{ id: "a", cls: "work" }]);
     const commands = new FakeCommands();
@@ -367,7 +367,7 @@ describe("troca automática sem o dono: autorização", () => {
     expect(saved).toMatchObject({
       enabled: true,
       unattended: true,
-      authorizedBy: "teste",
+      authorizedBy: "test",
       thresholdPercent: 85,
       minMinutesBetweenSwaps: 30,
       preferClass: "work",
@@ -376,15 +376,15 @@ describe("troca automática sem o dono: autorização", () => {
     });
     expect((await stat(lab.paths.autoConfigFile)).mode & 0o777).toBe(0o600);
     const shown = await runCca(lab, commands, ["config"]);
-    expect(shown.out.join("\n")).toContain("Ligada: sim");
+    expect(shown.out.join("\n")).toContain("On: yes");
     await runCca(lab, commands, ["disable"]);
     const off = autoConfigSchema.parse(JSON.parse(await readFile(lab.paths.autoConfigFile, "utf8")));
     expect(off).toMatchObject({ enabled: false, unattended: false, thresholdPercent: 85 });
   });
 });
 
-describe("troca automática sem o dono: aviso e segredos", () => {
-  it("dado o aviso falhando, quando a troca acontece, então a troca fica e o evento registra a falha", async () => {
+describe("unattended auto-swap: notification and secrets", () => {
+  it("given the notification failing, when the swap happens, then the swap stays and the event records the failure", async () => {
     // Given
     const lab = await setup([
       { id: "a", cls: "work" },
@@ -404,7 +404,7 @@ describe("troca automática sem o dono: aviso e segredos", () => {
     expect(notify).toMatchObject({ action: "failed" });
   });
 
-  it("dado a troca que falha e restaura, quando roda, então avisa a falha uma vez", async () => {
+  it("given a swap that fails and restores, when it runs, then it notifies the failure once", async () => {
     // Given
     const lab = await setup([
       { id: "a", cls: "work", label: "Work A" },
@@ -417,7 +417,7 @@ describe("troca automática sem o dono: aviso e segredos", () => {
           ...config,
           hooks: {
             beforeStep: (step) => {
-              if (step === "verify") throw new Error("falha injetada");
+              if (step === "verify") throw new Error("injected failure");
             },
           },
         }),
@@ -434,11 +434,11 @@ describe("troca automática sem o dono: aviso e segredos", () => {
     expect(await activeId(lab)).toBe("a");
     expect(commands.messages).toHaveLength(1);
     expect(commands.messages[0]).toContain(
-      "a troca falhou e o estado anterior foi restaurado; continua Work A",
+      "the swap failed and the previous state was restored; still Work A",
     );
   });
 
-  it("dado uma troca completa com aviso, quando varre eventos, saída, aviso e estado, então não há segredo nem e-mail", async () => {
+  it("given a complete swap with a notification, when it scans events, output, notification and state, then there is no secret or email", async () => {
     // Given
     const lab = await setup(WORK_A_B_PERSONAL_C);
     const commands = new FakeCommands();
@@ -463,8 +463,8 @@ describe("troca automática sem o dono: aviso e segredos", () => {
   });
 });
 
-describe("agendamento no launchd (tudo com fakes)", () => {
-  it("dado install-schedule, quando roda, então grava o plist com node, main.js, intervalo, log e PATH, e carrega com bootstrap", async () => {
+describe("launchd schedule (all with fakes)", () => {
+  it("given install-schedule, when it runs, then it writes the plist with node, main.js, interval, log and PATH, and loads it with bootstrap", async () => {
     // Given
     const lab = await setup([{ id: "a", cls: "work" }]);
     const commands = new FakeCommands();
@@ -496,7 +496,7 @@ describe("agendamento no launchd (tudo com fakes)", () => {
     expect(launchctl.at(-1)?.args).toEqual(["bootstrap", "gui/501", plistFile]);
   });
 
-  it("dado uninstall-schedule, quando roda, então descarrega com bootout e remove o plist", async () => {
+  it("given uninstall-schedule, when it runs, then it unloads with bootout and removes the plist", async () => {
     // Given
     const lab = await setup([{ id: "a", cls: "work" }]);
     const commands = new FakeCommands();
@@ -513,7 +513,7 @@ describe("agendamento no launchd (tudo com fakes)", () => {
     await expect(stat(plistFile)).rejects.toThrow();
   });
 
-  it("dado dist/cli/main.js inexistente, quando agenda, então recusa sem tocar no launchctl", async () => {
+  it("given a missing dist/cli/main.js, when it schedules, then it refuses without touching launchctl", async () => {
     // Given
     const lab = await setup([{ id: "a", cls: "work" }]);
     const commands = new FakeCommands();
@@ -530,8 +530,8 @@ describe("agendamento no launchd (tudo com fakes)", () => {
   });
 });
 
-describe("descoberta das pastas das sessões claude", () => {
-  it("dado ps e lsof, quando descobre, então devolve as pastas dos processos claude sem repetir", async () => {
+describe("discovery of the claude session folders", () => {
+  it("given ps and lsof, when it discovers, then it returns the folders of the claude processes without duplicates", async () => {
     // Given
     const commands = new FakeCommands();
     commands.psOutput = "  10 /bin/zsh\n  20 /x/claude\n  30 /y/claude\n  40 /z/claude-helper\n";
@@ -549,7 +549,7 @@ async function rmCache(lab: Lab): Promise<void> {
   await rm(join(lab.paths.home, "usage-cache.json"), { force: true });
 }
 
-describe("troca automática sem o dono: vigia", () => {
+describe("unattended auto-swap: guard", () => {
   async function pauseGuard(lab: Lab): Promise<void> {
     const { GuardStateStore, emptyGuardState } = await import("../src/guard/guard-state.js");
     await new GuardStateStore(lab.paths.guardStateFile).save({
@@ -558,12 +558,12 @@ describe("troca automática sem o dono: vigia", () => {
         at: lab.clock.now().toISOString(),
         version: "2.1.400",
         reason: "mark-missing",
-        detail: "marcas ausentes: teste",
+        detail: "marks missing: test",
       },
     });
   }
 
-  it("dado a troca pausada pelo vigia, quando roda --apply --unattended com o limiar estourado, então não troca, registra 'pausado pelo vigia' e a autorização do dono fica intacta", async () => {
+  it("given swapping paused by the guard, when it runs --apply --unattended with the threshold exceeded, then it does not swap, records 'paused by the guard' and the authorization stays intact", async () => {
     // Given
     const lab = await setup(WORK_A_B_PERSONAL_C);
     const commands = new FakeCommands();
@@ -578,21 +578,21 @@ describe("troca automática sem o dono: vigia", () => {
     // Then
     expect(run.exitCode).toBe(0);
     expect(await activeId(lab)).toBe("a");
-    expect(run.out.join("\n")).toContain("pausado pelo vigia");
+    expect(run.out.join("\n")).toContain("paused by the guard");
     const paused = (await readEvents(lab)).find((event) => event.action === "paused");
     expect(paused).toMatchObject({ type: "auto.decision", reason: "guard-paused", applied: false });
     expect(commands.messages).toEqual([]);
     expect(await readFile(lab.paths.autoConfigFile, "utf8")).toBe(authBefore);
-    // When: o vigia religa (guard.json sem pausa)
+    // When: the guard turns it back on (guard.json without a pause)
     const { GuardStateStore, emptyGuardState } = await import("../src/guard/guard-state.js");
     await new GuardStateStore(lab.paths.guardStateFile).save(emptyGuardState());
     await runCca(lab, commands, UNATTENDED);
-    // Then: volta a trocar
+    // Then: swapping resumes
     expect(await activeId(lab)).toBe("b");
   });
 
-  it("dado o slot com identidade mas sem credencial, quando a troca automática é recusada, então o vigia pausa por incoerência e avisa uma vez só", async () => {
-    // Given: o Claude Code deixou o slot incoerente (identidade presente, item da credencial sumiu do Keychain)
+  it("given the slot with an identity but no credential, when the auto-swap is refused, then the guard pauses for incoherence and notifies only once", async () => {
+    // Given: Claude Code left the slot incoherent (identity present, credential item vanished from the Keychain)
     const lab = await setup([
       { id: "a", cls: "work" },
       { id: "b", cls: "work" },
@@ -610,7 +610,7 @@ describe("troca automática sem o dono: vigia", () => {
     const state = await new GuardStateStore(lab.paths.guardStateFile).load();
     expect(state.paused).toMatchObject({ reason: "incoherent-slot" });
     expect(commands.messages).toHaveLength(1);
-    expect(commands.messages[0]).toContain("Pausei a troca automática");
+    expect(commands.messages[0]).toContain("I paused auto-swap");
     expect(await activeId(lab)).toBe("a");
   });
 });

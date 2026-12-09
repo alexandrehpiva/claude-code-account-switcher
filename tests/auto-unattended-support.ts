@@ -1,4 +1,4 @@
-// Apoio comum dos testes da troca automática sem o dono (laboratório, comandos fictícios, CLI).
+// Shared support for the unattended auto-swap tests (lab, fake commands, CLI).
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Command } from "commander";
@@ -13,7 +13,7 @@ import { account, ForbiddenRunner } from "./integration-support.js";
 import { createLab, fictionalAccount, KEYCHAIN_ACCOUNT, type Lab } from "./swap-helpers.js";
 
 export const WA_NUMBER = "5500000000000";
-export const WORK_FOLDER = "/projetos/work/app";
+export const WORK_FOLDER = "/projects/work/app";
 
 export interface Call {
   readonly command: string;
@@ -21,7 +21,7 @@ export interface Call {
   readonly input: string | undefined;
 }
 
-/** Programas externos fictícios: ps, lsof, wa e launchctl. Nada roda de verdade. */
+/** Fake external programs: ps, lsof, wa and launchctl. Nothing really runs. */
 export class FakeCommands implements CommandRunner {
   readonly calls: Call[] = [];
   psOutput = "";
@@ -33,8 +33,8 @@ export class FakeCommands implements CommandRunner {
     this.calls.push({ command, args, input });
     if (command === "ps") return this.psOutput;
     if (command === "lsof") return this.lsofOutput;
-    if (command === "wa" && this.failWa) throw new CommandError("falhou", "");
-    if (command === "launchctl" && this.failLaunchctl) throw new CommandError("falhou", "");
+    if (command === "wa" && this.failWa) throw new CommandError("failed", "");
+    if (command === "launchctl" && this.failLaunchctl) throw new CommandError("failed", "");
     return "";
   }
 
@@ -65,7 +65,7 @@ afterEach(async () => {
   while (labs.length > 0) await labs.pop()?.cleanup();
 });
 
-/** `a` (primeira da lista) começa ativa no slot; as demais ficam guardadas no cofre. */
+/** `a` (first in the list) starts active in the slot; the others are stored in the vault. */
 export async function setup(specs: readonly Spec[]): Promise<Lab> {
   const lab = await createLab();
   labs.push(lab);
@@ -146,7 +146,7 @@ export async function enable(lab: Lab, commands: FakeCommands, extra: string[] =
     "--notify-to",
     WA_NUMBER,
     "--authorized-by",
-    "teste",
+    "test",
     ...extra,
   ]);
   expect(run.exitCode).toBe(0);
@@ -167,5 +167,5 @@ export async function activeId(lab: Lab): Promise<string | null> {
 export const WORK_A_B_PERSONAL_C: readonly Spec[] = [
   { id: "a", cls: "work", label: "Work A (mail)" },
   { id: "b", cls: "work", label: "Work B" },
-  { id: "c", cls: "personal", label: "Pessoal (Pro)" },
+  { id: "c", cls: "personal", label: "Personal (Pro)" },
 ];

@@ -14,7 +14,7 @@ export interface PlistInput {
   readonly intervalSeconds: number;
   readonly logFile: string;
   readonly pathDirs: readonly string[];
-  /** Variáveis do cca repassadas ao agente (só as que o dono tinha definido). */
+  /** cca variables passed on to the agent (only the ones you had set). */
   readonly extraEnv: Readonly<Record<string, string>>;
 }
 
@@ -26,7 +26,7 @@ export function escapeXml(text: string): string {
     .replaceAll('"', "&quot;");
 }
 
-/** Texto do `.plist` do launchd. Só caminhos e números: nenhum segredo. */
+/** Text of the launchd `.plist`. Only paths and numbers: no secret. */
 export function buildPlist(input: PlistInput): string {
   const environment = {
     PATH: input.pathDirs.join(":"),
@@ -73,7 +73,7 @@ export interface ScheduleContext {
   readonly logFile: string;
   readonly uid: number;
   readonly extraEnv: Readonly<Record<string, string>>;
-  /** Acha um programa pelo nome no PATH; null = não achou. */
+  /** Finds a program by name on the PATH; null = not found. */
   readonly resolveExecutable: (name: string) => Promise<string | null>;
   readonly fileExists: (file: string) => Promise<boolean>;
 }
@@ -91,17 +91,17 @@ export async function installSchedule(
   if (!(await context.fileExists(context.mainScript))) {
     return {
       ok: false,
-      messages: [`Não achei ${context.mainScript}; rode "pnpm build" antes de agendar.`],
+      messages: [`Could not find ${context.mainScript}; run "pnpm build" before scheduling.`],
     };
   }
   const found: string[] = [];
   for (const [name, why] of [
-    [options.claudeProgram, "medir o uso"],
-    ...(options.notifyProgram === null ? [] : [[options.notifyProgram, "avisar no WhatsApp"] as const]),
+    [options.claudeProgram, "measure usage"],
+    ...(options.notifyProgram === null ? [] : [[options.notifyProgram, "send notifications"] as const]),
   ] as const) {
     const resolved = await context.resolveExecutable(name);
     if (resolved === null) {
-      messages.push(`Aviso: não achei "${name}" no PATH; o agendamento precisa dele para ${why}.`);
+      messages.push(`Warning: could not find "${name}" on the PATH; the schedule needs it to ${why}.`);
     } else {
       found.push(dirname(resolved));
     }
@@ -121,7 +121,7 @@ export async function installSchedule(
   await chmod(context.plistFile, PLIST_MODE);
   const domain = `gui/${context.uid}`;
   try {
-    // Reinstalar: descarrega a versão anterior, se houver (falhar aqui é normal quando não estava carregada).
+    // Reinstall: unload the previous version, if any (failing here is normal when it was not loaded).
     await context.commands.run("launchctl", ["bootout", `${domain}/${LAUNCH_AGENT_LABEL}`]).catch(() => "");
     await context.commands.run("launchctl", ["bootstrap", domain, context.plistFile]);
   } catch {
@@ -129,12 +129,12 @@ export async function installSchedule(
       ok: false,
       messages: [
         ...messages,
-        `Gravei ${context.plistFile}, mas o launchctl recusou carregar. Tente: launchctl bootstrap ${domain} ${context.plistFile}`,
+        `Wrote ${context.plistFile}, but launchctl refused to load it. Try: launchctl bootstrap ${domain} ${context.plistFile}`,
       ],
     };
   }
   messages.push(
-    `Agendado: a cada ${options.intervalSeconds} s o cca roda "auto --apply --unattended" (${context.plistFile}). Log em ${context.logFile}.`,
+    `Scheduled: every ${options.intervalSeconds} s cca runs "auto --apply --unattended" (${context.plistFile}). Log in ${context.logFile}.`,
   );
   return { ok: true, messages };
 }
@@ -147,18 +147,18 @@ export async function uninstallSchedule(context: ScheduleContext): Promise<Sched
     await context.commands.run("launchctl", ["bootout", `${domain}/${LAUNCH_AGENT_LABEL}`]);
   } catch {
     unloaded = false;
-    messages.push("O launchctl não tinha o agendamento carregado (ou recusou descarregar).");
+    messages.push("launchctl did not have the schedule loaded (or refused to unload it).");
   }
   const existed = await context.fileExists(context.plistFile);
   await rm(context.plistFile, { force: true });
   messages.push(
-    existed ? `Removi ${context.plistFile}.` : `Não havia ${context.plistFile}; nada a remover.`,
-    unloaded ? "Agendamento descarregado." : `Confira com: launchctl print ${domain}/${LAUNCH_AGENT_LABEL}`,
+    existed ? `Removed ${context.plistFile}.` : `There was no ${context.plistFile}; nothing to remove.`,
+    unloaded ? "Schedule unloaded." : `Check with: launchctl print ${domain}/${LAUNCH_AGENT_LABEL}`,
   );
   return { ok: true, messages };
 }
 
-/** Procura o programa nas pastas do PATH (caminho absoluto vale como está, se for executável). */
+/** Looks for the program in the PATH folders (an absolute path is used as is, if executable). */
 export function executableFinder(searchDirs: readonly string[]): (name: string) => Promise<string | null> {
   return async (name) => {
     const candidates = name.includes("/") ? [name] : searchDirs.map((dir) => join(dir, basename(name)));
@@ -167,7 +167,7 @@ export function executableFinder(searchDirs: readonly string[]): (name: string) 
         await access(candidate, constants.X_OK);
         return candidate;
       } catch {
-        // próxima pasta
+        // next folder
       }
     }
     return null;

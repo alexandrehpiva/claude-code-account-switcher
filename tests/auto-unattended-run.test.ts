@@ -21,6 +21,7 @@ import {
   UsageHistoryStore,
 } from "../src/auto/usage-history.js";
 import type { UsageSample } from "../src/core/types.js";
+import { formatInstantPt } from "../src/meter/time.js";
 import { UsageCache } from "../src/meter/usage-cache.js";
 import { SwapOutcome } from "../src/swap/constants.js";
 import { SwapStateStore, swapStatePath } from "../src/swap/state-store.js";
@@ -66,8 +67,8 @@ async function historyFile(): Promise<string> {
   return join(dir, "home", "usage-history.json");
 }
 
-describe("histórico curto de medições", () => {
-  it("dado um arquivo ausente, quando carrega, então devolve vazio", async () => {
+describe("short measurement history", () => {
+  it("given a missing file, when it loads, then it returns empty", async () => {
     // Given
     const store = new UsageHistoryStore(await historyFile());
     // When
@@ -76,7 +77,7 @@ describe("histórico curto de medições", () => {
     expect(loaded.size).toBe(0);
   });
 
-  it("dadas medições novas, quando grava, então devolve da mais antiga para a mais nova e o arquivo é 0600", async () => {
+  it("given new measurements, when it records, then it returns them oldest to newest and the file is 0600", async () => {
     // Given
     const file = await historyFile();
     const store = new UsageHistoryStore(file);
@@ -89,7 +90,7 @@ describe("histórico curto de medições", () => {
     expect((await stat(file)).mode & 0o777).toBe(0o600);
   });
 
-  it("dada a mesma conta e o mesmo horário medido duas vezes, quando grava, então guarda uma só", async () => {
+  it("given the same account and the same measured time twice, when it records, then it keeps only one", async () => {
     // Given
     const store = new UsageHistoryStore(await historyFile());
     await store.record([sampleAt("a", 5)], NOW);
@@ -99,7 +100,7 @@ describe("histórico curto de medições", () => {
     expect((await store.load()).get("a")).toHaveLength(2);
   });
 
-  it("dados pontos de mais de 6 h, quando grava, então poda os velhos e as contas que ficam vazias", async () => {
+  it("given points older than 6 h, when it records, then it prunes the old ones and the accounts left empty", async () => {
     // Given
     const store = new UsageHistoryStore(await historyFile());
     const staleMinutes = HISTORY_RETENTION_MS / MINUTE_MS + 1;
@@ -115,7 +116,7 @@ describe("histórico curto de medições", () => {
     expect(loaded.has("b")).toBe(false);
   });
 
-  it("dadas mais de 100 medições de uma conta, quando grava, então fica com as 100 mais novas", async () => {
+  it("given more than 100 measurements of an account, when it records, then it keeps the 100 newest", async () => {
     // Given
     const store = new UsageHistoryStore(await historyFile());
     const many = Array.from({ length: HISTORY_MAX_SAMPLES_PER_ACCOUNT + 20 }, (_, index) =>
@@ -131,11 +132,11 @@ describe("histórico curto de medições", () => {
     );
   });
 
-  it("dado um arquivo corrompido, quando carrega e grava, então trata como vazio e não lança", async () => {
+  it("given a corrupted file, when it loads and records, then it treats it as empty and does not throw", async () => {
     // Given
     const file = await historyFile();
     await mkdir(join(file, ".."), { recursive: true });
-    await writeFile(file, "{isto não é json");
+    await writeFile(file, "{this is not json");
     const store = new UsageHistoryStore(file);
     // When
     const loaded = await store.load();
@@ -184,8 +185,8 @@ const RUNNING_HARVEST: HarvestState = {
   weekResetsAt: WEEK_RESET.toISOString(),
 };
 
-describe("estado da colheita", () => {
-  it("dada a troca por colheita concluída, quando calcula o estado, então registra colhida, origem e reset da semana", () => {
+describe("harvest state", () => {
+  it("given a completed harvest swap, when it computes the state, then it records the harvested account, the origin and the week reset", () => {
     // Given
     const decision = decisionOf({
       reason: UnattendedReason.HarvestExpiring,
@@ -197,7 +198,7 @@ describe("estado da colheita", () => {
     expect(next).toEqual(RUNNING_HARVEST);
   });
 
-  it("dada a troca por colheita sem a entrada do destino no ranking ou sem expiração, quando calcula, então não abre colheita", () => {
+  it("given a harvest swap without the destination entry in the ranking or without an expiry, when it computes, then it does not open a harvest", () => {
     // Given
     const withoutEntry = decisionOf({ reason: UnattendedReason.HarvestExpiring, ranking: [] });
     const withoutExpiry = decisionOf({
@@ -212,7 +213,7 @@ describe("estado da colheita", () => {
     expect(second).toBeNull();
   });
 
-  it("dada qualquer outra troca concluída, quando calcula, então encerra a colheita", () => {
+  it("given any other completed swap, when it computes, then it ends the harvest", () => {
     // Given
     const decision = decisionOf({ reason: UnattendedReason.HarvestReturn, to: "a", from: "b" });
     // When
@@ -221,7 +222,7 @@ describe("estado da colheita", () => {
     expect(next).toBeNull();
   });
 
-  it("dada a rodada sem troca, quando a colhida ainda é a ativa, então mantém; quando não é, então encerra", () => {
+  it("given a run without a swap, when the harvested account is still the active one, then it keeps it; when it is not, then it ends it", () => {
     // Given
     const keep = decisionOf({
       action: UnattendedAction.Keep,
@@ -238,7 +239,7 @@ describe("estado da colheita", () => {
     expect(refused).toEqual(RUNNING_HARVEST);
   });
 
-  it("dada a ausência de colheita, quando a rodada não troca, então segue sem colheita", () => {
+  it("given no harvest, when the run does not swap, then it stays without a harvest", () => {
     // Given
     const keep = decisionOf({ action: UnattendedAction.Keep, to: null });
     // When
@@ -247,7 +248,7 @@ describe("estado da colheita", () => {
     expect(next).toBeNull();
   });
 
-  it("dado um auto-state.json antigo sem os campos novos, quando carrega, então colheita e recusa valem null", async () => {
+  it("given an old auto-state.json without the new fields, when it loads, then harvest and refusal are null", async () => {
     // Given
     const file = await historyFile();
     await mkdir(join(file, ".."), { recursive: true });
@@ -262,8 +263,8 @@ describe("estado da colheita", () => {
   });
 });
 
-describe("rodada: histórico e colheita gravados pelo job", () => {
-  it("dada a rodada com --apply, quando mede, então grava o histórico (0600); sem --apply não grava", async () => {
+describe("run: history and harvest written by the job", () => {
+  it("given a run with --apply, when it measures, then it writes the history (0600); without --apply it does not", async () => {
     // Given
     const lab = await setup([
       { id: "a", cls: "work" },
@@ -289,7 +290,7 @@ describe("rodada: histórico e colheita gravados pelo job", () => {
     expect((await stat(lab.paths.usageHistoryFile)).mode & 0o777).toBe(0o600);
   });
 
-  it("dada a colheita registrada de uma conta que já não é a ativa, quando a rodada não troca, então a colheita é encerrada", async () => {
+  it("given a recorded harvest of an account that is no longer active, when the run does not swap, then the harvest is ended", async () => {
     // Given
     const lab = await setup([
       { id: "a", cls: "work" },
@@ -315,7 +316,7 @@ describe("rodada: histórico e colheita gravados pelo job", () => {
 const RECENT_WRITE_AGE_MS = 5_000;
 const OLD_WRITE_AGE_MS = 60_000;
 
-/** Deixa o slot com escrita de `ageMs` atrás (relativa ao relógio do laboratório) e o Keychain fictício antigo. */
+/** Leaves the slot with a write from `ageMs` ago (relative to the lab clock) and the fake Keychain old. */
 async function writeSlotAgo(lab: Lab, ageMs: number): Promise<void> {
   const at = new Date(lab.clock.now().getTime() - ageMs);
   await utimes(lab.slotJson, at, at);
@@ -339,8 +340,8 @@ async function twoAccountsOverThreshold(): Promise<{ lab: Lab; commands: FakeCom
 
 const REFUSE_ALL = ["--apply", "--unattended"];
 
-describe("rodada: troca recusada por escrita recente no slot", () => {
-  it("dado o slot escrito há poucos segundos, quando a troca é recusada, então espera e troca na mesma rodada", async () => {
+describe("run: swap refused because of a recent slot write", () => {
+  it("given the slot written a few seconds ago, when the swap is refused, then it waits and swaps in the same run", async () => {
     // Given
     const { lab, commands } = await twoAccountsOverThreshold();
     await writeSlotAgo(lab, RECENT_WRITE_AGE_MS);
@@ -358,10 +359,10 @@ describe("rodada: troca recusada por escrita recente no slot", () => {
     const swaps = (await readEvents(lab)).filter((event) => event.type === "auto.swap");
     expect(swaps.map((event) => event.action)).toEqual(["refused", "committed"]);
     expect(commands.messages).toHaveLength(1);
-    expect(run.out.join("\n")).toContain("tentativa 1 de 4");
+    expect(run.out.join("\n")).toContain("attempt 1 of 4");
   });
 
-  it("dado o slot escrito sem parar, quando todas as tentativas são recusadas, então não troca, não grava lastSwapAt nem avisa", async () => {
+  it("given the slot written to nonstop, when all attempts are refused, then it does not swap, does not write lastSwapAt and does not notify", async () => {
     // Given
     const { lab, commands } = await twoAccountsOverThreshold();
     await writeSlotAgo(lab, RECENT_WRITE_AGE_MS);
@@ -386,7 +387,7 @@ describe("rodada: troca recusada por escrita recente no slot", () => {
     expect(commands.messages).toEqual([]);
   });
 
-  it("dadas rodadas seguidas totalmente recusadas, quando a segunda termina, então avisa uma vez e a terceira não avisa de novo", async () => {
+  it("given consecutive fully refused runs, when the second one ends, then it notifies once and the third does not notify again", async () => {
     // Given
     const { lab, commands } = await twoAccountsOverThreshold();
     const sleep = async (ms: number): Promise<void> => {
@@ -407,8 +408,8 @@ describe("rodada: troca recusada por escrita recente no slot", () => {
     // Then
     expect(afterFirst).toEqual([]);
     expect(afterSecond).toHaveLength(1);
-    expect(afterSecond[0]).toContain("recusada por segurança em 2 rodadas seguidas");
-    expect(afterSecond[0]).toContain("Sigo tentando a cada rodada");
+    expect(afterSecond[0]).toContain("refused for safety in 2 consecutive runs");
+    expect(afterSecond[0]).toContain("I keep trying on every run");
     expect(afterSecond[0]).toContain("cca swap-log");
     expect(commands.messages).toHaveLength(1);
     expect((await new AutoStateStore(lab.paths.autoStateFile).load()).refusal).toEqual({
@@ -418,7 +419,7 @@ describe("rodada: troca recusada por escrita recente no slot", () => {
     });
   });
 
-  it("dada a recusa repetida registrada, quando a troca enfim acontece, então o registro de recusa é zerado", async () => {
+  it("given a recorded repeated refusal, when the swap finally happens, then the refusal record is cleared", async () => {
     // Given
     const { lab, commands } = await twoAccountsOverThreshold();
     const store = new AutoStateStore(lab.paths.autoStateFile);
@@ -431,7 +432,7 @@ describe("rodada: troca recusada por escrita recente no slot", () => {
     expect((await store.load()).refusal).toBeNull();
   });
 
-  it("dada a recusa registrada, quando a rodada seguinte não decide trocar, então o registro de recusa é zerado", async () => {
+  it("given a recorded refusal, when the next run does not decide to swap, then the refusal record is cleared", async () => {
     // Given
     const { lab, commands } = await twoAccountsOverThreshold();
     await seedUsage(lab, "a", 10);
@@ -444,16 +445,16 @@ describe("rodada: troca recusada por escrita recente no slot", () => {
     expect(await activeId(lab)).toBe("a");
   });
 
-  it("dada a recusa que não é de escrita recente, quando a troca falha, então não repete na rodada", async () => {
+  it("given a refusal that is not a recent write, when the swap fails, then it does not repeat in the run", async () => {
     // Given
     const { lab, commands } = await twoAccountsOverThreshold();
     const store = new SwapStateStore(swapStatePath(lab.paths));
     const state = await store.load();
     const entry = state.accounts.b;
-    if (entry === undefined) throw new Error("conta b ausente do estado");
+    if (entry === undefined) throw new Error("account b missing from the state");
     await store.save({
       ...state,
-      accounts: { ...state.accounts, b: { ...entry, accountHash: "outra-identidade" } },
+      accounts: { ...state.accounts, b: { ...entry, accountHash: "other-identity" } },
     });
     const waits: number[] = [];
     const sleep = async (ms: number): Promise<void> => {
@@ -466,12 +467,12 @@ describe("rodada: troca recusada por escrita recente no slot", () => {
     expect(waits).toEqual([]);
     const swaps = (await readEvents(lab)).filter((event) => event.type === "auto.swap");
     expect(swaps.map((event) => event.action)).toEqual(["refused"]);
-    expect(run.out.join("\n")).toContain("não concordam");
+    expect(run.out.join("\n")).toContain("disagree");
     expect(await activeId(lab)).toBe("a");
   });
 });
 
-/** Lista, com mtime e conteúdo, tudo o que há sob a pasta (para provar que nada mudou). */
+/** Lists, with mtime and content, everything under the folder (to prove nothing changed). */
 async function snapshotTree(root: string): Promise<Record<string, string>> {
   const result: Record<string, string> = {};
   async function walk(directory: string): Promise<void> {
@@ -504,7 +505,7 @@ function cachedSample(lab: Lab, accountId: string, five: number, minutesAgo: num
 }
 
 describe("cca auto simulate", () => {
-  it("dado o estado de um cofre com a ativa acima do limiar, quando simula, então mostra a decisão e não muda nenhum arquivo", async () => {
+  it("given a vault state with the active account above the threshold, when it simulates, then it shows the decision and changes no file", async () => {
     // Given
     const { lab, commands } = await twoAccountsOverThreshold();
     await new UsageCache(join(lab.paths.home, "usage-cache.json"), lab.clock).store([
@@ -532,7 +533,7 @@ describe("cca auto simulate", () => {
       expect.objectContaining({ accountId: "b", ageMinutes: 3 }),
     ]);
     const lines = text.out.join("\n");
-    expect(lines).toContain("Simulação: nada foi trocado.");
+    expect(lines).toContain("Simulation: nothing was swapped.");
     expect(lines).toContain(parsed.decision.message);
     expect(lines).toContain("a 12 min");
     expect(
@@ -542,7 +543,7 @@ describe("cca auto simulate", () => {
     expect(await activeId(lab)).toBe("a");
   });
 
-  it("dada uma decisão com plano, ranking e excluídas, quando formata, então mostra janela que prende, reset, folga e expiração", () => {
+  it("given a decision with a plan, a ranking and excluded accounts, when it formats, then it shows the holding window, reset, headroom and expiry", () => {
     // Given
     const simulation: Simulation = {
       version: 1,
@@ -555,7 +556,7 @@ describe("cca auto simulate", () => {
         { accountId: "b", measuredAt: null, ageMinutes: null },
       ],
       decision: decisionOf({
-        message: "A conta ativa (a) segue até perto do reset.",
+        message: "The active account (a) stays until close to the reset.",
         reason: UnattendedReason.StayNearReset,
         action: UnattendedAction.Keep,
         plan: {
@@ -566,24 +567,26 @@ describe("cca auto simulate", () => {
           projectedPercent: 93.4,
         },
         ranking: [rankingEntry("b", WEEK_RESET)],
-        excluded: [{ accountId: "c", reason: "sem medição" }],
+        excluded: [{ accountId: "c", reason: "no measurement" }],
       }),
     };
     // When
     const text = formatSimulation(simulation, "UTC").join("\n");
     // Then
-    expect(text).toContain("Ação: keep. Motivo: stay-near-reset.");
-    expect(text).toContain("a janela que prende a ativa é semana; reseta em 12/12 00:00 (perto)");
-    expect(text).toContain("Sai em 98%. Projeção: 93% no horizonte.");
-    expect(text).toContain("1. b [work]: colheita");
-    expect(text).toContain("folga 60%; expira em 12/12 00:00");
-    expect(text).toContain("Fora: c. sem medição");
-    expect(text).toContain("a 2 h 5 min; b sem medição");
+    expect(text).toContain("Action: keep. Reason: stay-near-reset.");
+    expect(text).toContain(
+      `the window holding the active account is week; resets at ${formatInstantPt(WEEK_RESET, "UTC")} (near)`,
+    );
+    expect(text).toContain("Leaves at 98%. Projection: 93% at the horizon.");
+    expect(text).toContain("1. b [work]: harvest");
+    expect(text).toContain(`headroom 60%; expires at ${formatInstantPt(WEEK_RESET, "UTC")}`);
+    expect(text).toContain("Excluded: c. no measurement");
+    expect(text).toContain("a 2 h 5 min; b no measurement");
   });
 });
 
-describe("cca auto enable: parâmetros da troca inteligente", () => {
-  it("dadas as opções novas, quando liga, então grava cada valor no auto.json e o config os mostra", async () => {
+describe("cca auto enable: smart-swap parameters", () => {
+  it("given the new options, when it turns on, then it writes each value to auto.json and config shows them", async () => {
     // Given
     const lab = await setup([{ id: "a", cls: "work" }]);
     const commands = new FakeCommands();
@@ -621,16 +624,16 @@ describe("cca auto enable: parâmetros da troca inteligente", () => {
       harvestMinSlackPercent: 7,
     });
     const text = shown.out.join("\n");
-    expect(text).toContain("até 30 min (padrão 45)");
-    expect(text).toContain("semana em até 6 h (padrão 12)");
-    expect(text).toContain("segue até 97% (padrão 98%)");
-    expect(text).toContain("Folga mínima de uma conta destino: 8% (padrão 5%)");
-    expect(text).toContain("horizonte de 12 min (padrão 10), histórico de 20 min (padrão 30)");
-    expect(text).toContain("em até 10 h (padrão 12) com sobra de pelo menos 7% (padrão 5%)");
+    expect(text).toContain("within 30 min (default 45)");
+    expect(text).toContain("week within 6 h (default 12)");
+    expect(text).toContain("stays until 97% (default 98%)");
+    expect(text).toContain("Minimum headroom of a destination account: 8% (default 5%)");
+    expect(text).toContain("horizon of 12 min (default 10), history of 20 min (default 30)");
+    expect(text).toContain("within 10 h (default 12) with at least 7% leftover (default 5%)");
     expect(JSON.parse(shownJson.out.join("\n"))).toMatchObject({ harvestMinSlackPercent: 7 });
   });
 
-  it("dado um valor atual, quando liga de novo sem a opção, então mantém o valor atual", async () => {
+  it("given a current value, when it turns on again without the option, then it keeps the current value", async () => {
     // Given
     const lab = await setup([{ id: "a", cls: "work" }]);
     const commands = new FakeCommands();
@@ -644,19 +647,19 @@ describe("cca auto enable: parâmetros da troca inteligente", () => {
     });
   });
 
-  it("dado um valor fora da faixa ou que não é número, quando liga, então recusa com código 2 e não grava", async () => {
+  it("given a value out of range or not a number, when it turns on, then it refuses with code 2 and writes nothing", async () => {
     // Given
     const lab = await setup([{ id: "a", cls: "work" }]);
     const commands = new FakeCommands();
     // When
     const above = await runCca(lab, commands, ["enable", "--near-reset-ceiling", "150"]);
     const negative = await runCca(lab, commands, ["enable", "--harvest-week-h", "-1"]);
-    const text = await runCca(lab, commands, ["enable", "--min-candidate-slack", "muito"]);
+    const text = await runCca(lab, commands, ["enable", "--min-candidate-slack", "a-lot"]);
     // Then
     expect(above.exitCode).toBe(2);
-    expect(above.err.join("\n")).toContain("--near-reset-ceiling precisa ser um número entre 1 e 100");
+    expect(above.err.join("\n")).toContain("--near-reset-ceiling must be a number between 1 and 100");
     expect(negative.exitCode).toBe(2);
-    expect(negative.err.join("\n")).toContain("--harvest-week-h precisa ser um número maior ou igual a 0");
+    expect(negative.err.join("\n")).toContain("--harvest-week-h must be a number greater than or equal to 0");
     expect(text.exitCode).toBe(2);
     expect(await new AutoConfigStore(lab.paths.autoConfigFile).load()).toBeNull();
   });

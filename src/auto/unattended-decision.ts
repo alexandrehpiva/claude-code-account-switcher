@@ -36,22 +36,22 @@ export const UnattendedReason = {
   ActiveWithinLimit: "active-within-limit",
   ActiveReserved: "active-reserved",
   MinInterval: "min-interval",
-  /** A pior janela da ativa chegou ao limiar. */
+  /** The active account's worst window reached the threshold. */
   ExitThreshold: "exit-threshold",
-  /** A ativa está bloqueada por limite de uso. */
+  /** The active account is blocked by a usage limit. */
   ExitBlocked: "exit-blocked",
-  /** A ativa não é da classe preferida e a preferida já tem folga de sobra. */
+  /** The active account is not of the preferred class and the preferred one already has plenty of headroom. */
   ReturnPreferred: "return-preferred",
   NoCandidate: "no-candidate",
-  /** Acima do limiar, e nenhuma outra que ainda responde está mais leve: segue nela até o limite. */
+  /** Above the threshold, and no other responsive account is lighter: stay on it until the limit. */
   NoLighterAccount: "no-lighter",
-  /** Acima do limiar, mas a janela que prende a ativa reseta logo: segue nela até perto do limite. */
+  /** Above the threshold, but the window holding the active account resets soon: stay on it until close to the limit. */
   StayNearReset: "stay-near-reset",
-  /** No ritmo das últimas medições a ativa estoura antes da próxima rodada: sai antes. */
+  /** At the pace of the latest measurements the active account overflows before the next run: leave early. */
   ExitProjected: "exit-projected",
-  /** Outra conta tem sobra na semana que reseta logo: vai gastar a sobra dela antes. */
+  /** Another account has leftover in a week that resets soon: go spend its leftover first. */
   HarvestExpiring: "harvest-expiring",
-  /** A colheita acabou (a semana da conta colhida resetou): volta para a conta de onde veio. */
+  /** The harvest is over (the harvested account's week reset): go back to the account it came from. */
   HarvestReturn: "harvest-return",
 } as const;
 export type UnattendedReason = (typeof UnattendedReason)[keyof typeof UnattendedReason];
@@ -64,7 +64,7 @@ export interface WorstUsage {
   readonly window: WorstWindow;
 }
 
-/** Pior janela de uma conta: o maior entre 5 h e semana; bloqueada vale 100. null = não medida. */
+/** Worst window of an account: the larger of 5 h and week; blocked counts as 100. null = not measured. */
 export function worstUsage(sample: UsageSample | undefined, now: Date): WorstUsage | null {
   if (sample === undefined) return null;
   if (blockState(sample, now).blocked) return { percent: FULL_PERCENT, window: WorstWindow.Blocked };
@@ -76,45 +76,45 @@ export function worstUsage(sample: UsageSample | undefined, now: Date): WorstUsa
     : { percent: five ?? 0, window: WorstWindow.FiveHour };
 }
 
-/** Colheita em andamento (guardada em auto-state.json pelo job). */
+/** Harvest in progress (kept in auto-state.json by the job). */
 export interface HarvestState {
-  /** Conta cuja sobra da semana está sendo gasta. */
+  /** Account whose weekly leftover is being spent. */
   readonly harvestedAccountId: AccountId;
-  /** Conta de onde a colheita saiu; para onde volta quando a semana colhida resetar. */
+  /** Account the harvest left from; where it returns when the harvested week resets. */
   readonly returnToAccountId: AccountId;
-  /** Reset da semana colhida (ISO). */
+  /** Reset of the harvested week (ISO). */
   readonly weekResetsAt: string;
 }
 
-/** Quando a ativa deve sair, e por quê (para explicar a decisão). */
+/** When the active account should leave, and why (to explain the decision). */
 export interface ExitPlan {
-  /** Janela que prende a ativa (a que precisa resetar para ela voltar abaixo do limiar). */
+  /** Window holding the active account (the one that must reset for it to drop back below the threshold). */
   readonly limitingWindow: WorstWindow;
   readonly resetAt: Date | null;
-  /** O reset da janela que prende está perto: segue até `exitAtPercent`. */
+  /** The holding window's reset is near: stay until `exitAtPercent`. */
   readonly nearReset: boolean;
-  /** Percentual em que sai: o limiar (reset longe) ou o teto com reset perto. */
+  /** Percentage at which it leaves: the threshold (reset far) or the ceiling with a reset near. */
   readonly exitAtPercent: number;
-  /** Projeção do percentual no horizonte, pelo ritmo das últimas medições; null = sem histórico. */
+  /** Projected percentage at the horizon, by the pace of the latest measurements; null = no history. */
   readonly projectedPercent: number | null;
 }
 
 export const DestinationTier = {
-  /** Sobra da semana que reseta logo (colheita). */
+  /** Leftover of a week that resets soon (harvest). */
   Harvest: "harvest",
   BelowThreshold: "below-threshold",
   AboveThreshold: "above-threshold",
 } as const;
 export type DestinationTier = (typeof DestinationTier)[keyof typeof DestinationTier];
 
-/** Candidata a destino, na ordem de preferência, com o porquê. */
+/** Destination candidate, in order of preference, with the reason. */
 export interface DestinationView {
   readonly accountId: AccountId;
   readonly class: AccountClass;
   readonly worst: WorstUsage;
-  /** 100 menos a pior janela. */
+  /** 100 minus the worst window. */
   readonly slackPercent: number;
-  /** Quando a folga expira (reset da janela que a limita); null = desconhecido. */
+  /** When the headroom expires (reset of the window limiting it); null = unknown. */
   readonly slackExpiresAt: Date | null;
   readonly tier: DestinationTier;
 }
@@ -128,16 +128,16 @@ export interface UnattendedInput {
   readonly reservations: readonly Reservation[];
   readonly now: Date;
   readonly userHome: string;
-  /** Pastas das sessões `claude` abertas. Vazio = só vale a regra padrão da política. */
+  /** Folders of the open `claude` sessions. Empty = only the policy's default rule applies. */
   readonly folders: readonly string[];
-  /** Não deu para descobrir as sessões: só contas da classe preferida são candidatas. */
+  /** The sessions could not be discovered: only accounts of the preferred class are candidates. */
   readonly foldersUnknown: boolean;
-  /** Última troca (automática ou não); segura trocas seguidas. */
+  /** Last swap (automatic or not); holds back consecutive swaps. */
   readonly lastSwapAt: Date | null;
   readonly timeZone?: string;
-  /** Medições anteriores por conta (mais antiga primeiro), para o ritmo de consumo. Ausente = sem projeção. */
+  /** Earlier measurements per account (oldest first), for the usage pace. Absent = no projection. */
   readonly history?: ReadonlyMap<AccountId, readonly UsageSample[]>;
-  /** Colheita em andamento; ausente ou null = nenhuma. */
+  /** Harvest in progress; absent or null = none. */
   readonly harvest?: HarvestState | null;
 }
 
@@ -154,29 +154,30 @@ export interface UnattendedDecision {
   readonly to: AccountId | null;
   readonly fromWorst: WorstUsage | null;
   readonly toWorst: WorstUsage | null;
-  /** Frase em português para o log. */
+  /** Sentence in English for the log. */
   readonly message: string;
   readonly excluded: readonly { accountId: AccountId; reason: string }[];
-  /** Em `wait`: quando a primeira conta volta abaixo do limiar; null = desconhecido. */
+  /** In `wait`: when the first account drops back below the threshold; null = unknown. */
   readonly comebackAt: Date | null;
   readonly comebackAccountId: AccountId | null;
-  /** Em `wait`: identifica a situação (contas envolvidas + horário de volta) para avisar uma vez só. */
+  /** In `wait`: identifies the situation (accounts involved + comeback time) so it is notified only once. */
   readonly situationKey: string | null;
-  /** Rótulos das contas em situação de espera (para o aviso). */
+  /** Accounts in a waiting situation (for the notification). */
   readonly waitingAccountIds: readonly AccountId[];
-  /** Plano de saída da ativa; null quando não há ativa medida. */
+  /** Exit plan of the active account; null when there is no measured active account. */
   readonly plan: ExitPlan | null;
-  /** Candidatas a destino na ordem de preferência (vazio quando não avaliou). */
+  /** Destination candidates in order of preference (empty when not evaluated). */
   readonly ranking: readonly DestinationView[];
 }
 
 /**
- * Decisão da troca automática sem o dono presente (ADR docs/TROCA-INTELIGENTE.md). Pura (sem disco, sem relógio
- * próprio). Sai da ativa quando ela está bloqueada, a pior janela chega ao percentual de saída do plano (limiar com
- * reset longe, teto com reset perto) ou a projeção estoura a conta. Para onde ir: ordem por nível (colheita,
- * abaixo, acima do limiar) e pela folga que expira antes. Sem precisar sair, colhe a sobra da semana de outra conta
- * que reseta logo, volta da colheita e volta para a classe preferida. Só espera quando a ativa está bloqueada e
- * nenhuma outra serve. Respeita o intervalo mínimo e a reserva da ativa (bloqueada ignora os dois).
+ * Auto-swap decision with nobody present (see docs/SMART-SWAP.md). Pure (no disk, no clock of its own). It
+ * leaves the active account when it is blocked, when the worst window reaches the plan's exit percentage
+ * (threshold with a far reset, ceiling with a near reset) or when the projection overflows the account. Where to
+ * go: ordered by tier (harvest, below, above the threshold) and by the headroom that expires first. Without
+ * needing to leave, it harvests the leftover of another account's week that resets soon, returns from the harvest
+ * and returns to the preferred class. It only waits when the active account is blocked and no other one will do.
+ * It respects the minimum interval and the active account's reservation (blocked ignores both).
  */
 export function decideUnattended(input: UnattendedInput): UnattendedDecision {
   const { config, now } = input;
@@ -200,7 +201,7 @@ export function decideUnattended(input: UnattendedInput): UnattendedDecision {
       ...blank,
       action: UnattendedAction.Keep,
       reason: UnattendedReason.NoActiveAccount,
-      message: "O cofre não tem conta ativa no slot; não troco.",
+      message: "The vault has no active account in the slot; not swapping.",
     };
   }
   const activeId = input.activeAccountId;
@@ -211,7 +212,7 @@ export function decideUnattended(input: UnattendedInput): UnattendedDecision {
       ...blank,
       action: UnattendedAction.Keep,
       reason: UnattendedReason.ActiveNotMeasured,
-      message: `O uso da conta ativa (${activeId}) não foi medido; não troco às cegas.`,
+      message: `The active account's (${activeId}) usage was not measured; not swapping blindly.`,
     };
   }
   const blocked = activeWorst.window === WorstWindow.Blocked;
@@ -231,7 +232,7 @@ export function decideUnattended(input: UnattendedInput): UnattendedDecision {
     !blocked &&
     input.lastSwapAt !== null &&
     now.getTime() - input.lastSwapAt.getTime() < config.minMinutesBetweenSwaps * MS_PER_MINUTE;
-  const intervalMessage = `Faz menos de ${config.minMinutesBetweenSwaps} min desde a última troca; espero.`;
+  const intervalMessage = `Less than ${config.minMinutesBetweenSwaps} min since the last swap; waiting.`;
 
   const reason = exitReason(plan, activeWorst, blocked);
   if (reason !== null) {
@@ -241,7 +242,7 @@ export function decideUnattended(input: UnattendedInput): UnattendedDecision {
         ...base,
         action: UnattendedAction.Keep,
         reason: UnattendedReason.ActiveReserved,
-        message: `${why}, mas está reservada por ${heldBy.holder}; mantenho.`,
+        message: `${why}, but it is reserved by ${heldBy.holder}; keeping it.`,
       };
     }
     if (intervalHolds) {
@@ -259,14 +260,14 @@ export function decideUnattended(input: UnattendedInput): UnattendedDecision {
           ...base,
           action: UnattendedAction.Keep,
           reason: UnattendedReason.NoLighterAccount,
-          message: `${why}, mas nenhuma outra que ainda responde está mais leve; sigo nela até o limite.`,
+          message: `${why}, but no other responsive account is lighter; staying on it until the limit.`,
         };
       }
       const comeback = comebackOf(input, activeView, activeWorst, threshold, assessment.limited);
       const when =
         comeback.at === null
-          ? "sem horário de volta conhecido"
-          : `a primeira volta às ${formatInstantPt(comeback.at, zone)}`;
+          ? "no known comeback time"
+          : `the first one returns at ${formatInstantPt(comeback.at, zone)}`;
       return {
         ...base,
         action: UnattendedAction.Wait,
@@ -275,7 +276,7 @@ export function decideUnattended(input: UnattendedInput): UnattendedDecision {
         comebackAccountId: comeback.accountId,
         waitingAccountIds: comeback.waiting,
         situationKey: `${[...comeback.waiting].sort().join(",")}|${comeback.at?.toISOString() ?? "?"}`,
-        message: `${why}, mas nenhuma outra conta tem folga permitida para as pastas abertas; ${when}.`,
+        message: `${why}, but no other account has permitted headroom for the open folders; ${when}.`,
       };
     }
     return {
@@ -293,7 +294,7 @@ export function decideUnattended(input: UnattendedInput): UnattendedDecision {
       ...base,
       action: UnattendedAction.Keep,
       reason: UnattendedReason.StayNearReset,
-      message: `A conta ativa (${activeId}) está em ${percent}% (limiar ${threshold}%); ${describeStay(plan, now, zone)}.`,
+      message: `The active account (${activeId}) is at ${percent}% (threshold ${threshold}%); ${describeStay(plan, now, zone)}.`,
     };
   }
 
@@ -318,7 +319,7 @@ export function decideUnattended(input: UnattendedInput): UnattendedDecision {
           ...base,
           action: UnattendedAction.Keep,
           reason: UnattendedReason.MinInterval,
-          message: `Dá para voltar para ${back.accountId}. ${intervalMessage}`,
+          message: `Can go back to ${back.accountId}. ${intervalMessage}`,
         };
       }
       return {
@@ -327,7 +328,7 @@ export function decideUnattended(input: UnattendedInput): UnattendedDecision {
         reason: UnattendedReason.ReturnPreferred,
         to: back.accountId,
         toWorst: back.worst,
-        message: `A conta ${back.accountId} (classe preferida) está em ${Math.round(back.worst.percent)}%, com folga que não expira depois da da ativa; volto para ela.`,
+        message: `Account ${back.accountId} (preferred class) is at ${Math.round(back.worst.percent)}%, with headroom that does not expire after the active account's; going back to it.`,
       };
     }
   }
@@ -335,7 +336,7 @@ export function decideUnattended(input: UnattendedInput): UnattendedDecision {
     ...base,
     action: UnattendedAction.Keep,
     reason: UnattendedReason.ActiveWithinLimit,
-    message: `A conta ativa (${activeId}) está em ${percent}%, abaixo do limiar de ${threshold}%; ${describeStay(plan, now, zone)}; mantenho.`,
+    message: `The active account (${activeId}) is at ${percent}%, below the ${threshold}% threshold; ${describeStay(plan, now, zone)}; keeping it.`,
   };
 }
 
@@ -344,7 +345,7 @@ type ExitReason =
   | typeof UnattendedReason.ExitThreshold
   | typeof UnattendedReason.ExitProjected;
 
-/** Por que a ativa precisa sair; null = segue. */
+/** Why the active account must leave; null = it stays. */
 function exitReason(plan: ExitPlan, worst: WorstUsage, blocked: boolean): ExitReason | null {
   if (blocked) return UnattendedReason.ExitBlocked;
   if (worst.percent >= plan.exitAtPercent) return UnattendedReason.ExitThreshold;
@@ -361,19 +362,19 @@ interface ExitContext {
   readonly zone: string;
 }
 
-/** Primeira metade da frase de uma saída: o que aconteceu com a ativa e a regra do reset ou da projeção. */
+/** First half of an exit sentence: what happened to the active account and the reset or projection rule. */
 function explainExit(reason: ExitReason, context: ExitContext): string {
   const { activeId, percent, plan, params, now, zone } = context;
-  if (reason === UnattendedReason.ExitBlocked) return `A conta ativa (${activeId}) está bloqueada`;
+  if (reason === UnattendedReason.ExitBlocked) return `The active account (${activeId}) is blocked`;
   if (reason === UnattendedReason.ExitProjected) {
-    return `A conta ativa (${activeId}) está em ${percent}%; ${describeProjection(plan, params, now)}`;
+    return `The active account (${activeId}) is at ${percent}%; ${describeProjection(plan, params, now)}`;
   }
-  return `A conta ativa (${activeId}) chegou a ${percent}%; ${describeLeave(plan, now, zone)}`;
+  return `The active account (${activeId}) reached ${percent}%; ${describeLeave(plan, now, zone)}`;
 }
 
 type Base = Omit<UnattendedDecision, "action" | "reason" | "message">;
 
-/** A colheita acabou (a semana colhida resetou): volta para a conta de origem, se ela serve agora. */
+/** The harvest is over (the harvested week reset): go back to the origin account, if it will do now. */
 function harvestReturnDecision(
   input: UnattendedInput,
   base: Base,
@@ -388,14 +389,14 @@ function harvestReturnDecision(
     (candidate) =>
       candidate.accountId === harvest.returnToAccountId && candidate.tier !== DestinationTier.AboveThreshold,
   );
-  // Origem sem servir agora: segue a regra normal (a colheita fica registrada e a volta pode vir depois).
+  // Origin not usable right now: follow the normal rule (the harvest stays recorded and the return may come later).
   if (origin === undefined) return null;
   if (intervalHolds) {
     return {
       ...base,
       action: UnattendedAction.Keep,
       reason: UnattendedReason.MinInterval,
-      message: `A semana colhida de ${activeId} resetou e dá para voltar para ${origin.accountId}. Faz menos de ${input.config.minMinutesBetweenSwaps} min desde a última troca; espero.`,
+      message: `The harvested week of ${activeId} reset and it can go back to ${origin.accountId}. Less than ${input.config.minMinutesBetweenSwaps} min since the last swap; waiting.`,
     };
   }
   return {
@@ -404,13 +405,13 @@ function harvestReturnDecision(
     reason: UnattendedReason.HarvestReturn,
     to: origin.accountId,
     toWorst: origin.worst,
-    message: `A semana colhida de ${activeId} resetou: volto para ${origin.accountId} (${Math.round(origin.worst.percent)}% usado).`,
+    message: `The harvested week of ${activeId} reset: going back to ${origin.accountId} (${Math.round(origin.worst.percent)}% used).`,
   };
 }
 
 /**
- * Colheita: outra conta tem sobra na semana que reseta logo. Não colhe se a própria ativa já está colhendo a
- * sobra da semana dela, nem tira a ativa reservada por outro.
+ * Harvest: another account has leftover in a week that resets soon. It does not harvest if the active account is
+ * itself already harvesting its own week's leftover, nor take the active account away when it is reserved by someone else.
  */
 function harvestDecision(
   input: UnattendedInput,
@@ -434,7 +435,7 @@ function harvestDecision(
       ...base,
       action: UnattendedAction.Keep,
       reason: UnattendedReason.MinInterval,
-      message: `Dá para colher: ${phrase}. Faz menos de ${config.minMinutesBetweenSwaps} min desde a última troca; espero.`,
+      message: `Can harvest: ${phrase}. Less than ${config.minMinutesBetweenSwaps} min since the last swap; waiting.`,
     };
   }
   return {
@@ -443,15 +444,15 @@ function harvestDecision(
     reason: UnattendedReason.HarvestExpiring,
     to: target.accountId,
     toWorst: target.worst,
-    message: `Colheita: ${phrase}.`,
+    message: `Harvest: ${phrase}.`,
   };
 }
 
 interface Assessment {
-  /** Candidatas válidas, na ordem de preferência (nível, expiração, folga, classe, id). */
+  /** Valid candidates, in order of preference (tier, expiry, headroom, class, id). */
   readonly ranking: readonly DestinationView[];
   readonly excluded: readonly { accountId: AccountId; reason: string }[];
-  /** Contas fora só por uso (não medidas não entram): servem para dizer quando alguma volta. */
+  /** Accounts out only because of usage (unmeasured ones do not count): used to say when one comes back. */
   readonly limited: readonly { accountId: AccountId; worst: WorstUsage; sample: UsageSample }[];
 }
 
@@ -466,17 +467,17 @@ function assessCandidates(input: UnattendedInput, activeView: AccountView): Asse
     const account = view.account;
     if (account.id === activeView.account.id) continue;
     if (view.vault === null) {
-      excluded.push({ accountId: account.id, reason: "não está no cofre" });
+      excluded.push({ accountId: account.id, reason: "not in the vault" });
       continue;
     }
     if (activeHash !== null && account.accountHash === activeHash) {
-      excluded.push({ accountId: account.id, reason: "é a mesma conta real da ativa" });
+      excluded.push({ accountId: account.id, reason: "is the same real account as the active one" });
       continue;
     }
     if (input.foldersUnknown && account.class !== config.preferClass) {
       excluded.push({
         accountId: account.id,
-        reason: "não deu para ver as pastas das sessões abertas; só a classe preferida é candidata",
+        reason: "could not see the folders of the open sessions; only the preferred class is a candidate",
       });
       continue;
     }
@@ -486,27 +487,27 @@ function assessCandidates(input: UnattendedInput, activeView: AccountView): Asse
       continue;
     }
     if (heldByOther(input.reservations, view, input.views, now) !== undefined) {
-      excluded.push({ accountId: account.id, reason: "reservada por outro titular" });
+      excluded.push({ accountId: account.id, reason: "reserved by another holder" });
       continue;
     }
     const sample = input.usage.get(account.id);
     const worst = worstUsage(sample, now);
     if (sample === undefined || worst === null) {
-      excluded.push({ accountId: account.id, reason: "uso não medido" });
+      excluded.push({ accountId: account.id, reason: "usage not measured" });
       continue;
     }
     if (worst.window === WorstWindow.Blocked) {
-      excluded.push({ accountId: account.id, reason: "bloqueada por limite de uso" });
+      excluded.push({ accountId: account.id, reason: "blocked by a usage limit" });
       limited.push({ accountId: account.id, worst, sample });
       continue;
     }
-    // A cópia velha só tira a conta de candidata a entrar agora. Acima do limiar, o horário de volta
-    // dela continua valendo para dizer quando alguma conta volta.
+    // A stale copy only rules the account out as a candidate to enter now. Above the threshold, its
+    // comeback time still counts for saying when some account comes back.
     if (view.vault.copyObsolete && view.vault.state === VaultState.Parked) {
       excluded.push({
         accountId: account.id,
         reason:
-          "a cópia no cofre pode estar velha (o token pode ter sido renovado por fora); entre nela uma vez para renovar a cópia",
+          "the vault copy may be stale (the token may have been refreshed elsewhere); log into it once to refresh the copy",
       });
       if (worst.percent >= threshold) limited.push({ accountId: account.id, worst, sample });
       continue;
@@ -515,7 +516,7 @@ function assessCandidates(input: UnattendedInput, activeView: AccountView): Asse
     if (slack < config.minCandidateSlackPercent) {
       excluded.push({
         accountId: account.id,
-        reason: `folga de ${Math.round(slack)}%, abaixo do mínimo de ${config.minCandidateSlackPercent}% para receber o slot`,
+        reason: `headroom of ${Math.round(slack)}%, below the ${config.minCandidateSlackPercent}% minimum to receive the slot`,
       });
       if (worst.percent >= threshold) limited.push({ accountId: account.id, worst, sample });
       continue;
@@ -526,16 +527,16 @@ function assessCandidates(input: UnattendedInput, activeView: AccountView): Asse
   return { ranking, excluded, limited };
 }
 
-/** Motivo da primeira pasta aberta que a política nega para a conta; null = permitida em todas. */
+/** Reason of the first open folder that the policy denies for the account; null = permitted in all. */
 function firstDenied(input: UnattendedInput, account: AccountView["account"]): string | null {
   if (input.folders.length === 0) {
     return isPermitted(input.policy.defaultAllowed, account)
       ? null
-      : "a regra padrão da política não aceita esta conta";
+      : "the policy default rule does not accept this account";
   }
   for (const folder of input.folders) {
     const verdict = checkFolderPolicy(input.policy, folder, account, input.userHome);
-    if (!verdict.allowed) return `política: ${verdict.reason}`;
+    if (!verdict.allowed) return `policy: ${verdict.reason}`;
   }
   return null;
 }
@@ -564,7 +565,7 @@ interface Comeback {
   readonly waiting: readonly AccountId[];
 }
 
-/** Quando a primeira conta limitada por uso volta abaixo do limiar (reset da janela que a prende). */
+/** When the first usage-limited account drops back below the threshold (reset of the window holding it). */
 function comebackOf(
   input: UnattendedInput,
   activeView: AccountView,
@@ -593,7 +594,7 @@ function comebackOf(
   };
 }
 
-/** Instante em que as janelas que prendem a conta (>= limiar ou bloqueio) já terão reiniciado. */
+/** Instant when the windows holding the account (>= threshold or block) will have reset. */
 function returnTime(sample: UsageSample, now: Date, threshold: number): Date | null {
   const block = blockState(sample, now);
   const holding = [

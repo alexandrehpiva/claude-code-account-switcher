@@ -1,11 +1,11 @@
 import type { CommandRunner } from "./command-runner.js";
 
-/** Envia o aviso ao dono. Falha lança; quem chama decide que isso nunca desfaz a troca. */
+/** Sends the notification. A failure throws; the caller decides that this never undoes the swap. */
 export interface Notifier {
   send(text: string): Promise<void>;
 }
 
-/** Roda o argv de `notify.command` (sem shell) com o texto no stdin. */
+/** Runs the argv of `notify.command` (no shell) with the text on stdin. */
 export class CommandNotifier implements Notifier {
   constructor(
     private readonly runner: CommandRunner,
@@ -14,7 +14,7 @@ export class CommandNotifier implements Notifier {
 
   async send(text: string): Promise<void> {
     const [command, ...args] = this.argv;
-    if (command === undefined) throw new Error("comando de aviso vazio");
+    if (command === undefined) throw new Error("empty notification command");
     await this.runner.run(command, args, text);
   }
 }

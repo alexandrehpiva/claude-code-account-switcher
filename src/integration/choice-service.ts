@@ -22,20 +22,20 @@ export interface ChoiceRequest {
   readonly folder: string;
   readonly urgency: Urgency;
   readonly holder?: string;
-  /** Mede agora (roda `claude -p /usage` por conta). Sem isso só usa cache e arquivos. */
+  /** Measure now (runs `claude -p /usage` per account). Without it, only the cache and files are used. */
   readonly live: boolean;
 }
 
 export interface ChoiceOutcome {
   readonly choice: Choice;
-  /** true = não há policy.json; vale a proposta padrão. */
+  /** true = there is no policy.json; the default proposal applies. */
   readonly policyIsProposal: boolean;
 }
 
 /**
- * Escolha de conta com tudo da onda 1 ligado: registro + estado do cofre (quem está no slot), medidor em cache,
- * política de pastas e reservas. Só considera contas que dá para abrir agora sem trocar o slot; as que dependem
- * da troca saem da fila com o motivo (e o comando `cca swap` que resolve).
+ * Account choice with everything wired together: registry + vault state (who is in the slot), cached meter,
+ * folder policy and reservations. It only considers accounts that can be opened right now without swapping the
+ * slot; the ones that depend on a swap leave the queue with the reason (and the `cca swap` command that fixes it).
  */
 export class ChoiceService {
   private readonly policies: PolicyStore;
@@ -68,18 +68,18 @@ export class ChoiceService {
       ...base.excluded,
       ...notRunnable.map((view) => ({
         accountId: view.account.id,
-        reason: view.blockedReason ?? "Não dá para abrir agora.",
+        reason: view.blockedReason ?? "Cannot be opened right now.",
       })),
     ];
     return { choice: { ...base, excluded }, policyIsProposal: isProposal };
   }
 }
 
-/** Escolhedor do launcher (`cca run --auto`): usa o `ChoiceService`. */
+/** Launcher chooser (`cca run --auto`): uses the `ChoiceService`. */
 export class RegistryAccountChooser implements AccountChooser {
   constructor(
     private readonly service: ChoiceService,
-    /** `cca run --auto` mede ao vivo (com o TTL do cache) para não decidir às cegas. */
+    /** `cca run --auto` measures live (with the cache TTL) so it does not decide blindly. */
     private readonly live: boolean,
   ) {}
 
@@ -95,9 +95,10 @@ export class RegistryAccountChooser implements AccountChooser {
 }
 
 /**
- * Diretório de contas do launcher: lê o registro com `vaulted` derivado do cofre e recusa a conta que não dá para
- * abrir agora (guardada no cofre, ou sem pasta com o slot ocupado por outra), com a instrução da troca.
- * Substitui a leitura provisória `FileAccountDirectory` como ligação padrão; a classe antiga continua exportada.
+ * Launcher account directory: reads the registry with `vaulted` derived from the vault and refuses an account that
+ * cannot be opened right now (stored in the vault, or with no folder while the slot is occupied by another one),
+ * with the swap instruction. It replaces the provisional `FileAccountDirectory` reading as the default wiring; the
+ * old class is still exported.
  */
 export class IntegratedAccountDirectory implements AccountDirectory {
   constructor(private readonly source: AccountSource) {}
@@ -107,7 +108,7 @@ export class IntegratedAccountDirectory implements AccountDirectory {
     const view = views.find((candidate) => candidate.account.id === id);
     if (view === undefined) return undefined;
     if (!view.runnableNow) {
-      throw new LauncherError(`Conta "${id}": ${view.blockedReason ?? "não dá para abrir agora."}`);
+      throw new LauncherError(`Account "${id}": ${view.blockedReason ?? "cannot be opened right now."}`);
     }
     return view.account;
   }

@@ -3,29 +3,29 @@ import type { AccountView } from "../integration/slot-model.js";
 import { formatInstantPt } from "../meter/time.js";
 import { type UnattendedDecision, type WorstUsage, WorstWindow } from "./unattended-decision.js";
 
-/** Rótulo da conta para o dono. E-mail nunca vai: rótulo com arroba cai para o id. */
+/** Account label for the user. An email never goes out: a label containing "@" falls back to the id. */
 export function labelOf(views: readonly AccountView[], accountId: AccountId): string {
   const label = views.find((view) => view.account.id === accountId)?.account.label ?? accountId;
   return label.includes("@") ? accountId : label;
 }
 
 function leftDescription(worst: WorstUsage | null): string {
-  if (worst === null) return "uso desconhecido";
+  if (worst === null) return "usage unknown";
   const percent = Math.round(worst.percent);
-  if (worst.window === WorstWindow.Blocked) return "bloqueada por limite de uso";
+  if (worst.window === WorstWindow.Blocked) return "blocked by a usage limit";
   return worst.window === WorstWindow.Week
-    ? `${percent}% da semana usada`
-    : `${percent}% da janela de 5 h usada`;
+    ? `${percent}% of the week used`
+    : `${percent}% of the 5 h window used`;
 }
 
 function enteredDescription(worst: WorstUsage | null): string {
-  return worst === null ? "uso desconhecido" : `${Math.round(worst.percent)}% usado`;
+  return worst === null ? "usage unknown" : `${Math.round(worst.percent)}% used`;
 }
 
 export function swapDoneText(views: readonly AccountView[], decision: UnattendedDecision): string {
   const from = labelOf(views, decision.from ?? "?");
   const to = labelOf(views, decision.to ?? "?");
-  return `Troquei a conta do Claude Code: saiu ${from}, ${leftDescription(decision.fromWorst)}; entrou ${to}, ${enteredDescription(decision.toWorst)}. As conversas abertas seguem; a próxima mensagem já sai pela conta nova. Para voltar: cca swap --undo.`;
+  return `Swapped the Claude Code account: left ${from}, ${leftDescription(decision.fromWorst)}; entered ${to}, ${enteredDescription(decision.toWorst)}. Open conversations carry on; the next message already goes out through the new account. To go back: cca swap --undo.`;
 }
 
 export function swapFailedText(
@@ -36,8 +36,8 @@ export function swapFailedText(
   const from = labelOf(views, decision.from ?? "?");
   const to = labelOf(views, decision.to ?? "?");
   return restored
-    ? `Tentei trocar a conta do Claude Code de ${from} para ${to}, mas a troca falhou e o estado anterior foi restaurado; continua ${from}. Só tento de novo se a situação mudar. Detalhes: cca swap-log.`
-    : `ATENÇÃO: tentei trocar a conta do Claude Code de ${from} para ${to}, a troca falhou e não consegui restaurar sozinho. Veja cca swap-log e rode cca swap --undo --live com você presente.`;
+    ? `Tried to swap the Claude Code account from ${from} to ${to}, but the swap failed and the previous state was restored; still ${from}. I only try again if the situation changes. Details: cca swap-log.`
+    : `ATTENTION: tried to swap the Claude Code account from ${from} to ${to}, the swap failed and I could not restore it on my own. Check cca swap-log and run cca swap --undo --live while you are present.`;
 }
 
 export function noCandidateText(
@@ -50,9 +50,9 @@ export function noCandidateText(
   const active = labelOf(views, decision.from ?? "?");
   const when =
     decision.comebackAt === null
-      ? "Não sei quando alguma volta."
-      : `A primeira a voltar é ${labelOf(views, decision.comebackAccountId ?? "?")}, às ${formatInstantPt(decision.comebackAt, timeZone)}.`;
-  return `Nenhuma conta do Claude Code com folga: ${labels} estão acima de ${thresholdPercent}% ou bloqueadas. ${when} Sigo na ${active} até lá.`;
+      ? "I do not know when any of them comes back."
+      : `The first to come back is ${labelOf(views, decision.comebackAccountId ?? "?")}, at ${formatInstantPt(decision.comebackAt, timeZone)}.`;
+  return `No Claude Code account has headroom: ${labels} are above ${thresholdPercent}% or blocked. ${when} Staying on ${active} until then.`;
 }
 
 export function swapRefusedText(
@@ -62,5 +62,5 @@ export function swapRefusedText(
 ): string {
   const from = labelOf(views, decision.from ?? "?");
   const to = labelOf(views, decision.to ?? "?");
-  return `A troca da conta do Claude Code de ${from} para ${to} foi recusada por segurança em ${rounds} rodadas seguidas, porque o slot estava sendo escrito por sessões abertas do Claude Code. Nada foi trocado; continua ${from}. Sigo tentando a cada rodada. Detalhes: cca swap-log.`;
+  return `The Claude Code account swap from ${from} to ${to} was refused for safety in ${rounds} consecutive runs, because the slot was being written by open Claude Code sessions. Nothing was swapped; still ${from}. I keep trying on every run. Details: cca swap-log.`;
 }

@@ -1,5 +1,5 @@
-// Funções puras da troca inteligente (ADR docs/TROCA-INTELIGENTE.md): plano de saída, projeção,
-// nível e ordem de destino, e as frases em português. Sem disco, sem relógio próprio.
+// Pure smart-swap functions (see docs/SMART-SWAP.md): exit plan, projection, tier and destination
+// order, and the English sentences. No disk, no clock of its own.
 import type { AccountClass, AccountId, UsageSample } from "../core/types.js";
 import { formatInstantPt } from "../meter/time.js";
 import { effectivePercent } from "../meter/usage-math.js";
@@ -18,13 +18,13 @@ const MS_PER_HOUR = 3_600_000;
 const MINUTES_PER_HOUR = 60;
 const HOURS_PER_DAY = 24;
 
-/** Posição do nível na ordem de destino (função, não tabela: o módulo e `unattended-decision` se importam). */
+/** Position of the tier in the destination order (a function, not a table: this module and `unattended-decision` import each other). */
 function tierRank(tier: DestinationTier): number {
   if (tier === DestinationTier.Harvest) return 0;
   return tier === DestinationTier.BelowThreshold ? 1 : 2;
 }
 
-/** Parâmetros do `auto.json` que a troca inteligente lê. */
+/** `auto.json` parameters that smart swap reads. */
 export type SmartSwapParams = Pick<
   AutoConfig,
   | "thresholdPercent"
@@ -38,12 +38,12 @@ export type SmartSwapParams = Pick<
   | "harvestMinSlackPercent"
 >;
 
-/** Uma janela medida (5 h ou semana) como a decisão a enxerga. */
+/** A measured window (5 h or week) as the decision sees it. */
 export interface WindowReading {
   readonly window: typeof WorstWindow.FiveHour | typeof WorstWindow.Week;
-  /** Percentual efetivo (0 se o reset já passou); null = não medida. */
+  /** Effective percentage (0 if the reset has passed); null = not measured. */
   readonly percent: number | null;
-  /** Reset futuro; null = desconhecido ou já passado. */
+  /** Future reset; null = unknown or already past. */
   readonly resetsAt: Date | null;
 }
 
@@ -72,7 +72,7 @@ function readingOf(sample: UsageSample, window: WorstWindow, now: Date): WindowR
   return readWindows(sample, now).find((reading) => reading.window === window);
 }
 
-/** Quando a folga de uma conta expira: reset futuro da janela da pior leitura; null = desconhecido. */
+/** When an account's headroom expires: future reset of the worst reading's window; null = unknown. */
 export function slackExpiresAt(sample: UsageSample, worst: WorstUsage, now: Date): Date | null {
   return readingOf(sample, worst.window, now)?.resetsAt ?? null;
 }
@@ -82,8 +82,8 @@ function resetTime(reading: WindowReading): number {
 }
 
 /**
- * Janela que prende a ativa: entre as que estão no limiar ou acima, a de reset futuro mais tardio (sem reset
- * conhecido conta como a mais tardia). Sem nenhuma no limiar, a pior janela.
+ * Window holding the active account: among those at or above the threshold, the one with the latest future reset
+ * (no known reset counts as the latest). With none at the threshold, the worst window.
  */
 function limitingReading(
   readings: readonly WindowReading[],
@@ -95,7 +95,7 @@ function limitingReading(
   return holding.reduce((latest, reading) => (resetTime(reading) >= resetTime(latest) ? reading : latest));
 }
 
-/** Pontos (histórico + amostra atual) do mesmo período da janela, dentro do lookback, do mais antigo ao mais novo. */
+/** Points (history + current sample) of the same window period, within the lookback, oldest to newest. */
 function projectionPoints(
   window: WindowReading["window"],
   current: UsageSample,
@@ -123,7 +123,7 @@ function projectionPoints(
   return points.sort((a, b) => a.at - b.at);
 }
 
-/** Maior taxa (pontos percentuais por minuto) entre medições consecutivas; piso 0; null = menos de 2 pontos. */
+/** Highest rate (percentage points per minute) between consecutive measurements; floor 0; null = fewer than 2 points. */
 function peakRate(points: readonly { at: number; percent: number }[]): number | null {
   if (points.length < 2) return null;
   let rate = 0;
@@ -137,8 +137,8 @@ function peakRate(points: readonly { at: number; percent: number }[]): number | 
 }
 
 /**
- * Percentual projetado da ativa no horizonte (sem passar do reset de cada janela), pelo maior ritmo entre
- * medições consecutivas do mesmo período. null = nenhuma janela tem ritmo (sem histórico suficiente).
+ * Projected percentage of the active account at the horizon (not going past each window's reset), by the highest
+ * pace between consecutive measurements of the same period. null = no window has a pace (not enough history).
  */
 export function projectPercent(
   sample: UsageSample,
@@ -162,7 +162,7 @@ export function projectPercent(
   return projected;
 }
 
-/** Plano de saída da ativa. Ativa bloqueada: janela `blocked`, sai no limiar, sem projeção. */
+/** Exit plan of the active account. Blocked account: `blocked` window, leaves at the threshold, no projection. */
 export function planExit(
   sample: UsageSample,
   worst: WorstUsage,
@@ -197,12 +197,12 @@ export function planExit(
   };
 }
 
-/** A projeção estoura a conta (100% ou mais) no horizonte? */
+/** Does the projection overflow the account (100% or more) at the horizon? */
 export function projectsOverflow(plan: ExitPlan): boolean {
   return plan.projectedPercent !== null && plan.projectedPercent >= FULL_PERCENT;
 }
 
-/** A semana reseta em até `harvestWeekHours` e ainda sobra o mínimo da colheita nela? */
+/** Does the week reset within `harvestWeekHours` with at least the harvest minimum still left in it? */
 export function weekHarvestable(sample: UsageSample, params: SmartSwapParams, now: Date): boolean {
   const week = readingOf(sample, WorstWindow.Week, now);
   if (week === undefined || week.percent === null || week.resetsAt === null) return false;
@@ -210,13 +210,13 @@ export function weekHarvestable(sample: UsageSample, params: SmartSwapParams, no
   return withinHorizon && FULL_PERCENT - week.percent >= params.harvestMinSlackPercent;
 }
 
-/** Sobra da semana (100 menos o uso efetivo); null = semana não medida. */
+/** Weekly leftover (100 minus the effective usage); null = week not measured. */
 export function weekSlackPercent(sample: UsageSample, now: Date): number | null {
   const percent = readingOf(sample, WorstWindow.Week, now)?.percent ?? null;
   return percent === null ? null : FULL_PERCENT - percent;
 }
 
-/** Nível de uma candidata: colheita, abaixo do limiar ou acima. */
+/** Tier of a candidate: harvest, below the threshold or above. */
 export function destinationTier(
   sample: UsageSample,
   worst: WorstUsage,
@@ -231,7 +231,7 @@ export function destinationTier(
     : DestinationTier.AboveThreshold;
 }
 
-/** Monta a visão de destino de uma candidata (folga, expiração e nível). */
+/** Builds a candidate's destination view (headroom, expiry and tier). */
 export function destinationOf(
   accountId: AccountId,
   accountClass: AccountClass,
@@ -252,7 +252,7 @@ export function destinationOf(
   };
 }
 
-/** Ordem: nível, folga que expira antes (desconhecida por último), mais folga, classe preferida, id. */
+/** Order: tier, headroom that expires first (unknown last), more headroom, preferred class, id. */
 export function compareDestinations(
   preferClass: AccountClass,
 ): (a: DestinationView, b: DestinationView) => number {
@@ -270,8 +270,8 @@ export function compareDestinations(
 }
 
 /**
- * Quem recebe o slot: a primeira da ordem em colheita ou abaixo do limiar, ou acima do limiar mas mais leve que
- * a ativa (bloqueada vale 100). Ranking já ordenado.
+ * Who receives the slot: the first in order that is in harvest or below the threshold, or above the threshold but
+ * lighter than the active account (blocked counts as 100). The ranking is already ordered.
  */
 export function pickDestination(
   ranking: readonly DestinationView[],
@@ -283,76 +283,76 @@ export function pickDestination(
   );
 }
 
-/** A folga da preferida expira antes ou junto da da ativa? (desconhecida na ativa deixa voltar.) */
+/** Does the preferred account's headroom expire before or together with the active one's? (Unknown on the active one allows the return.) */
 export function expiresNotAfter(candidate: Date | null, active: Date | null): boolean {
   if (active === null) return true;
   if (candidate === null) return false;
   return candidate.getTime() <= active.getTime();
 }
 
-/** Duração em português: "menos de 1 min", "18 min", "6 h", "5 dias". */
+/** Duration in English: "less than 1 min", "18 min", "6 h", "5 days". */
 export function describeDuration(ms: number): string {
   const minutes = Math.floor(ms / MS_PER_MINUTE);
-  if (minutes < 1) return "menos de 1 min";
+  if (minutes < 1) return "less than 1 min";
   if (minutes < MINUTES_PER_HOUR) return `${minutes} min`;
   const hours = Math.floor(minutes / MINUTES_PER_HOUR);
   if (hours < HOURS_PER_DAY) return `${hours} h`;
   const days = Math.floor(hours / HOURS_PER_DAY);
-  return days === 1 ? "1 dia" : `${days} dias`;
+  return days === 1 ? "1 day" : `${days} days`;
 }
 
 function windowLabel(window: ExitPlan["limitingWindow"]): string {
-  if (window === WorstWindow.FiveHour) return "janela de 5 h";
-  if (window === WorstWindow.Week) return "semana";
-  return "janela bloqueada";
+  if (window === WorstWindow.FiveHour) return "5 h window";
+  if (window === WorstWindow.Week) return "week";
+  return "blocked window";
 }
 
-/** "reset da janela de 5 h em 18 min (09/12 11:30)" ou "reset da semana longe (13/12 21:00)". */
+/** "reset of the 5 h window in 18 min (<time>)" or "reset of the week far away (<time>)". */
 function describeReset(plan: ExitPlan, now: Date, zone: string): string {
   const label = windowLabel(plan.limitingWindow);
-  if (plan.resetAt === null) return `reset da ${label} desconhecido`;
+  if (plan.resetAt === null) return `reset of the ${label} unknown`;
   const when = formatInstantPt(plan.resetAt, zone);
-  if (!plan.nearReset) return `reset da ${label} longe (${when})`;
-  return `reset da ${label} em ${describeDuration(plan.resetAt.getTime() - now.getTime())} (${when})`;
+  if (!plan.nearReset) return `reset of the ${label} far away (${when})`;
+  return `reset of the ${label} in ${describeDuration(plan.resetAt.getTime() - now.getTime())} (${when})`;
 }
 
-/** Frase da ativa que segue: "reset ... : sigo nela até 98%" (reset perto) ou "... : saio em 90%" (longe). */
+/** Sentence for an active account that stays: "reset ...: staying on it until 98%" (reset near) or "...: leaving at 90%" (far). */
 export function describeStay(plan: ExitPlan, now: Date, zone: string): string {
-  const verb = plan.nearReset ? "sigo nela até" : "saio em";
+  const verb = plan.nearReset ? "staying on it until" : "leaving at";
   return `${describeReset(plan, now, zone)}: ${verb} ${Math.round(plan.exitAtPercent)}%`;
 }
 
-/** Frase da ativa que sai por percentual (limiar ou teto). */
+/** Sentence for an active account that leaves by percentage (threshold or ceiling). */
 export function describeLeave(plan: ExitPlan, now: Date, zone: string): string {
   if (!plan.nearReset) return describeStay(plan, now, zone);
-  return `${describeReset(plan, now, zone)}: chegou ao teto de ${Math.round(plan.exitAtPercent)}%, saio`;
+  return `${describeReset(plan, now, zone)}: reached the ${Math.round(plan.exitAtPercent)}% ceiling, leaving`;
 }
 
-/** "no ritmo das últimas medições chega a 101% em 10 min: saio antes de estourar". */
+/** "at the pace of the latest measurements it reaches 101% in 10 min: leaving before it overflows". */
 export function describeProjection(plan: ExitPlan, params: SmartSwapParams, now: Date): string {
   const projected = Math.round(plan.projectedPercent ?? 0);
   const untilReset = plan.resetAt === null ? null : plan.resetAt.getTime() - now.getTime();
   const horizonMs = params.projectionHorizonMinutes * MS_PER_MINUTE;
   const minutesMs = untilReset === null ? horizonMs : Math.min(horizonMs, untilReset);
-  return `no ritmo das últimas medições chega a ${projected}% em ${describeDuration(minutesMs)}: saio antes de estourar`;
+  return `at the pace of the latest measurements it reaches ${projected}% in ${describeDuration(minutesMs)}: leaving before it overflows`;
 }
 
-/** "Troco para personal: folga de 62% que expira em 5 dias (14/12 21:00)". */
+/** "Swapping to personal: headroom of 62% that expires in 5 days (<time>)". */
 export function describeDestination(
   destination: DestinationView,
   now: Date,
   zone: string,
-  lead = "Troco para",
+  lead = "Swapping to",
 ): string {
   const slack = Math.round(destination.slackPercent);
   if (destination.slackExpiresAt === null) {
-    return `${lead} ${destination.accountId}: folga de ${slack}%, sem horário de expiração conhecido`;
+    return `${lead} ${destination.accountId}: headroom of ${slack}%, no known expiry time`;
   }
   const left = describeDuration(destination.slackExpiresAt.getTime() - now.getTime());
-  return `${lead} ${destination.accountId}: folga de ${slack}% que expira em ${left} (${formatInstantPt(destination.slackExpiresAt, zone)})`;
+  return `${lead} ${destination.accountId}: headroom of ${slack}% that expires in ${left} (${formatInstantPt(destination.slackExpiresAt, zone)})`;
 }
 
-/** "a conta X tem 6% de sobra na semana, que reseta em 6 h (12/12 21:00): vou gastar a sobra antes que expire". */
+/** "account X has 6% leftover in the week, which resets in 6 h (<time>): will spend the leftover before it expires". */
 export function describeHarvest(
   destination: DestinationView,
   weekSlack: number,
@@ -363,7 +363,7 @@ export function describeHarvest(
   const reset = destination.slackExpiresAt;
   const when =
     reset === null
-      ? "que reseta em breve"
-      : `que reseta em ${describeDuration(reset.getTime() - now.getTime())} (${formatInstantPt(reset, zone)})`;
-  return `a conta ${destination.accountId} tem ${Math.round(weekSlack)}% de sobra na semana, ${when}: vou gastar a sobra antes que expire e depois volto para ${originId}`;
+      ? "which resets soon"
+      : `which resets in ${describeDuration(reset.getTime() - now.getTime())} (${formatInstantPt(reset, zone)})`;
+  return `account ${destination.accountId} has ${Math.round(weekSlack)}% leftover in the week, ${when}: will spend the leftover before it expires and then go back to ${originId}`;
 }

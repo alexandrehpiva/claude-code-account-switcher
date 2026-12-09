@@ -12,8 +12,8 @@ export interface AccountSnapshot {
 }
 
 /**
- * Lê o registro (accounts.json) e o estado do cofre (swap-state.json) e junta os dois. Só leitura: nunca grava
- * nenhum dos dois, nem toca no Keychain. É a fonte única de "quem é cada conta e onde ela está".
+ * Reads the registry (accounts.json) and the vault state (swap-state.json) and joins the two. Read-only: it
+ * never writes either one, nor touches the Keychain. It is the single source of "who each account is and where it is".
  */
 export class AccountSource {
   private readonly registry: RegistryStore;

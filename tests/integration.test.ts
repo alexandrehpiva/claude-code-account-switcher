@@ -58,14 +58,14 @@ function stateWith(active: string | null, ids: Record<string, "parked" | "active
   };
 }
 
-describe("slot dinâmico: papéis das contas", () => {
-  it("dado o cofre com A ativa e B guardada, quando monta as visões, então vaulted vem do cofre e cada conta sem pasta tem o papel certo", () => {
+describe("dynamic slot: account roles", () => {
+  it("given the vault with A active and B stored, when it builds the views, then vaulted comes from the vault and each account without a folder has the right role", () => {
     // Given
     const accounts = [
       account("a"),
       account("b"),
-      account("pasta", { configDir: "/x/pasta" }),
-      account("velha", { vaulted: true }),
+      account("folder", { configDir: "/x/folder" }),
+      account("stale", { vaulted: true }),
     ];
     // When
     const views = buildAccountViews(accounts, stateWith("a", { a: "active", b: "parked" }));
@@ -77,24 +77,24 @@ describe("slot dinâmico: papéis das contas", () => {
     expect(byId.b?.role).toBe(SlotRole.Parked);
     expect(byId.b?.runnableNow).toBe(false);
     expect(byId.b?.blockedReason).toContain("cca swap b");
-    expect(byId.pasta?.role).toBe(SlotRole.Folder);
-    expect(byId.pasta?.account.vaulted).toBe(false);
-    expect(byId.velha?.role).toBe(SlotRole.Stale);
-    expect(byId.velha?.account.vaulted).toBe(false);
-    expect(byId.velha?.blockedReason).toContain("hoje é da conta a");
+    expect(byId.folder?.role).toBe(SlotRole.Folder);
+    expect(byId.folder?.account.vaulted).toBe(false);
+    expect(byId.stale?.role).toBe(SlotRole.Stale);
+    expect(byId.stale?.account.vaulted).toBe(false);
+    expect(byId.stale?.blockedReason).toContain("currently belongs to account a");
   });
 
-  it("dado o cofre sem conta ativa, quando monta as visões, então a conta sem pasta segue como a do slot (comportamento anterior)", () => {
+  it("given the vault with no active account, when it builds the views, then the account without a folder remains the slot's (previous behaviour)", () => {
     // When
-    const views = buildAccountViews([account("padrao")], emptyState());
+    const views = buildAccountViews([account("default")], emptyState());
     // Then
     expect(views[0]?.role).toBe(SlotRole.Assumed);
     expect(views[0]?.runnableNow).toBe(true);
   });
 });
 
-describe("cca status com o cofre", () => {
-  it("dado A ativa e B guardada, quando roda status, então mostra quem está no slot e quem está guardada", async () => {
+describe("cca status with the vault", () => {
+  it("given A active and B stored, when it runs status, then it shows who is in the slot and who is stored", async () => {
     // Given
     await seedRegistry(box, [account("a"), account("b")]);
     await seedSwapState(box, "a", { a: { state: "active" }, b: { state: "parked" } });
@@ -102,13 +102,13 @@ describe("cca status com o cofre", () => {
     const result = await runRegistry(box, clock, ["status"]);
     // Then
     expect(result.code).toBe(0);
-    expect(result.out).toContain("Slot padrão: conta ativa agora é a.");
-    expect(result.out).toContain("Guardadas no cofre: b.");
-    expect(result.out).toContain("Ativa no slot padrão agora (a cópia do cofre é só backup).");
-    expect(result.out).toContain("Guardada no cofre (não está no slot padrão).");
+    expect(result.out).toContain("Default slot: the active account is now a.");
+    expect(result.out).toContain("Stored in the vault: b.");
+    expect(result.out).toContain("Active in the default slot now (the vault copy is only a backup).");
+    expect(result.out).toContain("Stored in the vault (not in the default slot).");
   });
 
-  it("dado o status em JSON, quando lê, então traz o slot e o estado do cofre por conta, sem segredo", async () => {
+  it("given the status as JSON, when it reads it, then it carries the slot and the vault state per account, without secrets", async () => {
     // Given
     await seedRegistry(box, [account("a"), account("b")]);
     await seedSwapState(box, "b", { a: { state: "parked" }, b: { state: "active" } });
@@ -129,25 +129,25 @@ describe("cca status com o cofre", () => {
     expect(byId.b.inSlot).toBe(true);
   });
 
-  it("dado o status sem nenhum estado de cofre, quando roda, então a saída continua sem as linhas do cofre", async () => {
+  it("given the status with no vault state, when it runs, then the output stays without the vault lines", async () => {
     // Given
     await seedRegistry(box, [account("a", { configDir: "/x/a" })]);
     // When
     const result = await runRegistry(box, clock, ["status"]);
     // Then
-    expect(result.out).not.toContain("Slot padrão");
-    expect(result.out).not.toContain("cofre");
+    expect(result.out).not.toContain("Default slot");
+    expect(result.out).not.toContain("vault");
   });
 
-  it("dado registro velho sem pasta com o slot de outra conta, quando roda status --live, então nenhuma conta guardada nem velha roda o claude", async () => {
+  it("given a stale registry entry without a folder while the slot belongs to another account, when it runs status --live, then no stored or stale account runs claude", async () => {
     // Given
-    await seedRegistry(box, [account("a"), account("b"), account("padrao")]);
+    await seedRegistry(box, [account("a"), account("b"), account("default")]);
     await seedSwapState(box, "a", { a: { state: "active" }, b: { state: "parked" } });
     const requests: unknown[] = [];
     const fake = {
       run: async (request: unknown) => {
         requests.push(request);
-        return "Current session: 40% used · resets Dec 7 at 6:00pm (America/Sao_Paulo)";
+        return "Current session: 40% used · resets Dec 7 at 6:00pm (UTC)";
       },
     };
     // When
@@ -155,10 +155,10 @@ describe("cca status com o cofre", () => {
     // Then
     expect(result.code).toBe(0);
     expect(requests).toHaveLength(1);
-    expect(result.out).toContain("hoje é da conta a");
+    expect(result.out).toContain("currently belongs to account a");
   });
 
-  it("dado conta importada para o cofre, quando lista as contas, então o vaulted do JSON é o do cofre, não o do arquivo", async () => {
+  it("given an account imported into the vault, when it lists the accounts, then the JSON vaulted is the vault's, not the file's", async () => {
     // Given
     await seedRegistry(box, [account("a", { vaulted: false }), account("b", { vaulted: true })]);
     await seedSwapState(box, "a", { a: { state: "active" } });
@@ -173,8 +173,8 @@ describe("cca status com o cofre", () => {
   });
 });
 
-describe("cca choose e cca run --auto com o cofre", () => {
-  it("dado A no slot (80%), B guardada (10%) e C com pasta (50%), quando escolhe, então só considera as que abrem agora e explica B", async () => {
+describe("cca choose and cca run --auto with the vault", () => {
+  it("given A in the slot (80%), B stored (10%) and C with a folder (50%), when it chooses, then it only considers the ones that open now and explains B", async () => {
     // Given
     await seedRegistry(box, [account("a"), account("b"), account("c", { configDir: "/x/c" })]);
     await seedSwapState(box, "a", { a: { state: "active" }, b: { state: "parked" } });
@@ -182,7 +182,7 @@ describe("cca choose e cca run --auto com o cofre", () => {
     await seedUsage(box, "b", 10);
     await seedUsage(box, "c", 50);
     // When
-    const result = await runRegistry(box, clock, ["choose", join(box.userHome, "projeto"), "--json"]);
+    const result = await runRegistry(box, clock, ["choose", join(box.userHome, "project"), "--json"]);
     // Then
     const choice = JSON.parse(result.out);
     expect(choice.accountId).toBe("c");
@@ -210,10 +210,10 @@ describe("cca choose e cca run --auto com o cofre", () => {
         clock,
         runner: new ForbiddenRunner(),
         claudeCommand: "claude",
-        timeZone: "America/Sao_Paulo",
-        limitGuardDir: join(box.userHome, "sem-limit-guard"),
+        timeZone: "UTC",
+        limitGuardDir: join(box.userHome, "no-limit-guard"),
       }),
-      timeZone: "America/Sao_Paulo",
+      timeZone: "UTC",
     });
     const runner = new FakeRunner(0);
     let stderr = "";
@@ -235,7 +235,7 @@ describe("cca choose e cca run --auto com o cofre", () => {
     return { service, source, deps, runner, out: () => stderr };
   }
 
-  it("dado B com mais folga mas guardada, quando roda run --auto, então abre a conta de pasta própria com CLAUDE_CONFIG_DIR dela", async () => {
+  it("given B with more headroom but stored, when it runs run --auto, then it opens the account with its own folder using its CLAUDE_CONFIG_DIR", async () => {
     // Given
     await seedRegistry(box, [account("b"), account("c", { configDir: "/x/c" })]);
     await seedSwapState(box, "a", { b: { state: "parked" } });
@@ -249,10 +249,10 @@ describe("cca choose e cca run --auto com o cofre", () => {
     // Then
     expect(harness.runner.requests).toHaveLength(1);
     expect(harness.runner.requests[0]?.env.CLAUDE_CONFIG_DIR).toBe("/x/c");
-    expect(harness.out()).toContain("escolhida automaticamente");
+    expect(harness.out()).toContain("chosen automatically");
   });
 
-  it("dado A ativa no slot, quando roda run --auto, então abre sem CLAUDE_CONFIG_DIR (slot padrão)", async () => {
+  it("given A active in the slot, when it runs run --auto, then it opens without CLAUDE_CONFIG_DIR (default slot)", async () => {
     // Given
     await seedRegistry(box, [account("a"), account("b")]);
     await seedSwapState(box, "a", { a: { state: "active" }, b: { state: "parked" } });
@@ -266,7 +266,7 @@ describe("cca choose e cca run --auto com o cofre", () => {
     expect(harness.runner.requests[0]?.env.CLAUDE_CONFIG_DIR).toBeUndefined();
   });
 
-  it("dado a conta guardada pedida por id, quando roda run --account, então recusa com a instrução de trocar o slot e não executa nada", async () => {
+  it("given the stored account requested by id, when it runs run --account, then it refuses with the instruction to swap the slot and runs nothing", async () => {
     // Given
     await seedRegistry(box, [account("a"), account("b")]);
     await seedSwapState(box, "a", { a: { state: "active" }, b: { state: "parked" } });
@@ -279,7 +279,7 @@ describe("cca choose e cca run --auto com o cofre", () => {
     expect(harness.runner.requests).toHaveLength(0);
   });
 
-  it("dado um id que não existe, quando consulta o diretório, então devolve undefined", async () => {
+  it("given an id that does not exist, when it queries the directory, then it returns undefined", async () => {
     // Given
     await seedRegistry(box, [account("a")]);
     // When / Then
@@ -287,8 +287,8 @@ describe("cca choose e cca run --auto com o cofre", () => {
   });
 });
 
-describe("policy init e accounts set-class", () => {
-  it("dado que não há policy.json, quando roda policy init, então grava a proposta padrão em modo 0600", async () => {
+describe("policy init and accounts set-class", () => {
+  it("given there is no policy.json, when it runs policy init, then it writes the default proposal in mode 0600", async () => {
     // When
     const result = await runRegistry(box, clock, ["policy", "init"]);
     // Then
@@ -297,10 +297,10 @@ describe("policy init e accounts set-class", () => {
     expect(written.folderRules.map((rule: { glob: string }) => rule.glob)).toEqual(["**/work/**"]);
     expect((await stat(box.paths.policyFile)).mode & 0o777).toBe(0o600);
     const shown = await runRegistry(box, clock, ["policy", "show"]);
-    expect(shown.out).toContain("Política em vigor (policy.json)");
+    expect(shown.out).toContain("Policy in effect (policy.json)");
   });
 
-  it("dado policy.json existente, quando roda policy init sem --force, então recusa e não muda o arquivo; com --force sobrescreve", async () => {
+  it("given an existing policy.json, when it runs policy init without --force, then it refuses and does not change the file; with --force it overwrites", async () => {
     // Given
     await runRegistry(box, clock, ["policy", "init"]);
     const { writeFile } = await import("node:fs/promises");
@@ -320,7 +320,7 @@ describe("policy init e accounts set-class", () => {
     expect(await readFile(box.paths.policyFile, "utf8")).toContain("**/work/**");
   });
 
-  it("dado uma conta de trabalho, quando roda set-class personal, então a classe muda no registro e a política passa a recusar a pasta de trabalho", async () => {
+  it("given a work account, when it runs set-class personal, then the class changes in the registry and the policy starts refusing the work folder", async () => {
     // Given
     await seedRegistry(box, [account("a", { class: "work" })]);
     await runRegistry(box, clock, ["policy", "init"]);
@@ -330,26 +330,26 @@ describe("policy init e accounts set-class", () => {
     const changed = await runRegistry(box, clock, ["accounts", "set-class", "a", "personal"]);
     const after = await runRegistry(box, clock, ["policy", "check", folder, "a"]);
     // Then
-    expect(before.out).toContain("Pode");
-    expect(changed.out).toContain("pessoal");
-    expect(after.out).toContain("Não pode");
+    expect(before.out).toContain("Allowed");
+    expect(changed.out).toContain("personal");
+    expect(after.out).toContain("Not allowed");
     expect((await new RegistryStore(box.paths.registryFile).load()).accounts[0]?.class).toBe("personal");
   });
 
-  it("dado classe inválida ou conta desconhecida, quando roda set-class, então recusa sem gravar", async () => {
+  it("given an invalid class or an unknown account, when it runs set-class, then it refuses without writing", async () => {
     // Given
     await seedRegistry(box, [account("a")]);
     // When
-    const invalidClass = await runRegistry(box, clock, ["accounts", "set-class", "a", "chefe"]);
+    const invalidClass = await runRegistry(box, clock, ["accounts", "set-class", "a", "boss"]);
     const unknown = await runRegistry(box, clock, ["accounts", "set-class", "zzz", "work"]);
     // Then
     expect(invalidClass.code).toBe(1);
     expect(invalidClass.err).toContain("work");
     expect(unknown.code).toBe(1);
-    expect(unknown.err).toContain("Não conheço");
+    expect(unknown.err).toContain("Unknown account");
   });
 
-  it("dado o set-class numa conta do cofre, quando grava, então o registro não ganha o vaulted derivado", async () => {
+  it("given set-class on a vault account, when it writes, then the registry does not gain the derived vaulted", async () => {
     // Given
     await seedRegistry(box, [account("a", { vaulted: false })]);
     await seedSwapState(box, "a", { a: { state: "active" } });
@@ -361,8 +361,8 @@ describe("policy init e accounts set-class", () => {
   });
 });
 
-describe("discover com o slot dinâmico", () => {
-  it("dado A ativa no cofre e o slot com a mesma conta, quando discover --default-slot --save, então não cria 'padrao'", async () => {
+describe("discover with the dynamic slot", () => {
+  it("given A active in the vault and the slot holding the same account, when discover --default-slot --save runs, then it does not create 'default'", async () => {
     // Given
     const { writeClaudeJson, OAUTH_A } = await import("./registry-support.js");
     await writeClaudeJson(box.userHome, OAUTH_A);
@@ -373,7 +373,7 @@ describe("discover com o slot dinâmico", () => {
     const result = await runRegistry(box, clock, ["discover", "--default-slot", "--save"]);
     // Then
     expect(result.code).toBe(0);
-    expect(result.out).toContain("já está no registro");
+    expect(result.out).toContain("which is already registered");
     const ids = (await new RegistryStore(box.paths.registryFile).load()).accounts.map((entry) => entry.id);
     expect(ids).toEqual(["a"]);
   });
