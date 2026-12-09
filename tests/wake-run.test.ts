@@ -43,7 +43,7 @@ describe("wake config (auto.json)", () => {
 describe("cca wake run: which sessions are woken", () => {
   it("given a session stopped on another account, when wake run is used in notify mode, then one message names its folder and age, asks for continue, and the session is marked", async () => {
     // Given
-    const lab = await wakeLab("maitha-b");
+    const lab = await wakeLab("work-b");
     await stall(lab, "app", { accountId: "pessoal" }, 135);
     await stall(lab, "site", { accountId: "pessoal" }, 20);
     // When
@@ -73,8 +73,8 @@ describe("cca wake run: which sessions are woken", () => {
 
   it("given a session stopped on the account that is active now, when wake run is used, then it is left alone, and --force wakes it", async () => {
     // Given
-    const lab = await wakeLab("maitha-b");
-    await stall(lab, "app", { accountId: "maitha-b" });
+    const lab = await wakeLab("work-b");
+    await stall(lab, "app", { accountId: "work-b" });
     // When
     await runWakeCli(lab, ["run"]);
     const sent = lab.notifier.messages.length;
@@ -86,7 +86,7 @@ describe("cca wake run: which sessions are woken", () => {
 
   it("given a session whose account was never known, when wake run is used without --force, then it is left alone", async () => {
     // Given
-    const lab = await wakeLab("maitha-b");
+    const lab = await wakeLab("work-b");
     await stall(lab, "app", { accountId: null });
     // When
     await runWakeCli(lab, ["run"]);
@@ -246,14 +246,14 @@ describe("cca wake run: what is recorded", () => {
 describe("cca wake list and clear", () => {
   it("given sessions on two accounts, when wake list is used, then each row says whether a wake would pick it", async () => {
     // Given
-    const lab = await wakeLab("maitha-b");
+    const lab = await wakeLab("work-b");
     await stall(lab, "old-account", { accountId: "pessoal" });
-    await stall(lab, "same-account", { accountId: "maitha-b" });
+    await stall(lab, "same-account", { accountId: "work-b" });
     // When
     const run = await runWakeCli(lab, ["list", "--json"]);
     // Then
     const parsed = JSON.parse(run.out.join("\n"));
-    expect(parsed.activeAccountId).toBe("maitha-b");
+    expect(parsed.activeAccountId).toBe("work-b");
     const byId = Object.fromEntries(
       parsed.sessions.map((row: { sessionId: string }) => [row.sessionId, row]),
     );

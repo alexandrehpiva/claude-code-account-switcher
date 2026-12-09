@@ -102,7 +102,7 @@ describe("wake record: what is kept from the StopFailure event", () => {
   it("given a full event and an active account, when it is recorded, then the session keeps id, folder, transcript, claude pid, account and time", async () => {
     // Given
     const l = await lab();
-    await activate(l.paths, "maitha-b");
+    await activate(l.paths, "work-b");
     // When
     const run = await record(l, EVENT);
     // Then
@@ -115,7 +115,7 @@ describe("wake record: what is kept from the StopFailure event", () => {
         cwd: "/work/app",
         transcriptPath: "/home/u/.claude/projects/app/11111111.jsonl",
         pid: 200,
-        accountId: "maitha-b",
+        accountId: "work-b",
         at: NOW.toISOString(),
         errorType: "rate_limit",
         wokenAt: null,

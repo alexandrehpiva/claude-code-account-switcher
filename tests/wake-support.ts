@@ -43,7 +43,7 @@ export class FakeLauncher implements WakeLauncher {
   }
 }
 
-export async function wakeLab(active: string | null = "maitha-b") {
+export async function wakeLab(active: string | null = "work-b") {
   const root = await mkdtemp(join(tmpdir(), "cca-wake-"));
   roots.push(root);
   const env = {
