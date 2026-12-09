@@ -112,7 +112,7 @@ function notificationText(
   const lines: string[] = [];
   if (waiting.length > 0) {
     lines.push(
-      `${waiting.length} Claude Code session${waiting.length === 1 ? "" : "s"} stopped on a usage limit and the account has changed since:`,
+      `${waiting.length} Claude Code session${waiting.length === 1 ? "" : "s"} stopped on a usage limit:`,
       ...waiting.map((session) => `- ${folderNameOf(session)} (stopped ${ageText(session.at, now)} ago)`),
       'Send "continue" in each one to resume it.',
     );
