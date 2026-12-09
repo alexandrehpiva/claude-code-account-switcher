@@ -216,9 +216,9 @@ The checks around the write, so that the short window does not make the swap uns
 
 Scheduled runs, the limit hook and manual `cca auto --apply` can all notice the same problem at the same moment (when an account fills up, every session that fails fires the hook). A **run lock** (`auto-run.lock` in the `cca` state folder; the pid, a random token, the start time and a label of the holder) makes the delivery single-flight:
 
-- The process that creates the file holds it while it delivers the swap. Creation is atomic (`O_EXCL`).
+- The process that creates the file holds it while it delivers the swap. The file is published atomically (written to a temporary file and hard-linked into place), so it never exists empty or half written; an unreadable lock file counts as stale only when it is older than 5 seconds.
 - A process that does not win the lock **does not try again by itself**. It waits (polling every 250 ms, at most `runLockWaitSeconds`, default 30) for the holder to finish, then reads the state: if the active account is no longer the one it meant to leave, the swap already happened and its decision is a no-op (`run-lock-superseded`); otherwise it takes over and delivers it. If the holder is still working when the wait ends the process leaves it to the holder (`run-lock-busy`); the next scheduled tick does not stack, because the holder is still alive and still holds the lock.
-- A lock whose process is dead, or which is older than `swapPersistMinutes` plus two minutes, is stale and is taken over. Takeovers are serialised by an atomic gate, so two takers cannot delete each other's fresh lock.
+- A lock whose process is dead, or which is older than `swapPersistMinutes` plus two minutes, is stale and is taken over. Creation, takeover and release go through one atomic gate, so nobody can create a lock while a stale one is being removed and two holders never coexist.
 - The swap lock (`swap.lock`) still serialises the swap itself, including manual swaps, which do not take the run lock.
 - `scripts/on-limit-hook.sh` skips launching a new process when one was launched in the last 3 seconds (`CCA_HOOK_DEBOUNCE_SECONDS`); this only saves processes, the lock is what guarantees one swap at a time.
 
