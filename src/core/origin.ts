@@ -12,6 +12,8 @@ export const Origin = {
   ManualAuto: "manual-auto",
   /** `cca swap`, `cca swap --undo` and `cca swap --restore`. */
   ManualSwap: "manual-swap",
+  /** `cca limit-hit`: an external client (for example an assistant that runs `claude -p`) asked for a swap after a limit error. */
+  Client: "client",
   /** A switch detected in the slot that cca did not perform (for example a `/login` or the VS Code extension). */
   External: "external",
 } as const;
@@ -22,14 +24,20 @@ export const ORIGIN_VALUES = [
   Origin.LimitHook,
   Origin.ManualAuto,
   Origin.ManualSwap,
+  Origin.Client,
   Origin.External,
 ] as const;
 
-/** Origin of an unattended run from its flags (`--limit-hit` wins over `--scheduled`, as for the run-lock holder). */
+/**
+ * Origin of an unattended run from its flags (`client` wins, then `--limit-hit` over `--scheduled`, as for the
+ * run-lock holder).
+ */
 export function originOfRun(flags: {
+  readonly client?: boolean;
   readonly limitHit?: boolean;
   readonly scheduled?: boolean;
 }): OriginName {
+  if (flags.client === true) return Origin.Client;
   if (flags.limitHit === true) return Origin.LimitHook;
   if (flags.scheduled === true) return Origin.Scheduled;
   return Origin.ManualAuto;
