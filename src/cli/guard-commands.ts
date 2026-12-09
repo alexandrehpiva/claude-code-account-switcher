@@ -153,7 +153,6 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
             lab:
               deps.lab ??
               new ScriptLabRunner({
-                repoRoot,
                 nodePath,
                 baseEnv: { PATH: env.PATH, HOME: env.CCA_USER_HOME ?? homedir() },
               }),

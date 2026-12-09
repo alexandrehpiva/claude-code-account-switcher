@@ -1,7 +1,7 @@
 /**
  * Lab 2: a LIVE `claude` process re-reading the credential after the fictional slot is swapped.
  *
- * Usage: pnpm tsx docs/lab/swap/lab-live-process.ts
+ * Usage: node dist/guard/lab/lab-live-process.js
  * Binary under test: environment variable CCA_LAB_CLAUDE_BIN (default: `claude` on the PATH). The guard (`cca guard check`) uses it.
  * Verdict: the final line "SWAP SEEN BY LIVE PROCESS: true|false" and the exit code.
  *
@@ -19,12 +19,12 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resolvePaths } from "../../../src/core/paths.js";
-import { systemClock } from "../../../src/core/types.js";
-import { LAB_LIVE_VERDICT_PREFIX, labClaudeBinary } from "../../../src/guard/lab-contract.js";
-import { FileKeychain } from "../../../src/keychain/file-keychain.js";
-import { SLOT_SERVICE } from "../../../src/swap/constants.js";
-import { HotSwapper } from "../../../src/swap/swapper.js";
+import { resolvePaths } from "../../core/paths.js";
+import { systemClock } from "../../core/types.js";
+import { FileKeychain } from "../../keychain/file-keychain.js";
+import { SLOT_SERVICE } from "../../swap/constants.js";
+import { HotSwapper } from "../../swap/swapper.js";
+import { LAB_LIVE_VERDICT_PREFIX, labClaudeBinary } from "../lab-contract.js";
 import { DotCredentialsKeychain } from "./dot-credentials-keychain.js";
 
 const TTL_WAIT_MS = 35_000;

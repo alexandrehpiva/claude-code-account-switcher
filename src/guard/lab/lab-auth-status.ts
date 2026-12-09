@@ -1,7 +1,7 @@
 /**
  * Lab 1: hot swap of the FICTIONAL slot, read back with `claude auth status` (a new process on every read).
  *
- * Usage: pnpm tsx docs/lab/swap/lab-auth-status.ts
+ * Usage: node dist/guard/lab/lab-auth-status.js
  * Binary under test: environment variable CCA_LAB_CLAUDE_BIN (default: `claude` on the PATH). The guard (`cca guard check`) uses it.
  *
  * Safety: `claude` runs with CLAUDE_CONFIG_DIR and HOME in a temporary folder created here, fictional credentials
@@ -12,12 +12,12 @@ import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resolvePaths } from "../../../src/core/paths.js";
-import { systemClock } from "../../../src/core/types.js";
-import { labClaudeBinary } from "../../../src/guard/lab-contract.js";
-import { FileKeychain } from "../../../src/keychain/file-keychain.js";
-import { SLOT_SERVICE } from "../../../src/swap/constants.js";
-import { HotSwapper } from "../../../src/swap/swapper.js";
+import { resolvePaths } from "../../core/paths.js";
+import { systemClock } from "../../core/types.js";
+import { FileKeychain } from "../../keychain/file-keychain.js";
+import { SLOT_SERVICE } from "../../swap/constants.js";
+import { HotSwapper } from "../../swap/swapper.js";
+import { labClaudeBinary } from "../lab-contract.js";
 import { DotCredentialsKeychain } from "./dot-credentials-keychain.js";
 
 const KEYCHAIN_ACCOUNT = "lab-user";
