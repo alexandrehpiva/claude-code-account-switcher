@@ -1,5 +1,6 @@
 import { appendFile, chmod, mkdir, rename, rm, stat } from "node:fs/promises";
 import { dirname } from "node:path";
+import type { OriginName } from "../core/origin.js";
 import type { AccountId } from "../core/types.js";
 import { isNotFound, withFileLock } from "../registry/atomic-file.js";
 
@@ -52,6 +53,8 @@ export interface CcaEvent {
   readonly unattended?: boolean;
   /** `auto.notify` only: `whatsapp`, `command` or `fallback`. */
   readonly channel?: string;
+  /** Who triggered it (schedule, limit hook, hand-run auto, manual swap, outside switch). Absent in events written by older versions. */
+  readonly origin?: OriginName;
 }
 
 /** JSONL event file (one line per event), append-only, mode 0600, rotated by size (see `EventRetention`). */

@@ -1,3 +1,4 @@
+import type { OriginName } from "../core/origin.js";
 import type { ClockPort } from "../core/types.js";
 import type { AccountView } from "../integration/slot-model.js";
 import { SwapOutcome } from "../swap/constants.js";
@@ -112,7 +113,13 @@ export interface DeliveryParams {
   readonly swapper: {
     swap(
       to: string,
-      options: { urgent: boolean; waitMs: number; pollMs: number; sleep: (ms: number) => Promise<void> },
+      options: {
+        urgent: boolean;
+        waitMs: number;
+        pollMs: number;
+        sleep: (ms: number) => Promise<void>;
+        origin: OriginName;
+      },
     ): Promise<SwapReport>;
     loadState(): Promise<{ activeAccountId: string | null }>;
   };
@@ -123,6 +130,8 @@ export interface DeliveryParams {
   readonly lock: RunLock;
   /** Label written into the run lock (`scheduled`, `limit-hit`, ...). */
   readonly holder: string;
+  /** Who triggered this run; recorded in the swap journal. */
+  readonly origin: OriginName;
   readonly pollMs?: number;
   /** Called for each attempt that is worth a line (the first few, every tenth, and the last). */
   readonly onAttempt: (record: AttemptRecord) => Promise<void>;
@@ -233,6 +242,7 @@ async function persist(params: DeliveryParams, to: string): Promise<DeliveryResu
       waitMs: persistent ? SWAP_LOCK_WAIT_MS : 0,
       pollMs: RUN_LOCK_POLL_MS,
       sleep,
+      origin: params.origin,
     });
     const code = deliveryCodeOf(report);
     if (code === DeliveryCode.RolledBackOverwritten) overwrites += 1;

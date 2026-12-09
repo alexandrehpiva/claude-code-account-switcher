@@ -48,6 +48,7 @@ import {
 } from "../auto/simulate.js";
 import { SWAP_LOCK_WAIT_MS } from "../auto/swap-delivery.js";
 import { isCheckDue, runUnattendedCycle, type Sleep } from "../auto/unattended-run.js";
+import { Origin, originOfRun } from "../core/origin.js";
 import { resolvePaths, searchPathOf } from "../core/paths.js";
 import { systemClock } from "../core/types.js";
 import { AccountSource } from "../integration/account-source.js";
@@ -435,7 +436,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       if (wantsApply && swapTo !== null) {
         if (await runtime.authorize(touchesReal, options, "swaps the active account")) {
           // Queue briefly behind another swap (a scheduled run or a hook) instead of refusing at once.
-          const report = await swapper.swap(swapTo, { waitMs: SWAP_LOCK_WAIT_MS });
+          const report = await swapper.swap(swapTo, { waitMs: SWAP_LOCK_WAIT_MS, origin: Origin.ManualAuto });
           outcome = report.outcome;
           journalId = report.journalId;
           if (options.json !== true) runtime.show(report);
@@ -491,7 +492,8 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       setExitCode(2);
       return;
     }
-    const stamp = (line: string): void => io.out(`[${clock.now().toISOString()}] ${line}`);
+    const origin = originOfRun(options);
+    const stamp = (line: string): void => io.out(`[${clock.now().toISOString()}] [${origin}] ${line}`);
     const forced = options.fresh === true || options.limitHit === true;
     const due = {
       paths,
@@ -821,6 +823,7 @@ function eventOf(
     blocked: decision.blocked,
     applied,
     message: decision.message,
+    origin: Origin.ManualAuto,
   };
 }
 

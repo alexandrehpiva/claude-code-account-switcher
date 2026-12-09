@@ -1,6 +1,7 @@
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { Origin, type OriginName } from "../core/origin.js";
 import type { CcaPaths } from "../core/paths.js";
 import type { AccountId, ClockPort, KeychainPort } from "../core/types.js";
 import { hasModificationTime } from "../keychain/port.js";
@@ -81,6 +82,8 @@ export interface SwapOptions extends LockWait {
    * lock, the atomic writes and the post-write verification instead of refusing for a long time.
    */
   readonly urgent?: boolean;
+  /** Who asked for the swap; recorded in the journal. Defaults to `manual-swap`. */
+  readonly origin?: OriginName;
 }
 
 export interface PlanLine {
@@ -287,7 +290,7 @@ export class HotSwapper {
         "the active account changed after the last swap (outside cca); I will not undo it automatically, check with 'cca vault list'",
       );
     }
-    const report = await this.run(JournalKind.Undo, last.from, last.id, {});
+    const report = await this.run(JournalKind.Undo, last.from, last.id, { origin: Origin.ManualSwap });
     if (report.outcome === SwapOutcome.Committed && report.journalId !== null) {
       last.undoneBy = report.journalId;
       await this.journals.save(last);
@@ -320,6 +323,7 @@ export class HotSwapper {
       fromHash: original.toHash,
       toHash: original.fromHash,
       undoOf: original.id,
+      origin: Origin.ManualSwap,
     });
     journal.backupService = original.backupService;
     const redactor = new Redactor();
@@ -396,6 +400,7 @@ export class HotSwapper {
         to,
         fromHash: null,
         toHash: null,
+        origin: options.origin ?? Origin.ManualSwap,
         ...(undoOf === undefined ? {} : { undoOf }),
       });
       const context: RunContext = {

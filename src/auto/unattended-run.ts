@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { Origin, type OriginName, originOfRun } from "../core/origin.js";
 import type { CcaPaths } from "../core/paths.js";
 import type { ClockPort } from "../core/types.js";
 import { GuardService } from "../guard/guard-service.js";
@@ -177,11 +178,17 @@ async function recordNextCheck(
 
 async function runCycle(context: UnattendedContext): Promise<CycleResult> {
   const { paths, config, clock, log } = context;
+  const origin = originOfRun(context);
   const events = new EventLog(paths.eventsFile);
   const stateStore = new AutoStateStore(paths.autoStateFile);
 
   const external = await context.swapper.syncWithSlot();
-  if (external !== null) log(`Notice: ${external}.`);
+  if (external !== null) {
+    log(`Notice: ${external}.`);
+    // Not a swap cca did: the slot changed under it (a /login, the VS Code extension). Recorded so the history
+    // can tell it apart from the swaps that cca delivered.
+    await events.append(externalSwitchEvent(config, clock.now(), external));
+  }
 
   const snapshot = await new AccountSource(paths).load();
   const activeId = snapshot.state.activeAccountId;
@@ -252,7 +259,15 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
   // below still shows it, but `events.jsonl` does not grow on every measured run.
   if (!isRepeatedKeep(state, decision, now, context.apply)) {
     await events.append(
-      eventOf(config, now, EventType.AutoDecision, decision, decision.action, swapping && context.apply),
+      eventOf(
+        config,
+        now,
+        EventType.AutoDecision,
+        decision,
+        decision.action,
+        swapping && context.apply,
+        origin,
+      ),
     );
     if (context.apply) {
       await save({
@@ -276,7 +291,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
     try {
       const channel = await notifier.send(text);
       const action = channel === NotifyChannel.Fallback ? NOTIFY_FALLBACK : NOTIFY_SENT;
-      await events.append(notifyEvent(config, clock.now(), decision, action, text, channel));
+      await events.append(notifyEvent(config, clock.now(), decision, action, text, origin, channel));
       return true;
     } catch {
       // Fixed text: the error message may carry the command's arguments.
@@ -287,6 +302,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
           decision,
           NOTIFY_FAILED,
           "failed to send the notification; the swap was kept",
+          origin,
         ),
       );
       log("Failed to send the notification; the swap was kept.");
@@ -330,7 +346,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
   if (pause !== null) {
     const text = pausedBySentinelText(pause.version, pause.reason);
     await events.append({
-      ...eventOf(config, now, EventType.AutoDecision, decision, "paused", false),
+      ...eventOf(config, now, EventType.AutoDecision, decision, "paused", false, origin),
       reason: "guard-paused",
       message: text,
     });
@@ -345,7 +361,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
   // retried with a short backoff until it commits or `swapPersistMinutes` pass. Each attempt line is an event.
   const attemptEvent = async (record: AttemptRecord): Promise<void> => {
     await events.append({
-      ...eventOf(config, clock.now(), EventType.AutoSwap, decision, record.report.outcome, true),
+      ...eventOf(config, clock.now(), EventType.AutoSwap, decision, record.report.outcome, true, origin),
       reason: record.code,
       journalId: record.report.journalId,
       message: attemptMessage(record),
@@ -360,7 +376,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
   };
   const waitEvent = async (record: WaitRecord): Promise<void> => {
     await events.append({
-      ...eventOf(config, clock.now(), EventType.AutoSwap, decision, "deferred", true),
+      ...eventOf(config, clock.now(), EventType.AutoSwap, decision, "deferred", true, origin),
       reason: record.code,
       message: record.message,
     });
@@ -379,6 +395,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
       ...(context.isProcessAlive === undefined ? {} : { isAlive: context.isProcessAlive }),
     }),
     holder: context.limitHit === true ? "limit-hit" : context.scheduled === true ? "scheduled" : "manual",
+    origin,
     ...(context.runLockPollMs === undefined ? {} : { pollMs: context.runLockPollMs }),
     onAttempt: attemptEvent,
     onWait: waitEvent,
@@ -421,7 +438,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
     const rounds = sameSwap ? previous.rounds + 1 : 1;
     await save({ refusal: { key: failureKey, rounds, notified: alreadyNotified } });
     await events.append({
-      ...eventOf(config, clock.now(), EventType.AutoSwap, decision, "deadline", true),
+      ...eventOf(config, clock.now(), EventType.AutoSwap, decision, "deadline", true, origin),
       reason: DeliveryCode.Deadline,
       message: `the swap did not commit within ${config.swapPersistMinutes} min (${delivery.attempts} attempts)`,
     });
@@ -503,6 +520,7 @@ function eventOf(
   decision: UnattendedDecision,
   action: string,
   applied: boolean,
+  origin: OriginName,
 ): CcaEvent {
   return {
     version: 1,
@@ -520,6 +538,28 @@ function eventOf(
     message: decision.message,
     worstPercent: decision.fromWorst?.percent ?? null,
     unattended: true,
+    origin,
+  };
+}
+
+/** The slot showed another account than cca's state: someone switched outside cca. */
+function externalSwitchEvent(config: AutoConfig, at: Date, notice: string): CcaEvent {
+  return {
+    version: 1,
+    at: at.toISOString(),
+    type: EventType.AutoSwap,
+    action: "detected",
+    reason: "external-switch",
+    from: null,
+    to: null,
+    folder: "",
+    thresholdPercent: config.thresholdPercent,
+    fiveHourPercent: null,
+    blocked: false,
+    applied: false,
+    message: notice,
+    unattended: true,
+    origin: Origin.External,
   };
 }
 
@@ -529,10 +569,11 @@ function notifyEvent(
   decision: UnattendedDecision,
   action: string,
   message: string,
+  origin: OriginName,
   channel?: NotifyChannel,
 ): CcaEvent {
   return {
-    ...eventOf(config, at, EventType.AutoNotify, decision, action, true),
+    ...eventOf(config, at, EventType.AutoNotify, decision, action, true, origin),
     message,
     ...(channel === undefined ? {} : { channel }),
   };
