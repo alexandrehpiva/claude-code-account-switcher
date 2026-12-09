@@ -34,6 +34,15 @@ const autoStateSchema = z.strictObject({
   nextCheckAt: z.iso.datetime({ offset: true }).nullable().default(null),
   /** When usage was last really measured (not read from the cache). */
   lastMeasuredAt: z.iso.datetime({ offset: true }).nullable().default(null),
+  /** The last `auto.decision` event written (action, reason, time): a repeated `keep` is not written again for a while. */
+  lastDecisionEvent: z
+    .strictObject({
+      action: z.string().min(1),
+      reason: z.string().min(1),
+      at: z.iso.datetime({ offset: true }),
+    })
+    .nullable()
+    .default(null),
 });
 export type AutoState = z.infer<typeof autoStateSchema>;
 /** What can be saved: the newer fields are optional (default to null), as in the older file. */
@@ -49,6 +58,7 @@ export function emptyAutoState(): AutoState {
     refusal: null,
     nextCheckAt: null,
     lastMeasuredAt: null,
+    lastDecisionEvent: null,
   };
 }
 

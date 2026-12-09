@@ -248,9 +248,18 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
     }
   }
   const swapping = decision.action === UnattendedAction.Swap && decision.to !== null;
-  await events.append(
-    eventOf(config, now, EventType.AutoDecision, decision, decision.action, swapping && context.apply),
-  );
+  // A `keep` with the same reason as the last decision event, a few minutes ago, is not written again: the log line
+  // below still shows it, but `events.jsonl` does not grow on every measured run.
+  if (!isRepeatedKeep(state, decision, now, context.apply)) {
+    await events.append(
+      eventOf(config, now, EventType.AutoDecision, decision, decision.action, swapping && context.apply),
+    );
+    if (context.apply) {
+      await save({
+        lastDecisionEvent: { action: decision.action, reason: decision.reason, at: now.toISOString() },
+      });
+    }
+  }
   log(`${decision.action}: ${decision.message}`);
 
   const notifier =
@@ -452,6 +461,22 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
   }
   // Refused (e.g. a recent write to the slot) or already notified: tries again on the next run, with no notification.
   return { decision, outcome: report.outcome, journalId: report.journalId, notified: null };
+}
+
+/** How long a repeated, unchanged `keep` decision stays out of `events.jsonl` (a heartbeat event is written after it). */
+export const KEEP_EVENT_COLLAPSE_MS = 30 * MS_PER_MINUTE;
+
+/** A `keep` with the same reason as the last decision event written less than `KEEP_EVENT_COLLAPSE_MS` ago. */
+function isRepeatedKeep(state: AutoState, decision: UnattendedDecision, now: Date, apply: boolean): boolean {
+  const last = state.lastDecisionEvent;
+  return (
+    apply &&
+    decision.action === UnattendedAction.Keep &&
+    last !== null &&
+    last.action === decision.action &&
+    last.reason === decision.reason &&
+    now.getTime() - Date.parse(last.at) < KEEP_EVENT_COLLAPSE_MS
+  );
 }
 
 /** Last swap, automatic (`auto-state.json`) or not (`swap-state.json`): the more recent of the two. */

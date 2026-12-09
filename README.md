@@ -153,7 +153,7 @@ Active account work-a is at 95% of the weekly window. Swapping to personal, whic
 Nothing was swapped. To execute, run again with --apply (and --live, with you present).
 ```
 
-Every decision is also appended to `~/.claude-accounts/events.jsonl` (one JSON line per event, no secrets).
+Every decision is also appended to `~/.claude-accounts/events.jsonl` (one JSON line per event, no secrets). The file rotates at 5 MB (three rotated files are kept) and repeated identical `keep` decisions are written at most every 30 minutes; see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#retention).
 
 ## Auto-swap
 

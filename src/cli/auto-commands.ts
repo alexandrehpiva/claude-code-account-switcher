@@ -28,6 +28,7 @@ import {
   isUnattendedAllowed,
 } from "../auto/auto-config.js";
 import { type CommandRunner, realCommandRunner } from "../auto/command-runner.js";
+import { trimLogFile } from "../auto/log-retention.js";
 import { SCENARIO_NAMES, type ScenarioName } from "../auto/scenarios.js";
 import {
   DEFAULT_INTERVAL_SECONDS,
@@ -500,6 +501,8 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       claudeCommand: deps.claudeCommand ?? "claude",
       timeZone: deps.timeZone ?? DEFAULT_TIME_ZONE,
     };
+    // launchd never rotates the redirected log: the scheduled run keeps it bounded.
+    if (options.scheduled === true) await trimLogFile(paths.autoLogFile);
     if (options.scheduled === true && !forced && !(await isCheckDue(due))) {
       if (options.json === true) io.out(JSON.stringify({ version: 1, skipped: true }, null, JSON_INDENT));
       return;
