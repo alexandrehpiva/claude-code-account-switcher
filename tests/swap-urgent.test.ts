@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { SwapOutcome, SwapStep } from "../src/swap/constants.js";
+import { decodeBackupEnvelope } from "../src/swap/envelope.js";
 import { SwapRefusalCode } from "../src/swap/errors.js";
 import { SwapLock } from "../src/swap/lock.js";
 import { backupService } from "../src/swap/vault.js";
@@ -274,7 +275,7 @@ describe("swap engine: reconciling a refresh that lands before the credential wr
 });
 
 describe("swap engine: a concurrent overwrite after the write is detected and rolled back", () => {
-  it("given a process overwriting the slot with the outgoing token right after the write, when verifying, then the swap rolls back and says the slot was overwritten", async () => {
+  it("given a process refreshing the outgoing token right after the write, when verifying, then the swap rolls back keeping the NEWER outgoing token in the slot and the vault", async () => {
     // Given
     const lab = await labAB();
     const swapper = lab.swapper(
@@ -292,6 +293,69 @@ describe("swap engine: a concurrent overwrite after the write is detected and ro
     expect(report.failedStep).toBe(SwapStep.Verify);
     expect(report.slotOverwritten).toBe(true);
     expect((await swapper.loadState()).activeAccountId).toBe("a");
+    expect(await lab.readSlotCredential()).toBe(account(lab, "a").credential(3));
+    expect((await swapper.vault.get("a")).credential).toBe(account(lab, "a").credential(3));
+    expect(JSON.parse((await lab.readSlotJson()) ?? "{}").oauthAccount).toEqual(
+      account(lab, "a").oauthAccount,
+    );
+    const backupText = await lab.keychain.read(backupService(report.journalId as string), KEYCHAIN_ACCOUNT);
+    expect(decodeBackupEnvelope(backupText as string).slotCredential).toBe(account(lab, "a").credential(3));
+  });
+
+  it("given the slot overwritten with the outgoing token as it was at backup, when rolling back, then that same token is restored", async () => {
+    // Given
+    const lab = await labAB();
+    const swapper = lab.swapper(
+      {},
+      {
+        afterStep: async (step) => {
+          if (step === SwapStep.WriteIdentity) await lab.renewSlot(account(lab, "a"), 1);
+        },
+      },
+    );
+    // When
+    const report = await swapper.swap("b");
+    // Then
+    expect(report.outcome).toBe(SwapOutcome.RolledBack);
+    expect(await lab.readSlotCredential()).toBe(account(lab, "a").credential(1));
+    expect((await swapper.vault.get("a")).credential).toBe(account(lab, "a").credential(1));
+  });
+
+  it("given the slot overwritten with something that is not a credential, when rolling back, then the backup is restored instead", async () => {
+    // Given
+    const lab = await labAB();
+    const swapper = lab.swapper(
+      {},
+      {
+        afterStep: async (step) => {
+          if (step === SwapStep.WriteIdentity)
+            await lab.keychain.write("Claude Code-credentials", KEYCHAIN_ACCOUNT, "garbage");
+        },
+      },
+    );
+    // When
+    const report = await swapper.swap("b");
+    // Then
+    expect(report.outcome).toBe(SwapOutcome.RolledBack);
+    expect(await lab.readSlotCredential()).toBe(account(lab, "a").credential(1));
+  });
+
+  it("given the slot deleted after the write, when rolling back, then the backup is restored", async () => {
+    // Given
+    const lab = await labAB();
+    const swapper = lab.swapper(
+      {},
+      {
+        afterStep: async (step) => {
+          if (step === SwapStep.WriteIdentity)
+            await lab.keychain.delete("Claude Code-credentials", KEYCHAIN_ACCOUNT);
+        },
+      },
+    );
+    // When
+    const report = await swapper.swap("b");
+    // Then
+    expect(report.outcome).toBe(SwapOutcome.RolledBack);
     expect(await lab.readSlotCredential()).toBe(account(lab, "a").credential(1));
   });
 

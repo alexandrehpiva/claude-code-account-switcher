@@ -798,7 +798,45 @@ export class HotSwapper {
     if (context.backup === undefined) {
       throw new Error("there is no in-memory backup to restore from");
     }
+    if (context.touched.credential) {
+      await this.adoptNewerOutgoing(context);
+    }
     await this.applyBackup(context.backup, context.touched);
+  }
+
+  /**
+   * Before the backup is restored: if another process left a valid credential in the slot that is neither the
+   * incoming account's nor the backup's, it is a newer token of the outgoing account (Claude Code refreshed it after
+   * the backup). Restoring the older backup over it would spend the refresh token and log the account out, so that
+   * credential becomes the backup (and the vault copy of the outgoing account) and the restore puts it back
+   * together with the original identity.
+   */
+  private async adoptNewerOutgoing(context: RunContext): Promise<void> {
+    const { backup, target, fromId } = context;
+    if (backup === undefined || backup.slotCredential === null || backup.oauthAccount === null) {
+      return;
+    }
+    const current = await this.config.keychain.read(this.slotService, this.config.keychainAccount);
+    if (
+      current === undefined ||
+      current === backup.slotCredential ||
+      current === target?.credential ||
+      !looksLikeClaudeCredential(current)
+    ) {
+      return;
+    }
+    context.redactor.add(collectSecrets(current, undefined));
+    const encoded = encodeBackupEnvelope(
+      current,
+      backup.oauthAccount,
+      backup.claudeJsonExisted,
+      this.config.clock.now(),
+    );
+    await this.config.keychain.write(backupService(context.journal.id), this.config.keychainAccount, encoded);
+    context.backup = decodeBackupEnvelope(encoded);
+    if (fromId !== null) {
+      await this.vault.put(fromId, current, backup.oauthAccount);
+    }
   }
 
   private async applyBackup(
