@@ -1,6 +1,6 @@
 {
   "name": "claude-code-account-switcher",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Claude Code Account Switcher: account registry, usage meter, per-account launcher and hot swap of the default credential slot.",
   "type": "module",
   "license": "MIT",
@@ -30,7 +30,7 @@
     "CHANGELOG.md"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && node -e \"require('node:fs').chmodSync('dist/cli/main.js', 0o755)\"",
     "dev": "tsx src/cli/main.ts",
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",

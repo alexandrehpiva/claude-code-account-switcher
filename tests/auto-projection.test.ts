@@ -337,9 +337,12 @@ describe("synthetic scenarios (cca auto simulate --scenario)", () => {
   it("lists the scenarios", () => {
     expect([...SCENARIO_NAMES].sort()).toEqual([
       "blocked",
+      "candidate-ignored-before-block",
       "incident-90-to-100",
+      "incident-all-blocked-then-restore",
       "near-ceiling",
       "parallel-agents",
+      "pro-burst-after-swap",
       "pro-exhausting",
       "rising-43",
     ]);

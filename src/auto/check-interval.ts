@@ -4,6 +4,9 @@ import type { AutoConfig } from "./auto-config.js";
 import { UnattendedAction, type UnattendedDecision, WorstWindow } from "./unattended-decision.js";
 
 const SECONDS_PER_MINUTE = 60;
+const MS_PER_SECOND = 1000;
+/** Margin (s) after the first account's return before measuring it: the reset must have passed by then. */
+export const RETURN_SLACK_SECONDS = 5;
 /** Distance to the exit (in percentage points) beyond which proximity alone does not shorten the interval. */
 export const PROXIMITY_BAND_PERCENT = 20;
 /** Measurements wanted between now and the moment the account would reach its exit at the current rate. */
@@ -73,9 +76,37 @@ export function nextCheckInterval(input: CheckIntervalInput, params: CheckInterv
   };
 }
 
-/** Interval after a decision: reads the exit plan; with no plan (nothing evaluated) it is `unknown`. */
-export function checkIntervalAfter(decision: UnattendedDecision, params: CheckIntervalParams): CheckInterval {
+/**
+ * Waiting for a reset: look again just after the first account returns (`comebackAt` plus a few seconds), kept
+ * between `checkMinSeconds` and `checkMaxSeconds`. A return further than the maximum is approached in steps of
+ * the maximum, so the monitor never goes quiet; with no known return (or no clock) the maximum.
+ */
+function waitingInterval(
+  decision: UnattendedDecision,
+  params: CheckIntervalParams,
+  now: Date | undefined,
+): CheckInterval {
+  if (now === undefined || decision.comebackAt === null) {
+    return { seconds: params.checkMaxSeconds, reason: CheckReason.Waiting };
+  }
+  const untilReturn = (decision.comebackAt.getTime() - now.getTime()) / MS_PER_SECOND;
+  return {
+    seconds: clamp(Math.ceil(untilReturn) + RETURN_SLACK_SECONDS, params),
+    reason: CheckReason.Waiting,
+  };
+}
+
+/**
+ * Interval after a decision: reads the exit plan; with no plan (nothing evaluated) it is `unknown`. `now` lets a
+ * waiting decision line the next check up with the instant the first account returns.
+ */
+export function checkIntervalAfter(
+  decision: UnattendedDecision,
+  params: CheckIntervalParams,
+  now?: Date,
+): CheckInterval {
   const { plan, fromWorst } = decision;
+  if (decision.action === UnattendedAction.Wait) return waitingInterval(decision, params, now);
   // No destination lasts the minimum runway: the swap goes to the best of a bad lot, so look again soon.
   if (decision.followUpSoon === true) return { seconds: params.checkMinSeconds, reason: CheckReason.Urgent };
   return nextCheckInterval(
@@ -84,7 +115,7 @@ export function checkIntervalAfter(decision: UnattendedDecision, params: CheckIn
       exitPercent: plan === null ? 0 : Math.min(plan.exitAtPercent, plan.ceilingPercent),
       ratePerMinute: plan?.ratePerMinute ?? null,
       blocked: fromWorst?.window === WorstWindow.Blocked,
-      waiting: decision.action === UnattendedAction.Wait,
+      waiting: false,
     },
     params,
   );

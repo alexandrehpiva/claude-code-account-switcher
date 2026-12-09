@@ -15,8 +15,10 @@ import {
   describeRunwayMinutes,
   estimateRunway,
   freshProfile,
+  LoadSource,
   lastsLongEnough,
   learnBurnProfile,
+  loadForCandidate,
   orderByRunway,
   type RunwayEstimate,
 } from "./capacity.js";
@@ -177,6 +179,29 @@ export interface UnattendedInput {
   readonly burnProfiles?: ReadonlyMap<AccountId, BurnProfile>;
 }
 
+/** Why an account was not chosen: a code (`blocked-until <ISO>` carries its instant) that stays stable across versions. */
+export const RejectionCode = {
+  NotInVault: "not-in-vault",
+  SameRealAccount: "same-real-account",
+  FoldersUnknown: "folders-unknown",
+  FolderPolicy: "folder-policy",
+  Reserved: "reserved",
+  NotMeasured: "not-measured",
+  /** Followed by the instant it returns: `blocked-until 2026-12-09T22:10:00.000Z`; bare when unknown. */
+  Blocked: "blocked",
+  VaultObsolete: "vault-obsolete",
+  BelowMinSlack: "below-min-slack",
+  FiveHourAboveThreshold: "five-hour-window-above-threshold",
+  WeekAboveThreshold: "week-window-above-threshold",
+  ProjectedShortRunway: "projected-short-runway",
+  LowerRanked: "lower-ranked",
+} as const;
+
+export interface Rejection {
+  readonly accountId: AccountId;
+  readonly reason: string;
+}
+
 export interface Candidate {
   readonly accountId: AccountId;
   readonly worst: WorstUsage;
@@ -193,6 +218,11 @@ export interface UnattendedDecision {
   /** Sentence in English for the log. */
   readonly message: string;
   readonly excluded: readonly { accountId: AccountId; reason: string }[];
+  /**
+   * Every account that was not chosen, with a short stable code (see `RejectionCode`): the structured twin of
+   * `excluded`, which keeps the sentence. In `wait` and `no-lighter` the message names them too.
+   */
+  readonly rejected: readonly Rejection[];
   /** In `wait`: when the first account drops back below the threshold; null = unknown. */
   readonly comebackAt: Date | null;
   readonly comebackAccountId: AccountId | null;
@@ -220,6 +250,19 @@ export interface UnattendedDecision {
  * It respects the minimum interval and the active account's reservation (blocked ignores both).
  */
 export function decideUnattended(input: UnattendedInput): UnattendedDecision {
+  const decision = decideCore(input);
+  if (decision.to === null) return decision;
+  // The destination is chosen: the eligible accounts that ranked below it were passed over, not ruled out.
+  const known = new Set(decision.rejected.map((entry) => entry.accountId));
+  const passedOver = decision.ranking
+    .filter((entry) => entry.accountId !== decision.to && !known.has(entry.accountId))
+    .map((entry) => ({ accountId: entry.accountId, reason: RejectionCode.LowerRanked }));
+  return passedOver.length === 0
+    ? decision
+    : { ...decision, rejected: [...decision.rejected, ...passedOver] };
+}
+
+function decideCore(input: UnattendedInput): UnattendedDecision {
   const { config, now } = input;
   const zone = input.timeZone ?? DEFAULT_TIME_ZONE;
   const activeView = input.views.find((view) => view.account.id === input.activeAccountId);
@@ -229,6 +272,7 @@ export function decideUnattended(input: UnattendedInput): UnattendedDecision {
     fromWorst: null,
     toWorst: null,
     excluded: [],
+    rejected: [],
     comebackAt: null,
     comebackAccountId: null,
     situationKey: null,
@@ -266,6 +310,7 @@ export function decideUnattended(input: UnattendedInput): UnattendedDecision {
     plan,
     ranking: assessment.ranking,
     excluded: assessment.excluded,
+    rejected: assessment.rejected,
   };
   const percent = percentLabel(activeWorst.percent);
   const heldBy = heldByOther(input.reservations, activeView, input.views, now);
@@ -303,7 +348,7 @@ export function decideUnattended(input: UnattendedInput): UnattendedDecision {
           ...base,
           action: UnattendedAction.Keep,
           reason: UnattendedReason.NoLighterAccount,
-          message: `${why}, but no other responsive account is lighter; staying on it until the limit.`,
+          message: `${why}, but no other responsive account is lighter; staying on it until the limit.${notChosenText(assessment.rejected, zone)}`,
         };
       }
       const comeback = comebackOf(input, activeView, activeWorst, threshold, assessment.limited);
@@ -319,7 +364,7 @@ export function decideUnattended(input: UnattendedInput): UnattendedDecision {
         comebackAccountId: comeback.accountId,
         waitingAccountIds: comeback.waiting,
         situationKey: `${[...comeback.waiting].sort().join(",")}|${comeback.at?.toISOString() ?? "?"}`,
-        message: `${why}, but no other account has permitted headroom for the open folders; ${when}.`,
+        message: `${why}, but no other account has permitted headroom for the open folders; ${when}.${notChosenText(assessment.rejected, zone)}`,
       };
     }
     return {
@@ -569,6 +614,8 @@ interface Assessment {
   /** Valid candidates, in order of preference (tier, expiry, headroom, class, id). */
   readonly ranking: readonly DestinationView[];
   readonly excluded: readonly { accountId: AccountId; reason: string }[];
+  /** Every account that is not an eligible destination, with its stable code (the excluded ones, those above the threshold, the short-runway ones). */
+  readonly rejected: readonly Rejection[];
   /** Accounts out only because of usage (unmeasured ones do not count): used to say when one comes back. */
   readonly limited: readonly { accountId: AccountId; worst: WorstUsage; sample: UsageSample }[];
   /** Result of ordering the eligible destinations by runway (what was skipped, whether none lasts). */
@@ -589,6 +636,36 @@ function capacityOf(input: UnattendedInput, view: AccountView): AccountCapacity 
   };
 }
 
+/** Sentence for a rejection code, for the human message. */
+function rejectionPhrase(reason: string, zone: string): string {
+  if (reason.startsWith(`${RejectionCode.Blocked}-until `)) {
+    return `blocked until ${formatInstant(new Date(reason.slice(RejectionCode.Blocked.length + "-until ".length)), zone)}`;
+  }
+  const phrases: Record<string, string> = {
+    [RejectionCode.NotInVault]: "not in the vault",
+    [RejectionCode.SameRealAccount]: "the same real account as the active one",
+    [RejectionCode.FoldersUnknown]: "open folders unknown",
+    [RejectionCode.FolderPolicy]: "not permitted for the open folders",
+    [RejectionCode.Reserved]: "reserved by another holder",
+    [RejectionCode.NotMeasured]: "usage not measured",
+    [RejectionCode.Blocked]: "blocked by a usage limit",
+    [RejectionCode.VaultObsolete]: "vault copy may be stale",
+    [RejectionCode.BelowMinSlack]: "headroom below the minimum",
+    [RejectionCode.FiveHourAboveThreshold]: "5 h window above the threshold",
+    [RejectionCode.WeekAboveThreshold]: "week above the threshold",
+    [RejectionCode.ProjectedShortRunway]: "would not last under the current load",
+    [RejectionCode.LowerRanked]: "ranked lower",
+  };
+  return phrases[reason] ?? reason;
+}
+
+/** " Not chosen: b (blocked until 22:10), c (not measured)." or "" when there is nothing to name. */
+function notChosenText(rejected: readonly Rejection[], zone: string): string {
+  if (rejected.length === 0) return "";
+  const named = rejected.map((entry) => `${entry.accountId} (${rejectionPhrase(entry.reason, zone)})`);
+  return ` Not chosen: ${named.join(", ")}.`;
+}
+
 /** The sentence about runway that follows the destination: how long it lasts, who was skipped, the warning. */
 function capacityText(
   best: DestinationView,
@@ -597,8 +674,9 @@ function capacityText(
 ): string {
   const parts: string[] = [];
   if (capacity.noneLasts && best.runway?.minutes != null) {
+    const measured = best.runway.loadSource === LoadSource.Measured;
     parts.push(
-      `Warning: no candidate lasts ${minRunwayMinutes} min under the current load; ${best.accountId} lasts the longest and ${describeRunway(best.runway, "will")}. Checking again soon.`,
+      `Warning: no candidate ${measured ? "lasts" : "is estimated to last"} ${minRunwayMinutes} min${measured ? " under the current load" : ""}; ${best.accountId} ${measured ? "lasts" : "is estimated to last"} the longest and ${describeRunway(best.runway, "will")}. Checking again soon.`,
     );
   } else {
     const sentence = describeRunway(best.runway);
@@ -606,10 +684,13 @@ function capacityText(
   }
   const skipped = capacity.skipped.filter((entry) => entry.accountId !== best.accountId);
   if (skipped.length > 0) {
+    const estimated = skipped.some((entry) => entry.runway?.loadSource !== LoadSource.Measured);
     const named = skipped
       .map((entry) => `${entry.accountId} (${describeRunwayMinutes(entry.runway?.minutes ?? 0)})`)
       .join(", ");
-    parts.push(`Skipped for a short runway under the current load: ${named}.`);
+    parts.push(
+      `Skipped for a short runway ${estimated ? "at the estimated load" : "under the current load"}: ${named}.`,
+    );
   }
   return parts.length === 0 ? "" : ` ${parts.join(" ")}`;
 }
@@ -624,91 +705,144 @@ function assessCandidates(
   const threshold = config.thresholdPercent;
   const activeHash = activeView.account.accountHash;
   const excluded: { accountId: AccountId; reason: string }[] = [];
+  const rejected: Rejection[] = [];
+  const reject = (accountId: AccountId, sentence: string, code: string): void => {
+    excluded.push({ accountId, reason: sentence });
+    rejected.push({ accountId, reason: code });
+  };
   const limited: { accountId: AccountId; worst: WorstUsage; sample: UsageSample }[] = [];
   const ranking: DestinationView[] = [];
   const activeCapacity = capacityOf(input, activeView);
-  const load = activeLoadOf(
+  const measuredLoad = activeLoadOf(
     activeSample,
     input.history?.get(activeView.account.id) ?? [],
     config,
     now,
-    activeCapacity.profile,
   );
+  // Sessions are open when folders were seen or could not be listed; with none, an idle account invents no risk.
+  const sessionsOpen = input.folders.length > 0 || input.foldersUnknown;
   for (const view of input.views) {
     const account = view.account;
     if (account.id === activeView.account.id) continue;
     if (view.vault === null) {
-      excluded.push({ accountId: account.id, reason: "not in the vault" });
+      reject(account.id, "not in the vault", RejectionCode.NotInVault);
       continue;
     }
     if (activeHash !== null && account.accountHash === activeHash) {
-      excluded.push({ accountId: account.id, reason: "is the same real account as the active one" });
+      reject(account.id, "is the same real account as the active one", RejectionCode.SameRealAccount);
       continue;
     }
     if (input.foldersUnknown && account.class !== config.preferClass) {
-      excluded.push({
-        accountId: account.id,
-        reason: "could not see the folders of the open sessions; only the preferred class is a candidate",
-      });
+      reject(
+        account.id,
+        "could not see the folders of the open sessions; only the preferred class is a candidate",
+        RejectionCode.FoldersUnknown,
+      );
       continue;
     }
     const denied = firstDenied(input, account);
     if (denied !== null) {
-      excluded.push({ accountId: account.id, reason: denied });
+      reject(account.id, denied, RejectionCode.FolderPolicy);
       continue;
     }
     if (heldByOther(input.reservations, view, input.views, now) !== undefined) {
-      excluded.push({ accountId: account.id, reason: "reserved by another holder" });
+      reject(account.id, "reserved by another holder", RejectionCode.Reserved);
       continue;
     }
-    const sample = input.usage.get(account.id);
-    const worst = worstUsage(sample, now);
+    const { sample, worst } = readingOf(input, account.id);
     if (sample === undefined || worst === null) {
-      excluded.push({ accountId: account.id, reason: "usage not measured" });
+      reject(account.id, "usage not measured", RejectionCode.NotMeasured);
       continue;
     }
     if (worst.window === WorstWindow.Blocked) {
-      excluded.push({ accountId: account.id, reason: "blocked by a usage limit" });
+      const until = blockState(sample, now).until;
+      reject(
+        account.id,
+        "blocked by a usage limit",
+        until === null ? RejectionCode.Blocked : `${RejectionCode.Blocked}-until ${until.toISOString()}`,
+      );
       limited.push({ accountId: account.id, worst, sample });
       continue;
     }
     // A stale copy only rules the account out as a candidate to enter now. Above the threshold, its
     // comeback time still counts for saying when some account comes back.
     if (view.vault.copyObsolete && view.vault.state === VaultState.Parked) {
-      excluded.push({
-        accountId: account.id,
-        reason:
-          "the vault copy may be stale (the token may have been refreshed elsewhere); log into it once to refresh the copy",
-      });
+      reject(
+        account.id,
+        "the vault copy may be stale (the token may have been refreshed elsewhere); log into it once to refresh the copy",
+        RejectionCode.VaultObsolete,
+      );
       if (worst.percent >= threshold) limited.push({ accountId: account.id, worst, sample });
       continue;
     }
     const slack = FULL_PERCENT - worst.percent;
     if (slack < config.minCandidateSlackPercent) {
-      excluded.push({
-        accountId: account.id,
-        reason: `headroom of ${Math.round(slack)}%, below the ${config.minCandidateSlackPercent}% minimum to receive the slot`,
-      });
+      reject(
+        account.id,
+        `headroom of ${Math.round(slack)}%, below the ${config.minCandidateSlackPercent}% minimum to receive the slot`,
+        RejectionCode.BelowMinSlack,
+      );
       if (worst.percent >= threshold) limited.push({ accountId: account.id, worst, sample });
       continue;
     }
     const destination = destinationOf(account.id, account.class, sample, worst, config, now);
-    const runway =
-      load === null
-        ? null
-        : estimateRunway(sample, now, load, capacityRatio(activeCapacity, capacityOf(input, view)));
+    const candidateCapacity = capacityOf(input, view);
+    const ratio = capacityRatio(activeCapacity, candidateCapacity);
+    const load = loadForCandidate(measuredLoad, {
+      active: activeCapacity,
+      candidate: candidateCapacity,
+      ratio,
+      floorPerMinute: config.unknownLoadPercentPerMinute,
+      sessionsOpen,
+    });
+    const runway = load === null ? null : estimateRunway(sample, now, load, ratio);
     ranking.push({ ...destination, runway });
   }
   ranking.sort(compareDestinations(config.preferClass));
   const eligible = ranking.filter((candidate) => pickDestination([candidate], activeWorst) !== undefined);
   const order = orderByRunway(eligible, config.minRunwayMinutes);
   const rest = ranking.filter((candidate) => !eligible.includes(candidate));
+  for (const candidate of rest) {
+    rejected.push({
+      accountId: candidate.accountId,
+      reason:
+        candidate.worst.window === WorstWindow.Week
+          ? RejectionCode.WeekAboveThreshold
+          : RejectionCode.FiveHourAboveThreshold,
+    });
+  }
+  for (const candidate of order.skipped) {
+    rejected.push({ accountId: candidate.accountId, reason: RejectionCode.ProjectedShortRunway });
+  }
   return {
     ranking: [...order.ordered, ...rest],
     excluded,
+    rejected,
     limited,
     capacity: { skipped: order.skipped, noneLasts: order.noneLasts },
   };
+}
+
+/**
+ * What a candidate's usage is known to be. The current measurement; when there is none (a parked account that
+ * `/usage` cannot reach, or one whose cache entry expired) the latest earlier measurement of the history. Usage
+ * does not drop before a reset and a window whose reset has passed counts as zero, so an old reading either still
+ * holds or has become better: a blocked account is back as soon as its reset passes, without a new reading.
+ */
+function readingOf(
+  input: UnattendedInput,
+  accountId: AccountId,
+): { sample: UsageSample | undefined; worst: WorstUsage | null } {
+  const current = input.usage.get(accountId);
+  const worst = worstUsage(current, input.now);
+  if (current !== undefined && worst !== null) return { sample: current, worst };
+  const earlier = (input.history?.get(accountId) ?? [])
+    .filter((sample) => hasUsageData(sample) && Date.parse(sample.measuredAt) <= input.now.getTime())
+    .at(-1);
+  const earlierWorst = worstUsage(earlier, input.now);
+  return earlier === undefined || earlierWorst === null
+    ? { sample: current, worst }
+    : { sample: earlier, worst: earlierWorst };
 }
 
 /** Reason of the first open folder that the policy denies for the account; null = permitted in all. */

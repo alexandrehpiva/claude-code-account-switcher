@@ -1,5 +1,6 @@
 import { appendFile, chmod, mkdir, rename, rm, stat } from "node:fs/promises";
 import { dirname } from "node:path";
+import type { OriginName } from "../core/origin.js";
 import type { AccountId } from "../core/types.js";
 import { isNotFound, withFileLock } from "../registry/atomic-file.js";
 
@@ -20,6 +21,8 @@ export const EventType = {
   AutoSwap: "auto.swap",
   /** Notification after an auto-swap (`sent`, `fallback` or `failed`; the `channel` field says which one handled it). */
   AutoNotify: "auto.notify",
+  /** The scheduled monitor was silent for longer than its limit (`gapSeconds`, `previousTickAt`). */
+  AutoGap: "auto.gap",
 } as const;
 export type EventType = (typeof EventType)[keyof typeof EventType];
 
@@ -52,6 +55,14 @@ export interface CcaEvent {
   readonly unattended?: boolean;
   /** `auto.notify` only: `whatsapp`, `command` or `fallback`. */
   readonly channel?: string;
+  /** `auto.decision` only: the accounts that were not chosen, with a stable code each (see `RejectionCode`). */
+  readonly rejected?: readonly { accountId: string; reason: string }[];
+  /** `auto.gap` only: seconds between the previous scheduled tick and this one. */
+  readonly gapSeconds?: number;
+  /** `auto.gap` only: when the previous scheduled tick started. */
+  readonly previousTickAt?: string;
+  /** Who triggered it (schedule, limit hook, hand-run auto, manual swap, outside switch). Absent in events written by older versions. */
+  readonly origin?: OriginName;
 }
 
 /** JSONL event file (one line per event), append-only, mode 0600, rotated by size (see `EventRetention`). */
@@ -130,6 +141,42 @@ export interface GuardEvent {
 export async function appendGuardEvent(
   file: string,
   event: GuardEvent,
+  retention: EventRetention = {},
+): Promise<void> {
+  await appendEventLine(file, JSON.stringify(event), retention);
+}
+
+/** Result of a wake run (`wake.run`). Counts and cca text only: no session id, folder or conversation content. */
+export interface WakeEvent {
+  readonly version: 1;
+  readonly at: string; // ISO
+  readonly type: "wake.run";
+  /** `done`, `none` (nothing eligible), `off`, `busy` (another run holds the lock), `failed`. */
+  readonly action: string;
+  /** What started it: `manual` (cca wake run), `swap` (after a committed swap), `recovered` (the active account has headroom again). */
+  readonly trigger: string;
+  readonly origin?: OriginName;
+  readonly mode: string;
+  /** Sessions looked at (not yet woken). */
+  readonly considered: number;
+  /** Sessions that met the rule (account changed since they stopped, or --force). */
+  readonly eligible: number;
+  /** Sessions named in the notification. */
+  readonly notified: number;
+  /** Sessions resumed with `claude --resume`. */
+  readonly resumed: number;
+  /** Sessions whose process is still open: only notified, never resumed. */
+  readonly stillOpen: number;
+  /** Eligible sessions left for the next run (over `maxSessions`). */
+  readonly deferred: number;
+  /** Sessions that could not be handled (a failed launch or notification). */
+  readonly failed: number;
+  readonly message: string;
+}
+
+export async function appendWakeEvent(
+  file: string,
+  event: WakeEvent,
   retention: EventRetention = {},
 ): Promise<void> {
   await appendEventLine(file, JSON.stringify(event), retention);

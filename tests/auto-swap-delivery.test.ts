@@ -117,6 +117,7 @@ async function harness(): Promise<Harness> {
       },
       lock: new RunLock({ file, clock, staleMs: 600_000 }),
       holder: "test",
+      origin: "scheduled",
       pollMs: 250,
       onAttempt: async (record) => void attempts.push(record),
       onWait: async (record) => void waits.push(record),

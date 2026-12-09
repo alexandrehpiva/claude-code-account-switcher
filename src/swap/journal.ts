@@ -1,6 +1,7 @@
 import { chmod, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
+import { ORIGIN_VALUES, type OriginName } from "../core/origin.js";
 import type { AccountId, ClockPort } from "../core/types.js";
 import {
   JournalKind,
@@ -46,6 +47,8 @@ const journalSchema = z.object({
   backupService: z.string().nullable(),
   undoOf: z.string().nullable(),
   undoneBy: z.string().nullable(),
+  /** Who triggered the swap. Optional: journals written by older versions have none. */
+  origin: z.enum(ORIGIN_VALUES).optional(),
 });
 export type JournalRecord = z.infer<typeof journalSchema>;
 
@@ -56,6 +59,7 @@ export interface NewJournal {
   readonly fromHash: string | null;
   readonly toHash: string | null;
   readonly undoOf?: string;
+  readonly origin?: OriginName;
 }
 
 function compactStamp(date: Date): string {
@@ -92,6 +96,7 @@ export class JournalStore {
       backupService: null,
       undoOf: entry.undoOf ?? null,
       undoneBy: null,
+      ...(entry.origin === undefined ? {} : { origin: entry.origin }),
     };
     await this.save(record);
     return record;

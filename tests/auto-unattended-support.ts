@@ -132,6 +132,16 @@ export async function runCca(
   args: string[],
   deps: Partial<AutoCliDeps> = {},
 ): Promise<Run> {
+  return runCommand(lab, commands, ["auto", ...args], deps);
+}
+
+/** Runs a full command line (for example `["limit-hit", "--json"]`) against the auto command module. */
+export async function runCommand(
+  lab: Lab,
+  commands: FakeCommands,
+  argv: string[],
+  deps: Partial<AutoCliDeps> = {},
+): Promise<Run> {
   const result: Run = { out: [], err: [], exitCode: 0 };
   const program = new Command("cca").exitOverride();
   registerAutoCommands(program, {
@@ -149,7 +159,7 @@ export async function runCca(
     writeTerminal: null,
     ...deps,
   });
-  await program.parseAsync(["auto", ...args], { from: "user" });
+  await program.parseAsync(argv, { from: "user" });
   return result;
 }
 
