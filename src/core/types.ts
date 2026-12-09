@@ -1,30 +1,30 @@
 /**
- * Contrato compartilhado entre os módulos. Nenhum campo aqui carrega segredo:
- * token de acesso, token de renovação e e-mail completo NUNCA entram em tipos, logs ou arquivos do registro.
+ * Contract shared between modules. No field here carries a secret:
+ * access tokens, refresh tokens and full e-mail addresses NEVER appear in types, logs or registry files.
  */
 
-/** Identificador estável e legível de uma conta no registro (ex.: "work-a", "personal"). */
+/** Stable, readable identifier of an account in the registry (e.g. "work-a", "personal"). */
 export type AccountId = string;
 
-/** Classe de uso da conta, usada pela política de pastas. */
+/** Usage class of the account, used by the folder policy. */
 export type AccountClass = "work" | "personal";
 
 export interface AccountRecord {
   readonly id: AccountId;
   readonly label: string;
-  /** Pasta CLAUDE_CONFIG_DIR da conta; null = slot padrão (~/.claude, sem variável). */
+  /** The account's CLAUDE_CONFIG_DIR folder; null = default slot (~/.claude, no variable). */
   readonly configDir: string | null;
-  /** Primeiros 6 hex de SHA-256(accountUuid). Identifica "mesma conta real" sem expor o UUID. */
+  /** First 6 hex chars of SHA-256(accountUuid). Identifies "same real account" without exposing the UUID. */
   readonly accountHash: string | null;
   readonly orgName: string | null;
   readonly orgType: string | null;
-  /** Plano visto na credencial (ex.: "team", "pro", "max"), quando conhecido. */
+  /** Plan seen in the credential (e.g. "team", "pro", "max"), when known. */
   readonly plan: string | null;
-  /** E-mail mascarado (a***@dominio), só para o dono reconhecer; nunca o completo. */
+  /** Masked e-mail (a***@domain), only so you can recognize the account; never the full address. */
   readonly emailMasked: string | null;
   readonly hasExtraUsage: boolean | null;
   readonly class: AccountClass;
-  /** true = existe cópia da credencial no cofre próprio do cca (necessário para troca a quente). */
+  /** true = a copy of the credential exists in cca's own vault (required for hot swap). */
   readonly vaulted: boolean;
 }
 
@@ -33,7 +33,7 @@ export interface Registry {
   readonly accounts: readonly AccountRecord[];
 }
 
-/** Uso medido de uma conta em um instante. Percentuais 0..100; null = não medido. */
+/** Measured usage of an account at one instant. Percentages 0..100; null = not measured. */
 export interface UsageSample {
   readonly accountId: AccountId;
   readonly measuredAt: string; // ISO
@@ -42,34 +42,34 @@ export interface UsageSample {
   readonly fiveHourResetsAt: string | null;
   readonly weeklyPercent: number | null;
   readonly weeklyResetsAt: string | null;
-  /** true quando o limite já foi batido (bloqueada até o reset). */
+  /** true when the limit has already been hit (blocked until reset). */
   readonly blocked: boolean;
 }
 
 export interface Reservation {
   readonly accountId: AccountId;
-  /** Quem reservou: "owner-session" (sessão do dono), "assistant" (turno do assistente), "launcher". */
+  /** Who reserved: "owner-session" (your own interactive session), "assistant" (an assistant turn), "launcher". */
   readonly holder: string;
   readonly reason: string;
   readonly expiresAt: string; // ISO
 }
 
-/** Resultado de escolher uma conta para uma pasta de trabalho. */
+/** Result of choosing an account for a working folder. */
 export interface Choice {
   readonly accountId: AccountId | null;
-  /** Candidatas em ordem, com o motivo de cada exclusão/posição (texto para o dono, em português). */
+  /** Candidates in order, with the reason for each exclusion/position (human-readable text). */
   readonly ranking: readonly { accountId: AccountId; score: number; notes: readonly string[] }[];
   readonly excluded: readonly { accountId: AccountId; reason: string }[];
 }
 
-/** Porta de cofre de segredos. Implementações: SecurityCliKeychain (real) e FileKeychain (laboratório). */
+/** Secret vault port. Implementations: SecurityCliKeychain (real) and FileKeychain (lab/sandbox). */
 export interface KeychainPort {
-  /** Lê o segredo; undefined se o item não existe. NUNCA logar o retorno. */
+  /** Reads the secret; undefined if the item does not exist. NEVER log the return value. */
   read(service: string, account: string): Promise<string | undefined>;
-  /** Cria ou atualiza o item. O segredo NUNCA vai em argv de processo. */
+  /** Creates or updates the item. The secret NEVER goes in process argv. */
   write(service: string, account: string, secret: string): Promise<void>;
   delete(service: string, account: string): Promise<void>;
-  /** Existência sem ler o segredo. */
+  /** Existence check without reading the secret. */
   exists(service: string, account: string): Promise<boolean>;
 }
 

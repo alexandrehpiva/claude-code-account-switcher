@@ -22,14 +22,14 @@ interface LockContent {
 }
 
 export interface LockHandle {
-  /** true quando a trava era de um dono morto ou vencido e foi assumida. */
+  /** true when the lock belonged to a dead or expired holder and was taken over. */
   readonly tookOverStale: boolean;
   release(): Promise<void>;
 }
 
 /**
- * Trava exclusiva do cca (passo 1). É a trava PRÓPRIA do cca: o caminho da trava de renovação do CLI do Claude
- * Code é desconhecido, então não há exclusão mútua com ele. Risco residual registrado em docs/lab/swap/RESULTADOS.md.
+ * cca's exclusive lock (step 1). It is cca's OWN lock: the path of the Claude Code CLI's refresh lock is unknown,
+ * so there is no mutual exclusion with it. This is a known residual risk.
  */
 export class SwapLock {
   constructor(
@@ -57,12 +57,12 @@ export class SwapLock {
         }
       }
       if (!(await this.isStale())) {
-        throw new SwapRefusedError("outra troca está em andamento; tente de novo quando ela terminar");
+        throw new SwapRefusedError("another swap is in progress; try again when it finishes");
       }
       await rm(this.file, { force: true });
       tookOverStale = true;
     }
-    throw new SwapRefusedError("não consegui obter a trava da troca; tente de novo");
+    throw new SwapRefusedError("could not acquire the swap lock; try again");
   }
 
   private async isStale(): Promise<boolean> {
@@ -70,7 +70,7 @@ export class SwapLock {
     try {
       existing = JSON.parse(await readFile(this.file, "utf8")) as LockContent;
     } catch {
-      return true; // trava ilegível ou sumida no meio: não é de ninguém vivo
+      return true; // lock unreadable or gone midway: it does not belong to anyone alive
     }
     const ageMs = this.clock.now().getTime() - new Date(existing.acquiredAt).getTime();
     return !this.isAlive(existing.pid) || ageMs > this.staleMs;
@@ -80,7 +80,7 @@ export class SwapLock {
     try {
       const current = JSON.parse(await readFile(this.file, "utf8")) as LockContent;
       if (current.token !== token) {
-        return; // outra troca já assumiu a trava vencida; não removo a dela
+        return; // another swap already took over the expired lock; do not remove theirs
       }
     } catch {
       return;

@@ -20,12 +20,12 @@ afterEach(async () => {
 function account(lab: Lab, id: string): FictionalAccount {
   const found = lab.accounts[id];
   if (found === undefined) {
-    throw new Error("conta fictícia inexistente");
+    throw new Error("fictitious account does not exist");
   }
   return found;
 }
 
-/** Todos os segredos e identidades fictícios em qualquer geração usada nestes testes. */
+/** All fictitious secrets and identities across every generation used in these tests. */
 function plantedSecrets(lab: Lab): string[] {
   const values: string[] = [];
   for (const id of ["a", "b", "c"]) {
@@ -36,19 +36,19 @@ function plantedSecrets(lab: Lab): string[] {
   return values;
 }
 
-describe("nenhum segredo vaza para diário, estado, arquivos de apoio ou saída", () => {
-  it("dado trocas boas, falha injetada, restauração e desfazer, quando varre CCA_HOME (exceto o cofre de laboratório), a pasta do usuário e as mensagens, então nenhum valor plantado aparece", async () => {
+describe("no secret leaks into the journal, state, support files or output", () => {
+  it("given good swaps, an injected failure, restore and undo, when scanning CCA_HOME (except the lab vault), the user folder and the messages, then no planted value appears", async () => {
     // Given
     const lab = await createLabWithAAndB();
     labs.push(lab);
     const faulty = new FaultyKeychain(lab.keychain);
-    faulty.errorMessage = `cofre falhou com ${account(lab, "a").credential(1)} e ${String(account(lab, "a").oauthAccount.emailAddress)}`;
+    faulty.errorMessage = `vault failed with ${account(lab, "a").credential(1)} and ${String(account(lab, "a").oauthAccount.emailAddress)}`;
     const outputs: string[] = [];
     const collect = (messages: readonly string[]): void => {
       outputs.push(...messages);
     };
 
-    // When: troca boa, renovação, falha injetada, restauração manual, desfazer
+    // When: good swap, refresh, injected failure, manual restore, undo
     const good = await lab.swapper().swap("b");
     collect(good.messages);
     await lab.renewSlot(account(lab, "b"), 2);
@@ -75,26 +75,26 @@ describe("nenhum segredo vaza para diário, estado, arquivos de apoio ou saída"
     const undone = await lab.swapper().undo();
     collect(undone.messages);
 
-    // Then: saída
+    // Then: output
     const joinedOutput = outputs.join("\n");
     for (const secret of plantedSecrets(lab)) {
       expect(joinedOutput).not.toContain(secret);
     }
-    // Then: arquivos do cca fora do cofre de laboratório (diário, estado, trava, temporários)
+    // Then: cca files outside the lab vault (journal, state, lock, temporaries)
     const files = (await listFiles(lab.paths.home)).filter((file) => !file.startsWith("lab-keychain/"));
     expect(files.some((file) => file.startsWith("journal/"))).toBe(true);
     for (const file of files) {
       const content = await readFile(join(lab.paths.home, file), "utf8");
       for (const secret of plantedSecrets(lab)) {
-        expect(content, `segredo em ${file}`).not.toContain(secret);
+        expect(content, `secret in ${file}`).not.toContain(secret);
       }
-      expect((await stat(join(lab.paths.home, file))).mode & 0o077, `modo de ${file}`).toBe(0);
+      expect((await stat(join(lab.paths.home, file))).mode & 0o077, `mode of ${file}`).toBe(0);
     }
-    // Then: na pasta do usuário só o .claude.json (que é o slot) e nenhum temporário esquecido
+    // Then: the user folder holds only .claude.json (the slot) and no leftover temporary
     expect((await listFiles(lab.paths.userHome)).filter((file) => file !== ".claude.json")).toEqual([]);
   });
 
-  it("dado o cofre próprio, quando lista os itens em disco, então o conteúdo de cada item é só do cofre de laboratório (não há segredo fora dele)", async () => {
+  it("given cca's own vault, when listing the items on disk, then item content lives only in the lab vault (no secret outside it)", async () => {
     // Given
     const lab = await createLabWithAAndB();
     labs.push(lab);
@@ -104,13 +104,13 @@ describe("nenhum segredo vaza para diário, estado, arquivos de apoio ou saída"
       (file) =>
         !file.startsWith("cca-home/lab-keychain/") &&
         file !== "user-home/.claude.json" &&
-        !file.startsWith("pasta-"),
+        !file.startsWith("folder-"),
     );
     // Then
     for (const file of outside) {
       const content = await readFile(join(lab.root, file), "utf8");
       for (const secret of plantedSecrets(lab)) {
-        expect(content, `segredo em ${file}`).not.toContain(secret);
+        expect(content, `secret in ${file}`).not.toContain(secret);
       }
     }
   });

@@ -2,9 +2,9 @@ import { z } from "zod";
 import { isRecord, type OAuthAccount } from "./identity.js";
 
 /**
- * Conteúdo de um item do cofre próprio (`claude-accounts.<id>`): a credencial e a identidade da MESMA conta
- * juntas, num item só, para nunca existir cópia "híbrida" no cofre. Vive só no Keychain (ou no cofre de arquivo
- * de laboratório); nunca em arquivo de estado, diário ou log.
+ * Content of an item in cca's own vault (`claude-accounts.<id>`): the credential and the identity of the SAME
+ * account together in a single item, so a "hybrid" copy can never exist in the vault. It lives only in the Keychain
+ * (or the lab file vault); never in a state file, journal or log.
  */
 const vaultEnvelopeSchema = z.object({
   version: z.literal(1),
@@ -14,7 +14,7 @@ const vaultEnvelopeSchema = z.object({
 });
 export type VaultEnvelope = z.infer<typeof vaultEnvelopeSchema>;
 
-/** Conteúdo de um item de backup de troca: o que havia no slot antes. */
+/** Content of a swap backup item: what the slot held before the swap. */
 const backupEnvelopeSchema = z.object({
   version: z.literal(1),
   slotCredential: z.string().nullable(),
@@ -51,7 +51,7 @@ export function decodeBackupEnvelope(text: string): BackupEnvelope {
   return backupEnvelopeSchema.parse(JSON.parse(text));
 }
 
-/** A credencial do Claude Code é um JSON com o bloco `claudeAiOauth`. Confere a forma sem expor o conteúdo. */
+/** A Claude Code credential is JSON with a `claudeAiOauth` block. Checks the shape without exposing the content. */
 export function looksLikeClaudeCredential(credential: string): boolean {
   try {
     const parsed: unknown = JSON.parse(credential);

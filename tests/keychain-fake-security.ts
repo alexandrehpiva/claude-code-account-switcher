@@ -6,7 +6,7 @@ export interface RecordedCall {
   readonly input: string | undefined;
 }
 
-/** Quebra uma linha de comando do `security -i` em palavras, respeitando aspas duplas. */
+/** Splits a `security -i` command line into words, honoring double quotes. */
 function tokenize(line: string): string[] {
   const tokens: string[] = [];
   let current = "";
@@ -41,8 +41,8 @@ function option(tokens: readonly string[], flag: string): string | undefined {
 const MODIFICATION_STAMP = "20261207234800Z";
 
 /**
- * Emulador mínimo do `/usr/bin/security` para teste: guarda itens em memória, reproduz os códigos de saída
- * (44 = não achado) e registra argv e stdin de cada chamada, para provar onde o segredo viaja.
+ * Minimal emulator of `/usr/bin/security` for tests: keeps items in memory, reproduces the exit codes
+ * (44 = not found) and records argv and stdin of each call, to prove where the secret travels.
  */
 export class FakeSecurityRunner implements ProcessRunner {
   readonly calls: RecordedCall[] = [];
@@ -70,7 +70,7 @@ export class FakeSecurityRunner implements ProcessRunner {
           Buffer.from(hex, "hex").toString("utf8"),
         );
       } else {
-        return { exitCode: 1, stdout: "", stderr: "comando desconhecido" };
+        return { exitCode: 1, stdout: "", stderr: "unknown command" };
       }
     }
     return { exitCode: 0, stdout: "", stderr: "" };
@@ -80,7 +80,7 @@ export class FakeSecurityRunner implements ProcessRunner {
     const stored = this.items.get(this.key(option(args, "-s"), option(args, "-a")));
     if (args[0] === "find-generic-password") {
       if (stored === undefined) {
-        return { exitCode: 44, stdout: "", stderr: "item não encontrado" };
+        return { exitCode: 44, stdout: "", stderr: "item not found" };
       }
       if (args.includes("-w")) {
         return { exitCode: 0, stdout: `${stored}\n`, stderr: "" };
@@ -98,11 +98,11 @@ export class FakeSecurityRunner implements ProcessRunner {
     }
     if (args[0] === "delete-generic-password") {
       if (stored === undefined) {
-        return { exitCode: 44, stdout: "", stderr: "item não encontrado" };
+        return { exitCode: 44, stdout: "", stderr: "item not found" };
       }
       this.items.delete(this.key(option(args, "-s"), option(args, "-a")));
       return { exitCode: 0, stdout: "", stderr: "" };
     }
-    return { exitCode: 2, stdout: "", stderr: "uso inválido" };
+    return { exitCode: 2, stdout: "", stderr: "invalid usage" };
   }
 }

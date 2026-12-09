@@ -41,15 +41,15 @@ function parseObject(text: string): Record<string, unknown> {
   try {
     parsed = JSON.parse(text);
   } catch {
-    throw new ClaudeJsonError("o .claude.json não é um JSON válido; nada foi alterado");
+    throw new ClaudeJsonError("the .claude.json is not valid JSON; nothing was changed");
   }
   if (!isRecord(parsed)) {
-    throw new ClaudeJsonError("o .claude.json não é um objeto JSON; nada foi alterado");
+    throw new ClaudeJsonError("the .claude.json is not a JSON object; nothing was changed");
   }
   return parsed;
 }
 
-/** Lê só a chave `oauthAccount`. Nunca devolve o resto do arquivo. */
+/** Reads only the `oauthAccount` key. Never returns the rest of the file. */
 export async function readOauthAccount(path: string): Promise<ClaudeJsonSnapshot> {
   const text = await readText(path);
   if (text === undefined) {
@@ -59,7 +59,7 @@ export async function readOauthAccount(path: string): Promise<ClaudeJsonSnapshot
   return { exists: true, oauthAccount: isRecord(value) ? value : undefined };
 }
 
-/** Indentação do arquivo original (o CLI grava com 2 espaços); arquivo em linha única fica em linha única. */
+/** Indentation of the original file (the CLI writes 2 spaces); a single-line file stays single-line. */
 function detectIndent(text: string): number | string {
   const lines = text.split("\n");
   if (lines.length < 2) {
@@ -81,7 +81,7 @@ function detectIndent(text: string): number | string {
 }
 
 function digest(text: string | undefined): string {
-  return text === undefined ? "ausente" : createHash("sha256").update(text).digest("hex");
+  return text === undefined ? "absent" : createHash("sha256").update(text).digest("hex");
 }
 
 function serialize(data: Record<string, unknown>, original: string | undefined): string {
@@ -91,10 +91,10 @@ function serialize(data: Record<string, unknown>, original: string | undefined):
 }
 
 /**
- * Troca só a chave `oauthAccount` do arquivo (undefined remove a chave): ler, aplicar, gravar em arquivo
- * temporário, conferir que o arquivo não mudou desde a leitura, `rename` atômico e releitura de verificação.
- * Se o CLI reescrever o arquivo no meio, tenta de novo (até 5 vezes). Limite residual: uma escrita do CLI
- * entre a conferência e o `rename` ainda perderia a escrita dele (janela de microssegundos, sem trava comum).
+ * Replaces only the file's `oauthAccount` key (undefined removes the key): read, apply, write to a temporary
+ * file, check the file did not change since it was read, atomic `rename`, then read back to verify.
+ * If the CLI rewrites the file in the meantime, it retries (up to 5 times). Residual limit: a CLI write landing
+ * between the check and the `rename` would still be lost (a microsecond window, with no shared lock).
  */
 export async function replaceOauthAccount(path: string, next: OAuthAccount | undefined): Promise<void> {
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
@@ -123,14 +123,14 @@ export async function replaceOauthAccount(path: string, next: OAuthAccount | und
     await rename(temporary, path);
     const verification = await readOauthAccount(path);
     if (!isDeepStrictEqual(verification.oauthAccount, next)) {
-      throw new ClaudeJsonError("a releitura do .claude.json não confere com o oauthAccount gravado");
+      throw new ClaudeJsonError("the .claude.json readback does not match the oauthAccount that was written");
     }
     return;
   }
-  throw new ClaudeJsonError("o .claude.json continuou mudando durante a gravação; nada foi trocado");
+  throw new ClaudeJsonError("the .claude.json kept changing during the write; nothing was swapped");
 }
 
-/** Remove o arquivo se, depois de tirar o oauthAccount, não sobrou nenhuma chave (arquivo criado só pela troca). */
+/** Removes the file if no key is left after dropping oauthAccount (a file created only by the swap). */
 export async function removeIfEmpty(path: string): Promise<void> {
   const text = await readText(path);
   if (text !== undefined && Object.keys(parseObject(text)).length === 0) {

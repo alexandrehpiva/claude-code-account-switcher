@@ -1,4 +1,4 @@
-/** Passos da troca, na ordem da SPEC (onda 3). O número é o da SPEC. */
+/** Steps of a swap, in execution order (the trailing number is the step number). */
 export const SwapStep = {
   Lock: "lock", // 1
   Backup: "backup", // 2
@@ -44,11 +44,11 @@ export type SwapOutcomeName = (typeof SwapOutcome)[keyof typeof SwapOutcome];
 export const VaultState = { Parked: "parked", Active: "active" } as const;
 export type VaultStateName = (typeof VaultState)[keyof typeof VaultState];
 
-/** `Login` = login independente feito pelo `cca vault login` (token de renovação próprio, sem dono compartilhado). */
+/** `Login` = independent login done by `cca vault login` (its own refresh token, not shared with any other account). */
 export const SourceKind = { Slot: "slot", Folder: "folder", Login: "login" } as const;
 export type SourceKindName = (typeof SourceKind)[keyof typeof SourceKind];
 
-/** Item do slot padrão do Claude Code (sem CLAUDE_CONFIG_DIR). E01/E09. */
+/** Claude Code's default slot item (no CLAUDE_CONFIG_DIR). */
 export const SLOT_SERVICE = "Claude Code-credentials";
 export const VAULT_SERVICE_PREFIX = "claude-accounts.";
 export const BACKUP_SERVICE_PREFIX = "claude-accounts.backup.";

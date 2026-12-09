@@ -15,7 +15,7 @@ afterEach(async () => {
 function account(lab: Lab, id: string): FictionalAccount {
   const found = lab.accounts[id];
   if (found === undefined) {
-    throw new Error("conta fictícia inexistente");
+    throw new Error("fictitious account does not exist");
   }
   return found;
 }
@@ -46,16 +46,16 @@ async function run(args: string[], deps: SwapCliDeps, capture: Capture): Promise
   await program.parseAsync(args, { from: "user" });
 }
 
-/** Cofre que derruba o teste se for tocado: prova que a recusa acontece antes de qualquer acesso. */
+/** Vault that fails the test if touched: proves the refusal happens before any access. */
 const untouchable: KeychainPort = {
-  read: () => Promise.reject(new Error("cofre real tocado")),
-  write: () => Promise.reject(new Error("cofre real tocado")),
-  delete: () => Promise.reject(new Error("cofre real tocado")),
-  exists: () => Promise.reject(new Error("cofre real tocado")),
+  read: () => Promise.reject(new Error("real vault touched")),
+  write: () => Promise.reject(new Error("real vault touched")),
+  delete: () => Promise.reject(new Error("real vault touched")),
+  exists: () => Promise.reject(new Error("real vault touched")),
 };
 
-describe("cca vault e cca swap em laboratório", () => {
-  it("dado laboratório, quando importa A e B, lista, simula, troca, desfaz e lê o diário, então tudo funciona sem --live e sem vazar segredo", async () => {
+describe("cca vault and cca swap in a lab", () => {
+  it("given a lab, when importing A and B, listing, simulating, swapping, undoing and reading the journal, then everything works without --live and without leaking secrets", async () => {
     // Given
     const lab = await createLab();
     labs.push(lab);
@@ -84,7 +84,7 @@ describe("cca vault e cca swap em laboratório", () => {
     }
   });
 
-  it("dado troca recusada (conta fora do cofre), quando roda, então o código de saída é 1 e a mensagem vai ao erro", async () => {
+  it("given a refused swap (account not in the vault), when it runs, then the exit code is 1 and the message goes to stderr", async () => {
     // Given
     const lab = await createLab();
     labs.push(lab);
@@ -93,19 +93,19 @@ describe("cca vault e cca swap em laboratório", () => {
     await run(["swap", "zzz"], { env: labEnv(lab) }, capture);
     // Then
     expect(capture.exitCode).toBe(1);
-    expect(capture.err.join(" ")).toMatch(/não está no cofre/);
+    expect(capture.err.join(" ")).toMatch(/is not in the vault/);
   });
 });
 
-describe("proteção do slot real", () => {
+describe("real slot protection", () => {
   const realEnv = (lab: Lab) => ({ CCA_HOME: lab.paths.home, CCA_USER_HOME: lab.paths.userHome });
   const guardDeps = (lab: Lab, extra: SwapCliDeps = {}): SwapCliDeps => ({
-    env: realEnv(lab), // sem CCA_KEYCHAIN_BACKEND=file: o backend é o Keychain real
+    env: realEnv(lab), // no CCA_KEYCHAIN_BACKEND=file: the backend is the real Keychain
     createSwapper: (config) => new HotSwapper({ ...config, keychain: untouchable }),
     ...extra,
   });
 
-  it("dado backend real e sem --live, quando troca, importa ou desfaz, então recusa antes de tocar no cofre", async () => {
+  it("given the real backend and no --live, when swapping, importing or undoing, then it refuses before touching the vault", async () => {
     // Given
     const lab = await createLab();
     labs.push(lab);
@@ -123,7 +123,7 @@ describe("proteção do slot real", () => {
     }
   });
 
-  it("dado --live em terminal não interativo, quando troca, então recusa", async () => {
+  it("given --live in a non-interactive terminal, when swapping, then it refuses", async () => {
     // Given
     const lab = await createLab();
     labs.push(lab);
@@ -132,10 +132,10 @@ describe("proteção do slot real", () => {
     await run(["swap", "b", "--live"], guardDeps(lab, { isInteractive: () => false }), capture);
     // Then
     expect(capture.exitCode).toBe(2);
-    expect(capture.err.join(" ")).toMatch(/interativo/);
+    expect(capture.err.join(" ")).toMatch(/interactive/);
   });
 
-  it("dado --live interativo com resposta errada, quando troca, então recusa sem tocar no cofre", async () => {
+  it("given interactive --live with a wrong answer, when swapping, then it refuses without touching the vault", async () => {
     // Given
     const lab = await createLab();
     labs.push(lab);
@@ -143,15 +143,15 @@ describe("proteção do slot real", () => {
     // When
     await run(
       ["swap", "b", "--live"],
-      guardDeps(lab, { isInteractive: () => true, ask: async () => "sim" }),
+      guardDeps(lab, { isInteractive: () => true, ask: async () => "yes" }),
       capture,
     );
     // Then
     expect(capture.exitCode).toBe(2);
-    expect(capture.err.join(" ")).toMatch(/confirmação não recebida/);
+    expect(capture.err.join(" ")).toMatch(/confirmation not received/);
   });
 
-  it("dado backend de arquivo mas CCA_USER_HOME igual à home real, quando troca sem --live, então trata como real e recusa", async () => {
+  it("given the file backend but CCA_USER_HOME equal to the real home, when swapping without --live, then it treats it as real and refuses", async () => {
     // Given
     const lab = await createLab();
     labs.push(lab);
@@ -162,7 +162,7 @@ describe("proteção do slot real", () => {
     expect(capture.exitCode).toBe(2);
   });
 
-  it("dado --live, terminal e a palavra certa, quando troca, então segue para a troca (aqui com cofre de laboratório injetado)", async () => {
+  it("given --live, a terminal and the right word, when swapping, then it proceeds to the swap (here with an injected lab vault)", async () => {
     // Given
     const lab = await createLab();
     labs.push(lab);
@@ -177,11 +177,11 @@ describe("proteção do slot real", () => {
       }),
       capture,
     );
-    // Then: chegou ao motor, que recusou por a conta não estar no cofre (não por falta de confirmação)
-    expect(capture.err.join(" ")).toMatch(/não está no cofre/);
+    // Then: it reached the engine, which refused because the account is not in the vault (not for lack of confirmation)
+    expect(capture.err.join(" ")).toMatch(/is not in the vault/);
   });
 
-  it("dado --dry-run no backend real, quando simula, então não exige --live e não grava nada", async () => {
+  it("given --dry-run on the real backend, when simulating, then it does not require --live and writes nothing", async () => {
     // Given
     const lab = await createLab();
     labs.push(lab);
@@ -192,14 +192,14 @@ describe("proteção do slot real", () => {
       ["swap", "b", "--dry-run"],
       guardDeps(lab, {
         createSwapper: (config) => {
-          seen.push("criado");
+          seen.push("created");
           return new HotSwapper({ ...config, keychain: lab.keychain });
         },
       }),
       capture,
     );
     // Then
-    expect(seen).toEqual(["criado"]);
-    expect(capture.err.join(" ")).toMatch(/não está no cofre/);
+    expect(seen).toEqual(["created"]);
+    expect(capture.err.join(" ")).toMatch(/is not in the vault/);
   });
 });

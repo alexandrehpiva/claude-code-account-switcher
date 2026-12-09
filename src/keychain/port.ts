@@ -1,11 +1,11 @@
 import type { KeychainPort } from "../core/types.js";
 
 /**
- * Extensão local da porta de cofre (types.ts fica intacto): data da última modificação do item,
- * usada pela troca para recusar mexer no slot enquanto um processo do Claude Code o está escrevendo.
+ * Local extension of the vault port (types.ts stays untouched): the item's last modification time,
+ * used by swap to refuse touching the slot while a Claude Code process is writing to it.
  */
 export interface KeychainWithModificationTime extends KeychainPort {
-  /** undefined = item inexistente ou data não obtida. */
+  /** undefined = item does not exist or the time could not be obtained. */
   modifiedAt(service: string, account: string): Promise<Date | undefined>;
 }
 

@@ -1,17 +1,17 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-/** Variáveis de ambiente que redirecionam o estado para laboratório. Nenhum outro acesso a process.env fora daqui. */
+/** Environment variables that redirect state to a lab (sandbox) setup. No other code reads process.env directly. */
 export interface CcaEnv {
-  /** Pasta de estado do cca (registro, política, reservas, cofre-arquivo, diário). Padrão ~/.claude-accounts. */
+  /** cca state folder (registry, policy, reservations, file vault, journal). Defaults to ~/.claude-accounts. */
   CCA_HOME?: string;
-  /** "keychain" (real, /usr/bin/security) ou "file" (laboratório). Padrão: keychain. */
+  /** "keychain" (real, /usr/bin/security) or "file" (lab/sandbox). Defaults to "keychain". */
   CCA_KEYCHAIN_BACKEND?: string;
-  /** Pasta onde o backend "file" guarda os itens fictícios. Padrão <CCA_HOME>/lab-keychain. */
+  /** Folder where the "file" backend stores fake items. Defaults to <CCA_HOME>/lab-keychain. */
   CCA_LAB_KEYCHAIN_DIR?: string;
-  /** Pasta "home" usada para achar ~/.claude.json do slot padrão. Padrão: homedir(). */
+  /** "Home" folder used to locate the default slot's ~/.claude.json. Defaults to homedir(). */
   CCA_USER_HOME?: string;
-  /** Lista de pastas de executáveis (só leitura), para achar `wa` e `claude` ao agendar a troca automática. */
+  /** List of executable folders (read-only), used to find `wa` and `claude` when scheduling auto-swap. */
   PATH?: string;
 }
 
@@ -21,30 +21,30 @@ export interface CcaPaths {
   readonly registryFile: string;
   readonly policyFile: string;
   readonly reservationsFile: string;
-  /** Eventos das decisões automáticas (JSONL, sem segredo), para o assistente do WhatsApp ler. */
+  /** Automatic decision events (JSONL, no secrets), for an assistant to read. */
   readonly eventsFile: string;
-  /** Autorização e parâmetros da troca automática sem o dono presente (`cca auto enable`). */
+  /** Authorization and parameters for unattended auto-swap (`cca auto enable`). */
   readonly autoConfigFile: string;
-  /** Memória da troca automática: última troca, aviso já dado, falha já avisada. */
+  /** Auto-swap memory: last swap, notification already sent, failure already reported. */
   readonly autoStateFile: string;
-  /** Histórico curto de medições por conta (6 h, só ids e percentuais), para o ritmo de consumo da troca automática. */
+  /** Short per-account measurement history (6 h, ids and percentages only), used to estimate the consumption rate for auto-swap. */
   readonly usageHistoryFile: string;
-  /** Saída das execuções agendadas (stdout/stderr do launchd). */
+  /** Output of scheduled runs (launchd stdout/stderr). */
   readonly autoLogFile: string;
-  /** Agente de usuário do launchd que roda a troca automática. */
+  /** launchd user agent that runs auto-swap. */
   readonly launchAgentFile: string;
-  /** Estado do vigia: versões do Claude Code já verificadas, pausa, avisos e autocorreções já feitos. */
+  /** Guard state: Claude Code versions already checked, pause, notifications and self-repairs already done. */
   readonly guardStateFile: string;
-  /** Saída das execuções agendadas do vigia. */
+  /** Output of the guard's scheduled runs. */
   readonly guardLogFile: string;
-  /** Agente de usuário do launchd que roda o vigia. */
+  /** launchd user agent that runs the guard. */
   readonly guardLaunchAgentFile: string;
-  /** Pasta com o log de cada autocorreção (`heal-<versão>.log`). */
+  /** Folder with the log of each self-repair (`heal-<version>.log`). */
   readonly guardHealDir: string;
   readonly journalDir: string;
   readonly backupDir: string;
   readonly labKeychainDir: string;
-  /** ~/.claude.json do slot padrão (sem CLAUDE_CONFIG_DIR). */
+  /** ~/.claude.json of the default slot (no CLAUDE_CONFIG_DIR). */
   readonly defaultClaudeJson: string;
 }
 
@@ -78,7 +78,7 @@ export function keychainBackendName(env: CcaEnv = process.env as CcaEnv): "keych
   return env.CCA_KEYCHAIN_BACKEND === "file" ? "file" : "keychain";
 }
 
-/** Pastas do PATH, na ordem. */
+/** PATH folders, in order. */
 export function searchPathOf(env: CcaEnv = process.env as CcaEnv): readonly string[] {
   return (env.PATH ?? "").split(":").filter((entry) => entry !== "");
 }

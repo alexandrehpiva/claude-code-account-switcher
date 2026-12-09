@@ -12,24 +12,24 @@ afterEach(async () => {
 function account(lab: Lab, id: string): FictionalAccount {
   const found = lab.accounts[id];
   if (found === undefined) {
-    throw new Error("conta fictícia inexistente");
+    throw new Error("fictitious account does not exist");
   }
   return found;
 }
 
-describe("troca feita por fora do cca (Switch account da extensão)", () => {
-  it("dado troca do cca para B e depois o dono voltando para A pela extensão, quando o cca olha o slot, então ajusta o estado sem tocar no slot", async () => {
+describe("swap done outside cca (the extension's Switch account)", () => {
+  it("given a cca swap to B and then the user going back to A through the extension, when cca looks at the slot, then it adjusts the state without touching the slot", async () => {
     // Given
     const lab = await createLabWithAAndB();
     labs.push(lab);
     const swapper = lab.swapper({ recentWriteWindowMs: 0 });
     expect((await swapper.swap("b")).outcome).toBe(SwapOutcome.Committed);
-    await lab.seedSlot(account(lab, "a"), 7); // login novo de A feito pela extensão
+    await lab.seedSlot(account(lab, "a"), 7); // fresh login of A done by the extension
     const slotBefore = await lab.readSlotCredential();
     // When
     const notice = await swapper.syncWithSlot();
     // Then
-    expect(notice).toContain("trocada por fora do cca");
+    expect(notice).toContain("switched outside cca");
     const state = await swapper.loadState();
     expect(state.activeAccountId).toBe("a");
     expect(state.accounts.a?.state).toBe(VaultState.Active);
@@ -38,7 +38,7 @@ describe("troca feita por fora do cca (Switch account da extensão)", () => {
     expect(await swapper.syncWithSlot()).toBeNull();
   });
 
-  it("dado troca por fora para A, quando o cca troca para B, então devolve ao cofre de A o login novo da extensão e B entra", async () => {
+  it("given an outside switch to A, when cca swaps to B, then A's new extension login is returned to the vault and B goes in", async () => {
     // Given
     const lab = await createLabWithAAndB();
     labs.push(lab);
@@ -49,7 +49,7 @@ describe("troca feita por fora do cca (Switch account da extensão)", () => {
     const report = await swapper.swap("b");
     // Then
     expect(report.outcome).toBe(SwapOutcome.Committed);
-    expect(report.messages[0]).toContain("trocada por fora do cca");
+    expect(report.messages[0]).toContain("switched outside cca");
     expect(await lab.readSlotCredential()).toBe(account(lab, "b").credential(1));
     const state = await swapper.loadState();
     expect(state.activeAccountId).toBe("b");

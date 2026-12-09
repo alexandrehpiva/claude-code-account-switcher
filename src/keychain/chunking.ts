@@ -1,9 +1,9 @@
 import { KeychainError } from "./errors.js";
 
 /**
- * O `security -i` lê uma linha por comando e corta linhas acima de ~4 KB (observado em 08/12/2026: um item
- * gravado com 3 000 bytes voltou truncado). Os itens do próprio cca são partidos em pedaços que cabem nessa linha:
- * o principal e as partes `<serviço>-part-1`, `-part-2`... Os pedaços respeitam fronteira de caractere.
+ * `security -i` reads one line per command and truncates lines above ~4 KB (an item written with 3,000 bytes
+ * came back truncated). cca's own items are therefore split into pieces that fit on that line: the main item
+ * and the parts `<service>-part-1`, `-part-2`... Pieces respect character boundaries.
  */
 export const MAX_CHUNK_BYTES = 1800;
 export const PART_SUFFIX = "-part-";
@@ -16,7 +16,7 @@ export function partName(service: string, index: number): string {
 
 export function splitSecret(secret: string): string[] {
   if (Buffer.byteLength(secret, "utf8") > MAX_SECRET_BYTES) {
-    throw new KeychainError("segredo maior que o suportado pelo cofre");
+    throw new KeychainError("secret larger than the vault supports");
   }
   const chunks: string[] = [];
   let current = "";

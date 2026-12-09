@@ -7,8 +7,8 @@ const FILE_MODE = 0o600;
 const DIRECTORY_MODE = 0o700;
 
 /**
- * Backend de laboratório: um arquivo 0600 por item em `CCA_LAB_KEYCHAIN_DIR`. Só para contas fictícias.
- * O nome do arquivo é um hash de (serviço, conta); o conteúdo é o segredo fictício em texto.
+ * Lab (sandbox) backend: one 0600 file per item in `CCA_LAB_KEYCHAIN_DIR`. For fake accounts only.
+ * The file name is a hash of (service, account); the content is the fake secret in plain text.
  */
 export class FileKeychain implements KeychainWithModificationTime {
   private counter = 0;

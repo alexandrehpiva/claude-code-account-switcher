@@ -22,7 +22,7 @@ async function tempFile(content?: string): Promise<string> {
 }
 
 describe("replaceOauthAccount", () => {
-  it("dado arquivo com várias chaves e indentação de 4 espaços, quando troca só oauthAccount, então o resto e a indentação ficam", async () => {
+  it("given a file with several keys and 4-space indentation, when replacing only oauthAccount, then the rest and the indentation stay", async () => {
     // Given
     const file = await tempFile(
       `${JSON.stringify({ x: 1, oauthAccount: { accountUuid: "old" }, y: [1, 2] }, null, 4)}\n`,
@@ -37,7 +37,7 @@ describe("replaceOauthAccount", () => {
     expect(text.endsWith("\n")).toBe(true);
   });
 
-  it("dado arquivo em linha única sem quebra final, quando troca, então continua em linha única", async () => {
+  it("given a single-line file with no trailing newline, when replacing, then it stays single-line", async () => {
     // Given
     const file = await tempFile(JSON.stringify({ a: 1 }));
     // When
@@ -46,7 +46,7 @@ describe("replaceOauthAccount", () => {
     expect(await readFile(file, "utf8")).toBe('{"a":1,"oauthAccount":{"accountUuid":"n"}}');
   });
 
-  it("dado arquivo inexistente, quando grava, então cria com modo 0600 e, ao remover a chave, apaga o arquivo vazio", async () => {
+  it("given a missing file, when writing, then it creates it with mode 0600 and, when the key is removed, deletes the empty file", async () => {
     // Given
     const file = await tempFile();
     // When
@@ -61,11 +61,11 @@ describe("replaceOauthAccount", () => {
     expect((await readOauthAccount(file)).exists).toBe(false);
   });
 
-  it("dado JSON inválido, quando grava, então lança erro e o arquivo fica intacto", async () => {
+  it("given invalid JSON, when writing, then it throws and the file stays intact", async () => {
     // Given
-    const file = await tempFile("{ quebrado");
+    const file = await tempFile("{ broken");
     // When / Then
-    await expect(replaceOauthAccount(file, { accountUuid: "n" })).rejects.toThrow(/JSON válido/);
-    expect(await readFile(file, "utf8")).toBe("{ quebrado");
+    await expect(replaceOauthAccount(file, { accountUuid: "n" })).rejects.toThrow(/valid JSON/);
+    expect(await readFile(file, "utf8")).toBe("{ broken");
   });
 });

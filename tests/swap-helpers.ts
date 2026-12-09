@@ -8,9 +8,9 @@ import { SLOT_SERVICE } from "../src/swap/constants.js";
 import { folderCredentialService, type OAuthAccount } from "../src/swap/identity.js";
 import { HotSwapper, type SwapConfig, type SwapHooks } from "../src/swap/swapper.js";
 
-export const KEYCHAIN_ACCOUNT = "usuario-ficticio";
+export const KEYCHAIN_ACCOUNT = "fictitious-user";
 
-/** Laboratório: importar de pasta com dono compartilhado aceito de propósito. */
+/** Lab: importing from a folder with a shared holder, accepted on purpose. */
 export const SHARED = { allowSharedOwner: true } as const;
 
 export class MutableClock implements ClockPort {
@@ -30,7 +30,7 @@ export interface FictionalAccount {
   readonly tag: string;
   readonly oauthAccount: OAuthAccount;
   credential(generation: number): string;
-  /** Tudo que é segredo ou identidade desta conta fictícia (varredura de vazamento). */
+  /** Every secret or identity value of this fictitious account (for leak scanning). */
   secrets(generation: number): string[];
 }
 
@@ -38,18 +38,18 @@ export function fictionalAccount(tag: string): FictionalAccount {
   const padded = tag.padEnd(12, "0").slice(0, 12);
   const oauthAccount: OAuthAccount = {
     accountUuid: `0000aaaa-0000-4000-8000-${padded}`,
-    emailAddress: `ficticio-${tag}@example.invalid`,
+    emailAddress: `fictitious-${tag}@example.invalid`,
     organizationUuid: `0000bbbb-0000-4000-8000-${padded}`,
-    organizationName: `Org Ficticia ${tag}`,
+    organizationName: `Fictitious Org ${tag}`,
     organizationType: "claude_team",
-    displayName: `Nome Ficticio ${tag}`,
+    displayName: `Fictitious Name ${tag}`,
     hasExtraUsageEnabled: true,
   };
   const credential = (generation: number): string =>
     JSON.stringify({
       claudeAiOauth: {
-        accessToken: `FICT-ACESSO-${tag}-${generation}`,
-        refreshToken: `FICT-RENOVACAO-${tag}-${generation}`,
+        accessToken: `FICT-ACCESS-${tag}-${generation}`,
+        refreshToken: `FICT-REFRESH-${tag}-${generation}`,
         expiresAt: 4102444800000,
         scopes: ["user:inference"],
         subscriptionType: "pro",
@@ -60,8 +60,8 @@ export function fictionalAccount(tag: string): FictionalAccount {
     oauthAccount,
     credential,
     secrets: (generation) => [
-      `FICT-ACESSO-${tag}-${generation}`,
-      `FICT-RENOVACAO-${tag}-${generation}`,
+      `FICT-ACCESS-${tag}-${generation}`,
+      `FICT-REFRESH-${tag}-${generation}`,
       String(oauthAccount.emailAddress),
       String(oauthAccount.accountUuid),
       String(oauthAccount.organizationUuid),
@@ -80,11 +80,11 @@ export interface Lab {
   config(overrides?: Partial<SwapConfig>): SwapConfig;
   readSlotCredential(): Promise<string | undefined>;
   readSlotJson(): Promise<string | undefined>;
-  /** Escreve o slot como o Claude Code faria: credencial no item e identidade + caches no .claude.json. */
+  /** Writes the slot as Claude Code would: credential in the item and identity + caches in .claude.json. */
   seedSlot(account: FictionalAccount, generation: number): Promise<void>;
-  /** Simula o CLI renovando o token da conta que está no slot (só a credencial muda). */
+  /** Simulates the CLI refreshing the token of the account in the slot (only the credential changes). */
   renewSlot(account: FictionalAccount, generation: number): Promise<void>;
-  /** Cria uma pasta de conta (como as do assistente) e devolve o caminho. */
+  /** Creates an account folder (like an assistant's) and returns its path. */
   seedFolder(account: FictionalAccount, generation: number): Promise<string>;
   cleanup(): Promise<void>;
 }
@@ -92,7 +92,7 @@ export interface Lab {
 export const SLOT_JSON_OTHER_KEYS = {
   numStartups: 42,
   cachedFeatureFlags: { alpha: true, beta: [1, 2, 3] },
-  projects: { "/projeto/ficticio": { allowedTools: [] } },
+  projects: { "/fictitious/project": { allowedTools: [] } },
 };
 
 export async function createLab(): Promise<Lab> {
@@ -146,7 +146,7 @@ export async function createLab(): Promise<Lab> {
       await keychain.write(SLOT_SERVICE, KEYCHAIN_ACCOUNT, account.credential(generation));
     },
     seedFolder: async (account, generation) => {
-      const folder = join(root, `pasta-${account.tag}`);
+      const folder = join(root, `folder-${account.tag}`);
       await mkdir(folder, { recursive: true });
       await writeFile(
         join(folder, ".claude.json"),
@@ -164,7 +164,7 @@ export async function createLab(): Promise<Lab> {
   return lab;
 }
 
-/** Laboratório com A ativa no slot (importada do slot) e B guardada no cofre (importada de pasta). */
+/** Lab with A active in the slot (imported from the slot) and B parked in the vault (imported from a folder). */
 export async function createLabWithAAndB(): Promise<Lab> {
   const lab = await createLab();
   await lab.seedSlot(lab.accounts.a as FictionalAccount, 1);
@@ -175,7 +175,7 @@ export async function createLabWithAAndB(): Promise<Lab> {
   return lab;
 }
 
-/** Lista todos os arquivos (caminho relativo) sob uma pasta, recursivamente. */
+/** Lists all files (relative path) under a folder, recursively. */
 export async function listFiles(directory: string): Promise<string[]> {
   const result: string[] = [];
   async function walk(current: string, prefix: string): Promise<void> {
@@ -199,7 +199,7 @@ export async function listFiles(directory: string): Promise<string[]> {
   return result;
 }
 
-/** Foto do conteúdo de uma pasta (caminho -> texto), para provar que nada mudou. */
+/** Snapshot of a folder's content (path -> text), to prove nothing changed. */
 export async function snapshotTree(directory: string): Promise<Record<string, string>> {
   const files = await listFiles(directory);
   const entries: Record<string, string> = {};
@@ -209,11 +209,11 @@ export async function snapshotTree(directory: string): Promise<Record<string, st
   return entries;
 }
 
-/** Envolve um cofre para injetar falhas em escritas. */
+/** Wraps a vault to inject write failures. */
 export class FaultyKeychain implements KeychainPort {
   failWritesTo: ((service: string) => boolean) | null = null;
   corruptWritesTo: ((service: string) => boolean) | null = null;
-  errorMessage = "falha injetada no cofre";
+  errorMessage = "injected vault failure";
 
   constructor(private readonly inner: FileKeychain) {}
 

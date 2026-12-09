@@ -7,16 +7,16 @@ export interface ProcessResult {
 }
 
 export interface ProcessRunOptions {
-  /** Texto enviado ao stdin do processo. É por aqui que o segredo viaja, nunca por argv. */
+  /** Text sent to the process's stdin. This is how the secret travels, never through argv. */
   readonly input?: string;
 }
 
-/** Porta de execução de processo. Injetável para provar nos testes o que vai em argv e em stdin. */
+/** Process execution port. Injectable so tests can prove what goes in argv and in stdin. */
 export interface ProcessRunner {
   run(file: string, args: readonly string[], options?: ProcessRunOptions): Promise<ProcessResult>;
 }
 
-/** Implementação real: spawn sem shell. */
+/** Real implementation: spawn without a shell. */
 export const nodeProcessRunner: ProcessRunner = {
   run(file, args, options) {
     return new Promise((resolve, reject) => {

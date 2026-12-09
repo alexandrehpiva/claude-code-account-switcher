@@ -10,7 +10,7 @@ export interface KeychainSelection {
   readonly keychain: KeychainWithModificationTime;
 }
 
-/** Escolhe o backend pelas variáveis do cca (CCA_KEYCHAIN_BACKEND). O padrão é o Keychain real. */
+/** Picks the backend from cca's environment variables (CCA_KEYCHAIN_BACKEND). Defaults to the real Keychain. */
 export function createKeychain(env?: CcaEnv): KeychainSelection {
   const backend = keychainBackendName(env);
   if (backend === "file") {

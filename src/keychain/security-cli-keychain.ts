@@ -4,29 +4,29 @@ import type { KeychainWithModificationTime } from "./port.js";
 import { nodeProcessRunner, type ProcessRunner } from "./process-runner.js";
 
 export const SECURITY_BINARY = "/usr/bin/security";
-/** Código de saída do `security` quando o item não existe (errSecItemNotFound). */
+/** Exit code of `security` when the item does not exist (errSecItemNotFound). */
 const EXIT_ITEM_NOT_FOUND = 44;
 const MODIFICATION_ATTRIBUTE = '"mdat"<timedate>=';
-/** Maior linha que o `security -i` aceita com folga (o corte observado fica perto de 4 KB). */
+/** Longest line `security -i` accepts with some margin (the observed cutoff is near 4 KB). */
 export const SECURITY_STDIN_LINE_LIMIT = 3900;
-/** Prefixos dos itens do próprio cca: guardados em partes. Qualquer outro serviço (o slot do Claude Code) é item único. */
+/** Prefixes of cca's own items, which are stored in parts. Any other service (the Claude Code slot) is a single item. */
 export const OWN_SERVICE_PREFIXES = ["claude-accounts.", "cca-contract-test-"] as const;
-/** Transbordo do Claude Code: formato próprio dele (seções), que o cca não sabe reproduzir. */
+/** Claude Code's overflow format (its own sectioned layout), which cca cannot reproduce. */
 export const CLAUDE_OVERFLOW_SUFFIX = "-overflow-a";
 
 export function isOwnService(service: string): boolean {
   return OWN_SERVICE_PREFIXES.some((prefix) => service.startsWith(prefix));
 }
 
-/** Nomes que vão entre aspas no stdin do `security -i` não podem carregar aspas, barra ou controle. */
+/** Names placed between quotes on the `security -i` stdin must not contain quotes, backslashes or control characters. */
 function assertSafeName(label: string, value: string): void {
   if (value.length === 0) {
-    throw new KeychainError(`${label} vazio`);
+    throw new KeychainError(`${label} is empty`);
   }
   for (const character of value) {
     const code = character.codePointAt(0) ?? 0;
     if (character === '"' || character === "\\" || code < 0x20 || code === 0x7f) {
-      throw new KeychainError(`${label} com caractere não permitido`);
+      throw new KeychainError(`${label} contains a disallowed character`);
     }
   }
 }
@@ -40,12 +40,12 @@ function toHex(text: string): string {
 }
 
 /**
- * Backend real: `/usr/bin/security`. Regras:
- * - itens do cca: escrita só por `security -i` lendo o comando pelo stdin, em partes (o segredo nunca vai em argv);
- * - item do slot do Claude Code: um item só; acima do limite de linha do `security -i`, argv como o próprio Claude Code;
- * - leitura por `find-generic-password -w`; existência e remoção só com nomes em argv;
- * - mensagens de erro nunca incluem o valor lido ou escrito.
- * O código real nunca é exercitado em teste automático contra itens do Claude Code (ver SPEC, regras 3 e 4).
+ * Real backend: `/usr/bin/security`. Rules:
+ * - cca items: written only through `security -i` reading the command from stdin, in parts (the secret never goes in argv);
+ * - Claude Code slot item: a single item; above the `security -i` line limit, argv is used, as Claude Code itself does;
+ * - reads use `find-generic-password -w`; existence checks and removal use only names in argv;
+ * - error messages never include the value read or written.
+ * Automated tests never exercise the real code against Claude Code items.
  */
 export class SecurityCliKeychain implements KeychainWithModificationTime {
   constructor(private readonly runner: ProcessRunner = nodeProcessRunner) {}
@@ -71,18 +71,18 @@ export class SecurityCliKeychain implements KeychainWithModificationTime {
   }
 
   async write(service: string, account: string, secret: string): Promise<void> {
-    assertSafeName("serviço", service);
-    assertSafeName("conta", account);
+    assertSafeName("service", service);
+    assertSafeName("account", account);
     if (isOwnService(service)) {
       await this.writeParts(service, account, secret);
     } else {
       await this.refuseClaudeOverflow(service, account);
       await this.writeSingleItem(service, account, secret);
     }
-    // O `security -i` pode devolver código 0 mesmo com erro de comando: a releitura é a prova.
+    // `security -i` can return exit code 0 even when a command failed: reading the item back is the proof.
     const stored = await this.read(service, account);
     if (stored !== secret) {
-      throw new KeychainError(`releitura do item ${service} não confere com o que foi gravado`);
+      throw new KeychainError(`readback of item ${service} does not match what was written`);
     }
   }
 
@@ -97,13 +97,13 @@ export class SecurityCliKeychain implements KeychainWithModificationTime {
     }
   }
 
-  /** Itens do cca: base64 em partes pequenas, sempre por `security -i` (o segredo nunca vai em argv). */
+  /** cca items: base64 in small parts, always through `security -i` (the secret never goes in argv). */
   private async writeParts(service: string, account: string, secret: string): Promise<void> {
-    // Base64: o `find-generic-password -w` devolve em hexadecimal qualquer valor com byte fora do ASCII imprimível
-    // (observado em 08/12/2026 com "é"); guardando só ASCII, a leitura volta sempre igual.
+    // Base64: `find-generic-password -w` returns hexadecimal for any value with a byte outside printable ASCII
+    // (observed with a non-ASCII character such as an e-acute); storing ASCII only makes the read come back identical.
     const chunks = splitSecret(Buffer.from(secret, "utf8").toString("base64"));
     const targets = chunks.map((chunk, index) => ({ name: partName(service, index), chunk }));
-    // O item principal vai por último: quem lê vê as partes novas antes do cabeçalho novo.
+    // The main item goes last: a reader sees the new parts before the new header.
     for (const target of [...targets.slice(1), ...targets.slice(0, 1)]) {
       await this.addViaStdin(target.name, account, target.chunk);
     }
@@ -115,10 +115,10 @@ export class SecurityCliKeychain implements KeychainWithModificationTime {
   }
 
   /**
-   * Item do Claude Code (slot): um item só, no formato que ele lê. Cabe na linha do `security -i`: vai pelo stdin.
-   * Não cabe: vai em argv, exatamente como o próprio Claude Code faz nesse caso ("the credentials exceed the
-   * security -i stdin limit; using argv", visto no binário 2.1.337). O argv fica visível a processos do mesmo
-   * usuário enquanto o `security` roda (milissegundos); é a mesma exposição que o Claude Code já tem.
+   * Claude Code (slot) item: a single item, in the format Claude Code reads. If it fits on the `security -i` line,
+   * it goes through stdin. If it does not, it goes in argv, exactly as Claude Code itself does in that case ("the
+   * credentials exceed the security -i stdin limit; using argv", seen in Claude Code 2.1.337). argv is visible to
+   * processes of the same user while `security` runs (milliseconds); this is the same exposure Claude Code already has.
    */
   private async writeSingleItem(service: string, account: string, secret: string): Promise<void> {
     const hex = toHex(secret);
@@ -137,32 +137,32 @@ export class SecurityCliKeychain implements KeychainWithModificationTime {
       hex,
     ]);
     if (result.exitCode !== 0) {
-      throw new KeychainError(`falha ao gravar item ${service} no cofre (código ${result.exitCode})`);
+      throw new KeychainError(`failed to write item ${service} to the vault (code ${result.exitCode})`);
     }
   }
 
   private async addViaStdin(service: string, account: string, chunk: string): Promise<void> {
     const line = stdinLine(account, service, toHex(chunk));
     if (line.length > SECURITY_STDIN_LINE_LIMIT) {
-      throw new KeychainError(`pedaço grande demais para o security -i no item ${service}`);
+      throw new KeychainError(`chunk too large for security -i on item ${service}`);
     }
     const result = await this.runner.run(SECURITY_BINARY, ["-i"], { input: line });
     if (result.exitCode !== 0) {
-      throw new KeychainError(`falha ao gravar item ${service} no cofre (código ${result.exitCode})`);
+      throw new KeychainError(`failed to write item ${service} to the vault (code ${result.exitCode})`);
     }
   }
 
   private async refuseClaudeOverflow(service: string, account: string): Promise<void> {
     if (await this.exists(service + CLAUDE_OVERFLOW_SUFFIX, account)) {
       throw new KeychainError(
-        `o item ${service} usa o transbordo do Claude Code, que o cca não sabe ler nem gravar; nada foi alterado`,
+        `item ${service} uses Claude Code's overflow format, which cca cannot read or write; nothing was changed`,
       );
     }
   }
 
   async exists(service: string, account: string): Promise<boolean> {
-    assertSafeName("serviço", service);
-    assertSafeName("conta", account);
+    assertSafeName("service", service);
+    assertSafeName("account", account);
     const result = await this.runner.run(SECURITY_BINARY, [
       "find-generic-password",
       "-a",
@@ -176,13 +176,13 @@ export class SecurityCliKeychain implements KeychainWithModificationTime {
     if (result.exitCode === EXIT_ITEM_NOT_FOUND) {
       return false;
     }
-    throw new KeychainError(`falha ao consultar item ${service} no cofre (código ${result.exitCode})`);
+    throw new KeychainError(`failed to query item ${service} in the vault (code ${result.exitCode})`);
   }
 
-  /** Data de modificação do item, lida dos atributos (sem `-w`, sem `-g`: o segredo não é pedido). */
+  /** Item modification time, read from the attributes (no `-w`, no `-g`: the secret is not requested). */
   async modifiedAt(service: string, account: string): Promise<Date | undefined> {
-    assertSafeName("serviço", service);
-    assertSafeName("conta", account);
+    assertSafeName("service", service);
+    assertSafeName("account", account);
     const result = await this.runner.run(SECURITY_BINARY, [
       "find-generic-password",
       "-a",
@@ -197,8 +197,8 @@ export class SecurityCliKeychain implements KeychainWithModificationTime {
   }
 
   private async readSingle(service: string, account: string): Promise<string | undefined> {
-    assertSafeName("serviço", service);
-    assertSafeName("conta", account);
+    assertSafeName("service", service);
+    assertSafeName("account", account);
     const result = await this.runner.run(SECURITY_BINARY, [
       "find-generic-password",
       "-a",
@@ -211,15 +211,15 @@ export class SecurityCliKeychain implements KeychainWithModificationTime {
       return undefined;
     }
     if (result.exitCode !== 0) {
-      throw new KeychainError(`falha ao ler item ${service} do cofre (código ${result.exitCode})`);
+      throw new KeychainError(`failed to read item ${service} from the vault (code ${result.exitCode})`);
     }
     return result.stdout.endsWith("\n") ? result.stdout.slice(0, -1) : result.stdout;
   }
 
-  /** true = apagou; false = não existia. */
+  /** true = deleted; false = did not exist. */
   private async deleteSingle(service: string, account: string): Promise<boolean> {
-    assertSafeName("serviço", service);
-    assertSafeName("conta", account);
+    assertSafeName("service", service);
+    assertSafeName("account", account);
     const result = await this.runner.run(SECURITY_BINARY, [
       "delete-generic-password",
       "-a",
@@ -231,13 +231,13 @@ export class SecurityCliKeychain implements KeychainWithModificationTime {
       return false;
     }
     if (result.exitCode !== 0) {
-      throw new KeychainError(`falha ao remover item ${service} do cofre (código ${result.exitCode})`);
+      throw new KeychainError(`failed to remove item ${service} from the vault (code ${result.exitCode})`);
     }
     return true;
   }
 }
 
-/** Lê `"mdat"<timedate>=0x... "YYYYMMDDHHMMSSZ\000"` da saída de atributos. Formato não conferido no Keychain real. */
+/** Parses `"mdat"<timedate>=0x... "YYYYMMDDHHMMSSZ\000"` from the attributes output. Format not verified against the real Keychain. */
 export function parseModificationDate(attributes: string): Date | undefined {
   const start = attributes.indexOf(MODIFICATION_ATTRIBUTE);
   if (start < 0) {

@@ -38,11 +38,11 @@ const journalSchema = z.object({
     SwapOutcome.Noop,
     SwapOutcome.Restored,
   ]),
-  /** Motivo em português, já sem segredo. */
+  /** Reason in plain English, already free of secrets. */
   reason: z.string().nullable(),
   failedStep: z.string().nullable(),
   steps: z.array(stepEntrySchema),
-  /** Nome do item de backup no cofre (nunca o conteúdo). */
+  /** Name of the backup item in the vault (never its content). */
   backupService: z.string().nullable(),
   undoOf: z.string().nullable(),
   undoneBy: z.string().nullable(),
@@ -62,7 +62,7 @@ function compactStamp(date: Date): string {
   return date.toISOString().replaceAll("-", "").replaceAll(":", "");
 }
 
-/** Diário da troca em `CCA_HOME/journal/<timestamp>-<seq>.json`: gravado antes e depois de cada passo, sem segredo. */
+/** Swap journal at `CCA_HOME/journal/<timestamp>-<seq>.json`: written before and after each step, with no secrets. */
 export class JournalStore {
   constructor(
     private readonly directory: string,
@@ -138,7 +138,7 @@ export class JournalStore {
     }
   }
 
-  /** Mais antigos primeiro. */
+  /** Oldest first. */
   async list(): Promise<JournalRecord[]> {
     let names: string[];
     try {

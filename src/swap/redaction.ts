@@ -1,9 +1,9 @@
 import { isRecord, type OAuthAccount } from "./identity.js";
 
-const MASK = "[oculto]";
+const MASK = "[redacted]";
 const MINIMUM_SECRET_LENGTH = 4;
 
-/** Valores que nunca podem aparecer em diário, mensagem ou saída: tudo que for segredo ou identidade. */
+/** Values that must never appear in the journal, a message or output: every secret or identity value. */
 export function collectSecrets(credential: string, oauthAccount: OAuthAccount | undefined): string[] {
   const secrets = new Set<string>([credential]);
   try {
@@ -17,7 +17,7 @@ export function collectSecrets(credential: string, oauthAccount: OAuthAccount | 
       }
     }
   } catch {
-    // credencial que não é JSON: o texto inteiro já está na lista
+    // credential that is not JSON: the whole text is already in the list
   }
   if (oauthAccount !== undefined) {
     for (const key of ["emailAddress", "accountUuid", "organizationUuid", "displayName", "fullName"]) {

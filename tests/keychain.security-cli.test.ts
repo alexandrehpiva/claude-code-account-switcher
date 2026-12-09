@@ -9,15 +9,15 @@ import {
 } from "../src/keychain/security-cli-keychain.js";
 import { FakeSecurityRunner } from "./keychain-fake-security.js";
 
-const ACCOUNT = "usuario-mac";
-const SERVICE = "claude-accounts.conta-x";
+const ACCOUNT = "mac-user";
+const SERVICE = "claude-accounts.account-x";
 const SLOT = "Claude Code-credentials";
 const SECRET = JSON.stringify({
-  claudeAiOauth: { accessToken: "SEGREDO-FICTICIO-ACESSO", refreshToken: "SEGREDO-FICTICIO-RENOVACAO" },
+  claudeAiOauth: { accessToken: "FAKE-SECRET-ACCESS", refreshToken: "FAKE-SECRET-REFRESH" },
 });
 
-describe("SecurityCliKeychain: o segredo nunca vai em argv", () => {
-  it("dado escrita de segredo, quando grava, então nenhum argv contém o segredo nem o hex dele, e a escrita usa security -i com stdin", async () => {
+describe("SecurityCliKeychain: the secret never goes in argv", () => {
+  it("given a secret write, when writing, then no argv contains the secret or its hex, and the write uses security -i with stdin", async () => {
     // Given
     const runner = new FakeSecurityRunner();
     const keychain = new SecurityCliKeychain(runner);
@@ -32,7 +32,7 @@ describe("SecurityCliKeychain: o segredo nunca vai em argv", () => {
     for (const call of runner.calls) {
       expect(call.file).toBe("/usr/bin/security");
       const joined = call.args.join(" ");
-      expect(joined).not.toContain("SEGREDO-FICTICIO");
+      expect(joined).not.toContain("FAKE-SECRET");
       expect(joined).not.toContain(secretHex);
     }
     const writes = runner.calls.filter((call) => call.args[0] === "-i");
@@ -41,42 +41,42 @@ describe("SecurityCliKeychain: o segredo nunca vai em argv", () => {
     expect(writes[0]?.input).toContain("add-generic-password -U");
     const storedHex = Buffer.from(Buffer.from(SECRET, "utf8").toString("base64"), "utf8").toString("hex");
     expect(writes[0]?.input).toContain(storedHex);
-    expect(writes[0]?.input).not.toContain("SEGREDO-FICTICIO");
+    expect(writes[0]?.input).not.toContain("FAKE-SECRET");
   });
 
-  it("dado segredo do cofre do cca de ~28 KB, quando grava, então parte em itens -part-N pelo stdin, sem segredo em argv", async () => {
+  it("given a ~28 KB secret in cca's vault, when writing, then it is split into -part-N items through stdin, with no secret in argv", async () => {
     // Given
     const runner = new FakeSecurityRunner();
     const keychain = new SecurityCliKeychain(runner);
-    const large = `SEGREDO-FICTICIO-${"y".repeat(28_000)}`;
+    const large = `FAKE-SECRET-${"y".repeat(28_000)}`;
     // When
     await keychain.write(SERVICE, ACCOUNT, large);
     // Then
     expect(runner.items.has(`${SERVICE}-part-1\u0000${ACCOUNT}`)).toBe(true);
     expect(runner.items.has(`${SERVICE}-part-15\u0000${ACCOUNT}`)).toBe(true);
     for (const call of runner.calls) {
-      expect(call.args.join(" ")).not.toContain("SEGREDO-FICTICIO");
-      expect(call.args.join(" ")).not.toContain(Buffer.from("SEGREDO-FICTICIO").toString("hex"));
+      expect(call.args.join(" ")).not.toContain("FAKE-SECRET");
+      expect(call.args.join(" ")).not.toContain(Buffer.from("FAKE-SECRET").toString("hex"));
       expect((call.input ?? "").length).toBeLessThanOrEqual(SECURITY_STDIN_LINE_LIMIT);
     }
     expect(await keychain.read(SERVICE, ACCOUNT)).toBe(large);
   });
 
-  it("dado segredo do cca que encolhe, quando regrava, então apaga as partes que sobraram", async () => {
+  it("given a cca secret that shrinks, when rewriting, then it deletes the leftover parts", async () => {
     // Given
     const runner = new FakeSecurityRunner();
     const keychain = new SecurityCliKeychain(runner);
     await keychain.write(SERVICE, ACCOUNT, "x".repeat(MAX_CHUNK_BYTES * 5));
     // When
-    await keychain.write(SERVICE, ACCOUNT, "curto");
+    await keychain.write(SERVICE, ACCOUNT, "short");
     // Then
     expect(runner.items.has(`${SERVICE}-part-1\u0000${ACCOUNT}`)).toBe(false);
-    expect(await keychain.read(SERVICE, ACCOUNT)).toBe("curto");
+    expect(await keychain.read(SERVICE, ACCOUNT)).toBe("short");
     await keychain.delete(SERVICE, ACCOUNT);
     expect(runner.items.size).toBe(0);
   });
 
-  it("dado credencial pequena no slot do Claude Code, quando grava, então usa um item só pelo stdin", async () => {
+  it("given a small credential in the Claude Code slot, when writing, then it uses a single item through stdin", async () => {
     // Given
     const runner = new FakeSecurityRunner();
     const keychain = new SecurityCliKeychain(runner);
@@ -87,11 +87,11 @@ describe("SecurityCliKeychain: o segredo nunca vai em argv", () => {
     expect(runner.calls.some((call) => call.args[0] === "add-generic-password")).toBe(false);
   });
 
-  it("dado credencial de ~28 KB no slot do Claude Code, quando grava, então um item só, por argv como o próprio Claude Code", async () => {
+  it("given a ~28 KB credential in the Claude Code slot, when writing, then it is a single item, through argv like Claude Code itself", async () => {
     // Given
     const runner = new FakeSecurityRunner();
     const keychain = new SecurityCliKeychain(runner);
-    const large = `SEGREDO-FICTICIO-${"y".repeat(28_000)}`;
+    const large = `FAKE-SECRET-${"y".repeat(28_000)}`;
     // When
     await keychain.write(SLOT, ACCOUNT, large);
     // Then
@@ -100,37 +100,37 @@ describe("SecurityCliKeychain: o segredo nunca vai em argv", () => {
     const argvWrites = runner.calls.filter((call) => call.args[0] === "add-generic-password");
     expect(argvWrites).toHaveLength(1);
     expect(argvWrites[0]?.args).toContain("-X");
-    expect(argvWrites[0]?.args.join(" ")).not.toContain("SEGREDO-FICTICIO");
+    expect(argvWrites[0]?.args.join(" ")).not.toContain("FAKE-SECRET");
   });
 
-  it("dado slot com transbordo do Claude Code, quando lê ou grava, então recusa sem alterar nada", async () => {
+  it("given a slot with Claude Code overflow, when reading or writing, then it refuses without changing anything", async () => {
     // Given
     const runner = new FakeSecurityRunner();
     const keychain = new SecurityCliKeychain(runner);
-    runner.items.set(`${SLOT}\u0000${ACCOUNT}`, "cabecalho");
-    runner.items.set(`${SLOT}-overflow-a\u0000${ACCOUNT}`, "secao");
+    runner.items.set(`${SLOT}\u0000${ACCOUNT}`, "header");
+    runner.items.set(`${SLOT}-overflow-a\u0000${ACCOUNT}`, "section");
     // When / Then
     await expect(keychain.read(SLOT, ACCOUNT)).rejects.toBeInstanceOf(KeychainError);
     await expect(keychain.write(SLOT, ACCOUNT, SECRET)).rejects.toBeInstanceOf(KeychainError);
-    expect(runner.items.get(`${SLOT}\u0000${ACCOUNT}`)).toBe("cabecalho");
+    expect(runner.items.get(`${SLOT}\u0000${ACCOUNT}`)).toBe("header");
   });
 
-  it("dado nome de serviço com aspas, quando grava, então recusa antes de montar o comando", async () => {
+  it("given a service name with quotes, when writing, then it refuses before building the command", async () => {
     // Given
     const runner = new FakeSecurityRunner();
     const keychain = new SecurityCliKeychain(runner);
     // When / Then
-    await expect(keychain.write('ruim" -s "x', ACCOUNT, SECRET)).rejects.toBeInstanceOf(KeychainError);
+    await expect(keychain.write('bad" -s "x', ACCOUNT, SECRET)).rejects.toBeInstanceOf(KeychainError);
     expect(runner.calls).toHaveLength(0);
   });
 });
 
-describe("SecurityCliKeychain: falhas não vazam o segredo", () => {
-  it("dado security que falha na escrita, quando grava, então o erro não contém o segredo", async () => {
+describe("SecurityCliKeychain: failures do not leak the secret", () => {
+  it("given a security that fails on write, when writing, then the error does not contain the secret", async () => {
     // Given
     const failing: ProcessRunner = {
       async run(): Promise<ProcessResult> {
-        return { exitCode: 1, stdout: "", stderr: `erro com ${SECRET}` };
+        return { exitCode: 1, stdout: "", stderr: `error with ${SECRET}` };
       },
     };
     const keychain = new SecurityCliKeychain(failing);
@@ -138,10 +138,10 @@ describe("SecurityCliKeychain: falhas não vazam o segredo", () => {
     const error = await keychain.write(SERVICE, ACCOUNT, SECRET).catch((caught: unknown) => caught);
     // Then
     expect(error).toBeInstanceOf(KeychainError);
-    expect(String((error as Error).message)).not.toContain("SEGREDO-FICTICIO");
+    expect(String((error as Error).message)).not.toContain("FAKE-SECRET");
   });
 
-  it("dado security que devolve 0 mas não grava, quando grava, então a releitura detecta e o erro não contém o segredo", async () => {
+  it("given a security that returns 0 but does not store, when writing, then the readback detects it and the error does not contain the secret", async () => {
     // Given
     const dropping: ProcessRunner = {
       async run(_file, args): Promise<ProcessResult> {
@@ -156,22 +156,22 @@ describe("SecurityCliKeychain: falhas não vazam o segredo", () => {
     const error = await keychain.write(SERVICE, ACCOUNT, SECRET).catch((caught: unknown) => caught);
     // Then
     expect(error).toBeInstanceOf(KeychainError);
-    expect(String((error as Error).message)).not.toContain("SEGREDO-FICTICIO");
+    expect(String((error as Error).message)).not.toContain("FAKE-SECRET");
   });
 
-  it("dado segredo acima do limite, quando divide, então recusa sem citar o valor", () => {
+  it("given a secret above the limit, when splitting, then it refuses without quoting the value", () => {
     // Given
-    const tooLarge = `SEGREDO-FICTICIO-${"z".repeat(MAX_SECRET_BYTES)}`;
+    const tooLarge = `FAKE-SECRET-${"z".repeat(MAX_SECRET_BYTES)}`;
     // When / Then
     expect(() => splitSecret(tooLarge)).toThrow(KeychainError);
     try {
       splitSecret(tooLarge);
     } catch (error) {
-      expect(String((error as Error).message)).not.toContain("SEGREDO-FICTICIO");
+      expect(String((error as Error).message)).not.toContain("FAKE-SECRET");
     }
   });
 
-  it("dado exit code inesperado na leitura, quando lê, então lança KeychainError só com o código", async () => {
+  it("given an unexpected exit code on read, when reading, then it throws a KeychainError with only the code", async () => {
     // Given
     const broken: ProcessRunner = {
       async run(): Promise<ProcessResult> {
@@ -188,25 +188,25 @@ describe("SecurityCliKeychain: falhas não vazam o segredo", () => {
   });
 });
 
-describe("data de modificação do item", () => {
-  it("dado atributos no formato do security, quando interpreta, então devolve a data UTC", () => {
+describe("item modification time", () => {
+  it("given attributes in the security format, when parsed, then it returns the UTC time", () => {
     // Given
     const attributes = '    "mdat"<timedate>=0x3230323631323037323334383030 5A00  "20261207234800Z\\000"\n';
     // When / Then
     expect(parseModificationDate(attributes)?.toISOString()).toBe("2026-12-07T23:48:00.000Z");
   });
 
-  it("dado saída sem o atributo ou malformada, quando interpreta, então undefined", () => {
-    expect(parseModificationDate("nada aqui")).toBeUndefined();
+  it("given output without the attribute or malformed, when parsed, then undefined", () => {
+    expect(parseModificationDate("nothing here")).toBeUndefined();
     expect(parseModificationDate('"mdat"<timedate>=0x00  "2026xx07234800Z"')).toBeUndefined();
   });
 
-  it("dado item gravado no emulador, quando pergunta modifiedAt, então devolve a data dos atributos", async () => {
+  it("given an item stored in the emulator, when asking modifiedAt, then it returns the time from the attributes", async () => {
     // Given
     const keychain = new SecurityCliKeychain(new FakeSecurityRunner());
     await keychain.write(SERVICE, ACCOUNT, "x");
     // When / Then
     expect((await keychain.modifiedAt(SERVICE, ACCOUNT))?.toISOString()).toBe("2026-12-07T23:48:00.000Z");
-    expect(await keychain.modifiedAt("inexistente", ACCOUNT)).toBeUndefined();
+    expect(await keychain.modifiedAt("missing", ACCOUNT)).toBeUndefined();
   });
 });

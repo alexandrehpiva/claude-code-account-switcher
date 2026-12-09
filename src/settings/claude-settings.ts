@@ -14,20 +14,20 @@ export function isObject(value: unknown): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** `~/.claude/settings.json` do usuário (o do slot padrão). */
+/** The user's `~/.claude/settings.json` (the default slot's). */
 export function claudeSettingsFile(paths: CcaPaths): string {
   return join(paths.userHome, ".claude", "settings.json");
 }
 
 /**
- * Trava única de todo ler-modificar-gravar do `settings.json` feito pelo cca (`cca use`): serializa as escritas
- * no mesmo bloco `env`. Fica na pasta do cca, nunca em `~/.claude`.
+ * Single lock for every read-modify-write of `settings.json` done by cca (`cca use`): it serializes writes
+ * to the same `env` block. It lives in cca's folder, never in `~/.claude`.
  */
 export function withSettingsLock<T>(paths: CcaPaths, work: () => Promise<T>): Promise<T> {
   return withFileLock(join(paths.home, "claude-settings"), work);
 }
 
-/** Lê o `settings.json`. Ausente = null. JSON inválido ou que não é objeto: recusa sem gravar. */
+/** Reads `settings.json`. Missing = null. Invalid JSON or a non-object: refuses without writing. */
 export async function readJsonObject(file: string): Promise<JsonObject | null> {
   let raw: string;
   try {
@@ -41,14 +41,15 @@ export async function readJsonObject(file: string): Promise<JsonObject | null> {
     parsed = JSON.parse(raw);
   } catch {
     throw new UserFacingError(
-      `O arquivo ${file} não é um JSON válido; não mexi nele. Corrija o arquivo e rode o comando de novo.`,
+      `The file ${file} is not valid JSON; I did not touch it. Fix the file and run the command again.`,
     );
   }
-  if (!isObject(parsed)) throw new UserFacingError(`O arquivo ${file} não é um objeto JSON; não mexi nele.`);
+  if (!isObject(parsed))
+    throw new UserFacingError(`The file ${file} is not a JSON object; I did not touch it.`);
   return parsed;
 }
 
-/** Grava por arquivo temporário + rename, mantendo o modo do arquivo original (ou 0600 se novo). */
+/** Writes via a temporary file + rename, keeping the original file's mode (or 0600 if new). */
 export async function writeJsonAtomic(file: string, value: JsonObject, mode: number): Promise<void> {
   await mkdir(dirname(file), { recursive: true });
   const temp = `${file}.cca-${process.pid}.tmp`;
@@ -65,7 +66,7 @@ export async function fileMode(file: string): Promise<number> {
   }
 }
 
-/** Cópia do `settings.json` em `<cca>/backups/claude-settings.json.<instante>` (0600). */
+/** Copy of `settings.json` at `<cca>/backups/claude-settings.json.<timestamp>` (0600). */
 export async function backupSettings(paths: CcaPaths, now: Date): Promise<string> {
   const dir = join(paths.home, "backups");
   await mkdir(dir, { recursive: true, mode: DIR_MODE });

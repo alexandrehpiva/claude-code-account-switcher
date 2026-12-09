@@ -10,11 +10,11 @@ import { folderCredentialService } from "./identity.js";
 import { collectSecrets, Redactor } from "./redaction.js";
 import { CREDENTIALS_FILE_NAME, type ImportResult, readCredentialsFile, type Vault } from "./vault.js";
 
-/** Subcomando de login do `claude` 2.1.332 (`claude auth login --help`). */
+/** Login subcommand of `claude` 2.1.332 (`claude auth login --help`). */
 export const LOGIN_ARGS = ["auth", "login"] as const;
 export const LOGIN_FOLDER_PREFIX = "login-";
 
-/** Executa o login com stdio herdado (o dono usa o navegador). Compatível com o `ProcessRunner` do launcher. */
+/** Runs the login with inherited stdio (you complete it in the browser). Compatible with the launcher's `ProcessRunner`. */
 export interface LoginProcessRunner {
   run(request: {
     command: string;
@@ -30,7 +30,7 @@ export interface VaultLoginDeps {
   readonly keychainAccount: string;
   readonly vault: Vault;
   readonly runner: LoginProcessRunner;
-  /** Ambiente do dono; as variáveis de conta são removidas do filho. */
+  /** Your environment; account-scoped variables are removed from the child process. */
   readonly baseEnv: Readonly<Record<string, string | undefined>>;
   readonly claudeCommand?: string;
   readonly slotService?: string;
@@ -44,10 +44,10 @@ export interface LoginOptions {
 }
 
 /**
- * Login independente para o cofre: roda `claude auth login` numa pasta de configuração dedicada e temporária do cca
- * (CLAUDE_CONFIG_DIR próprio), lê a credencial e o `oauthAccount` dessa pasta, guarda no cofre e apaga a pasta e o
- * item de Keychain com o sufixo dela. O login é novo, então a conta ganha token de renovação próprio e nenhum outro
- * lugar o compartilha (um dono vivo por credencial).
+ * Independent login into the vault: runs `claude auth login` in a dedicated temporary cca configuration folder
+ * (its own CLAUDE_CONFIG_DIR), reads the credential and `oauthAccount` from that folder, stores them in the vault,
+ * then deletes the folder and the Keychain item carrying its suffix. The login is fresh, so the account gets its own
+ * refresh token and nowhere else shares it (one live holder per credential).
  */
 export class VaultLogin {
   constructor(private readonly deps: VaultLoginDeps) {}
@@ -70,13 +70,13 @@ export class VaultLogin {
         cwd: folder,
       });
       if (exitCode !== 0) {
-        throw new SwapRefusedError(`o login do claude terminou com código ${exitCode}; nada foi guardado`);
+        throw new SwapRefusedError(`the claude login exited with code ${exitCode}; nothing was stored`);
       }
       const credential = await this.readCredential(folder);
       const identity = (await readOauthAccount(join(folder, ".claude.json"))).oauthAccount;
       if (credential === undefined || identity === undefined) {
         throw new SwapRefusedError(
-          "o login terminou, mas não achei a credencial e a identidade na pasta temporária; nada foi guardado",
+          "the login finished, but the credential and identity were not found in the temporary folder; nothing was stored",
         );
       }
       redactor.add(collectSecrets(credential, identity));
@@ -95,7 +95,7 @@ export class VaultLogin {
     const state = await this.deps.vault.loadState();
     if (state.accounts[id] !== undefined && !replace) {
       throw new SwapRefusedError(
-        `a conta ${id} já está no cofre; para refazer o login dela use --replace (o login novo substitui a cópia do cofre)`,
+        `account ${id} is already in the vault; to redo its login use --replace (the new login replaces the vault copy)`,
       );
     }
   }
@@ -121,7 +121,7 @@ export class VaultLogin {
     return fromKeychain ?? (await readCredentialsFile(join(folder, CREDENTIALS_FILE_NAME)));
   }
 
-  /** Apaga a pasta temporária e o item de Keychain dela (nome calculado com o caminho como veio e como resolvido). */
+  /** Deletes the temporary folder and its Keychain item (name computed from the path both as given and as resolved). */
   private async cleanup(folder: string): Promise<void> {
     try {
       const resolved = await realpath(folder).catch(() => folder);

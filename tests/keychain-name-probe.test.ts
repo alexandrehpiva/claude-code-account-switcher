@@ -10,8 +10,8 @@ afterEach(async () => {
 });
 
 /**
- * `claude` de mentira (script sh) que consulta o Keychain pelo `security` do PATH, como o binário real faz, com o
- * sufixo do nome montado a partir de CLAUDE_CONFIG_DIR (SHA-256, 8 hex). `lookups` descreve a ordem e a forma.
+ * Fake `claude` (sh script) that queries the Keychain through the `security` on PATH, as the real binary does, with
+ * the name suffix built from CLAUDE_CONFIG_DIR (SHA-256, 8 hex). `lookups` describes the order and the shape.
  */
 async function fakeClaude(lookups: "legacy-then-new" | "new-only" | "renamed"): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "cca-probe-test-"));
@@ -30,28 +30,28 @@ async function fakeClaude(lookups: "legacy-then-new" | "new-only" | "renamed"): 
   return script;
 }
 
-describe("sonda do nome do item do Keychain", () => {
-  it("dado um binário que consulta o nome no formato antigo (suffix -credentials, sem item legado), quando sonda, então aprova", async () => {
+describe("Keychain item name probe", () => {
+  it("given a binary that queries the name in the old format (-credentials suffix, no legacy item), when probing, then it passes", async () => {
     const result = await probeKeychainServiceNames(await fakeClaude("new-only"));
     expect(result.observed).toEqual([result.expected]);
     expect(result.ok).toBe(true);
   });
 
-  it("dado um binário que consulta primeiro o nome legado e depois o atual (forma do 2.1.339), quando sonda, então aprova", async () => {
+  it("given a binary that queries the legacy name first and then the current one (the 2.1.339 shape), when probing, then it passes", async () => {
     const result = await probeKeychainServiceNames(await fakeClaude("legacy-then-new"));
     expect(result.observed).toHaveLength(2);
     expect(result.observed).toContain(result.expected);
     expect(result.ok).toBe(true);
   });
 
-  it("dado um binário que passou a consultar outro nome, quando sonda, então reprova (a troca continua pausando)", async () => {
+  it("given a binary that now queries a different name, when probing, then it fails (swap stays paused)", async () => {
     const result = await probeKeychainServiceNames(await fakeClaude("renamed"));
     expect(result.observed.length).toBeGreaterThan(0);
     expect(result.observed).not.toContain(result.expected);
     expect(result.ok).toBe(false);
   });
 
-  it("dado um binário que nunca chama o security, quando sonda, então reprova com lista vazia", async () => {
+  it("given a binary that never calls security, when probing, then it fails with an empty list", async () => {
     const root = await mkdtemp(join(tmpdir(), "cca-probe-test-"));
     roots.push(root);
     const script = join(root, "claude");
@@ -62,7 +62,7 @@ describe("sonda do nome do item do Keychain", () => {
     expect(result.ok).toBe(false);
   });
 
-  it("dado o registro de argumentos, quando interpreta, então devolve só o serviço das consultas find-generic-password", () => {
+  it("given the argument log, when parsed, then it returns only the service of the find-generic-password queries", () => {
     const log = [
       "find-generic-password",
       "-a",
@@ -73,7 +73,7 @@ describe("sonda do nome do item do Keychain", () => {
       "--cca-argv-end--",
       "add-generic-password",
       "-s",
-      "outro",
+      "other",
       "--cca-argv-end--",
       "",
     ].join("\n");

@@ -28,7 +28,7 @@ const backends: Backend[] = [
     },
   },
   {
-    name: "SecurityCliKeychain (emulador do security)",
+    name: "SecurityCliKeychain (security emulator)",
     create: async () => ({
       keychain: new SecurityCliKeychain(new FakeSecurityRunner()),
       service: "cca-contract-test-fake",
@@ -37,10 +37,10 @@ const backends: Backend[] = [
   },
 ];
 
-// Contrato contra o Keychain real: só com a variável ligada pelo dono, e só com serviço de teste aleatório.
+// Contract against the real Keychain: only when you turn the variable on, and only with a random test service.
 if (process.env.CCA_RUN_REAL_KEYCHAIN_CONTRACT === "1") {
   backends.push({
-    name: "SecurityCliKeychain (Keychain real, serviço de teste)",
+    name: "SecurityCliKeychain (real Keychain, test service)",
     create: async () => {
       const keychain = new SecurityCliKeychain();
       const service = `cca-contract-test-${randomBytes(6).toString("hex")}`;
@@ -49,7 +49,7 @@ if (process.env.CCA_RUN_REAL_KEYCHAIN_CONTRACT === "1") {
   });
 }
 
-describe.each(backends)("contrato de cofre: $name", (backend) => {
+describe.each(backends)("vault contract: $name", (backend) => {
   const cleanups: Array<() => Promise<void>> = [];
   afterEach(async () => {
     while (cleanups.length > 0) {
@@ -63,7 +63,7 @@ describe.each(backends)("contrato de cofre: $name", (backend) => {
     return created;
   }
 
-  it("dado item inexistente, quando lê e consulta, então devolve undefined e false", async () => {
+  it("given a missing item, when reading and querying, then it returns undefined and false", async () => {
     // Given
     const { keychain, service } = await setup();
     // When / Then
@@ -71,10 +71,10 @@ describe.each(backends)("contrato de cofre: $name", (backend) => {
     expect(await keychain.exists(service, ACCOUNT)).toBe(false);
   });
 
-  it("dado segredo gravado, quando lê, então devolve o mesmo valor e o item existe", async () => {
+  it("given a stored secret, when reading, then it returns the same value and the item exists", async () => {
     // Given
     const { keychain, service } = await setup();
-    const secret = JSON.stringify({ claudeAiOauth: { accessToken: "fictício-1", subscriptionType: "pro" } });
+    const secret = JSON.stringify({ claudeAiOauth: { accessToken: "fake-1", subscriptionType: "pro" } });
     // When
     await keychain.write(service, ACCOUNT, secret);
     // Then
@@ -82,34 +82,34 @@ describe.each(backends)("contrato de cofre: $name", (backend) => {
     expect(await keychain.exists(service, ACCOUNT)).toBe(true);
   });
 
-  it("dado item existente, quando grava de novo, então atualiza em vez de duplicar", async () => {
+  it("given an existing item, when writing again, then it updates instead of duplicating", async () => {
     // Given
     const { keychain, service } = await setup();
-    await keychain.write(service, ACCOUNT, "primeiro");
+    await keychain.write(service, ACCOUNT, "first");
     // When
-    await keychain.write(service, ACCOUNT, "segundo");
+    await keychain.write(service, ACCOUNT, "second");
     // Then
-    expect(await keychain.read(service, ACCOUNT)).toBe("segundo");
+    expect(await keychain.read(service, ACCOUNT)).toBe("second");
   });
 
-  it("dado segredo grande (exige transbordo), quando grava e lê, então volta inteiro; ao encolher, não sobra resto", async () => {
+  it("given a large secret (needs multiple parts), when writing and reading, then it comes back whole; when it shrinks, nothing is left over", async () => {
     // Given
     const { keychain, service } = await setup();
-    const large = `${"é".repeat(1000)}${"x".repeat(3000)}`;
+    const large = `${"\u00e9".repeat(1000)}${"x".repeat(3000)}`;
     // When
     await keychain.write(service, ACCOUNT, large);
     // Then
     expect(await keychain.read(service, ACCOUNT)).toBe(large);
-    // When: encolhe
-    await keychain.write(service, ACCOUNT, "curto");
+    // When: it shrinks
+    await keychain.write(service, ACCOUNT, "short");
     // Then
-    expect(await keychain.read(service, ACCOUNT)).toBe("curto");
+    expect(await keychain.read(service, ACCOUNT)).toBe("short");
   });
 
-  it("dado item gravado, quando remove, então some, e remover de novo não falha", async () => {
+  it("given a stored item, when removing, then it disappears, and removing again does not fail", async () => {
     // Given
     const { keychain, service } = await setup();
-    await keychain.write(service, ACCOUNT, "valor");
+    await keychain.write(service, ACCOUNT, "value");
     // When
     await keychain.delete(service, ACCOUNT);
     await keychain.delete(service, ACCOUNT);
@@ -118,16 +118,16 @@ describe.each(backends)("contrato de cofre: $name", (backend) => {
     expect(await keychain.read(service, ACCOUNT)).toBeUndefined();
   });
 
-  it("dado duas contas no mesmo serviço, quando grava em uma, então a outra não muda", async () => {
+  it("given two accounts on the same service, when writing to one, then the other is unchanged", async () => {
     // Given
     const { keychain, service } = await setup();
     // When
-    await keychain.write(service, "usuario-a", "A");
-    await keychain.write(service, "usuario-b", "B");
+    await keychain.write(service, "user-a", "A");
+    await keychain.write(service, "user-b", "B");
     // Then
-    expect(await keychain.read(service, "usuario-a")).toBe("A");
-    expect(await keychain.read(service, "usuario-b")).toBe("B");
-    await keychain.delete(service, "usuario-a");
-    await keychain.delete(service, "usuario-b");
+    expect(await keychain.read(service, "user-a")).toBe("A");
+    expect(await keychain.read(service, "user-b")).toBe("B");
+    await keychain.delete(service, "user-a");
+    await keychain.delete(service, "user-b");
   });
 });

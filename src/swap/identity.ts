@@ -1,17 +1,17 @@
 import { createHash } from "node:crypto";
 
-/** Bloco `oauthAccount` do ~/.claude.json. Contém e-mail e UUID: nunca sai da memória nem do cofre. */
+/** The `oauthAccount` block of ~/.claude.json. Contains e-mail and UUID: never leaves memory or the vault. */
 export type OAuthAccount = Record<string, unknown>;
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Primeiros 6 hex de SHA-256(accountUuid), como no contrato do registro. */
+/** First 6 hex chars of SHA-256(accountUuid), as in the registry contract. */
 export function accountHashOf(oauthAccount: OAuthAccount): string {
   const uuid = oauthAccount.accountUuid;
   if (typeof uuid !== "string" || uuid.length === 0) {
-    throw new Error("oauthAccount sem accountUuid");
+    throw new Error("oauthAccount has no accountUuid");
   }
   return createHash("sha256").update(uuid).digest("hex").slice(0, 6);
 }
@@ -27,7 +27,7 @@ export function tryAccountHash(oauthAccount: OAuthAccount | undefined): string |
   }
 }
 
-/** Nome do item de Keychain de uma pasta de configuração: sufixo = 8 primeiros hex de SHA-256(caminho). E02/E09. */
+/** Keychain item name for a configuration folder: suffix = first 8 hex chars of SHA-256(path). */
 export function folderCredentialService(baseService: string, configDir: string | null): string {
   if (configDir === null) {
     return baseService;

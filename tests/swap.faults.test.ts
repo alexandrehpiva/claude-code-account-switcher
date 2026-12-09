@@ -26,12 +26,12 @@ async function labAB(): Promise<Lab> {
 function account(lab: Lab, id: string): FictionalAccount {
   const found = lab.accounts[id];
   if (found === undefined) {
-    throw new Error("conta fictícia inexistente");
+    throw new Error("fictitious account does not exist");
   }
   return found;
 }
 
-/** Estado observável do slot e do estado do cca, para provar que a restauração devolveu tudo. */
+/** Observable slot and cca state, to prove the restore gave everything back. */
 async function slotFingerprint(
   lab: Lab,
 ): Promise<{ credential: string | undefined; json: string | undefined; state: string }> {
@@ -54,9 +54,9 @@ const FAILING_STEPS: SwapStepName[] = [
 const PHASES = ["beforeStep", "afterStep"] as const;
 
 describe.each(FAILING_STEPS.flatMap((step) => PHASES.map((phase) => ({ step, phase }))))(
-  "falha injetada: $phase do passo $step",
+  "injected failure: $phase of step $step",
   ({ step, phase }) => {
-    it("dado falha nesse ponto, quando troca para B, então restaura o slot byte a byte, mantém o estado e libera a trava", async () => {
+    it("given a failure at that point, when swapping to B, then it restores the slot byte for byte, keeps the state and releases the lock", async () => {
       // Given
       const lab = await labAB();
       await lab.renewSlot(account(lab, "a"), 2);
@@ -66,7 +66,7 @@ describe.each(FAILING_STEPS.flatMap((step) => PHASES.map((phase) => ({ step, pha
         {
           [phase]: (current: SwapStepName) => {
             if (current === step) {
-              throw new Error(`falha injetada ${phase} ${step}: ${account(lab, "a").credential(2)}`);
+              throw new Error(`injected failure ${phase} ${step}: ${account(lab, "a").credential(2)}`);
             }
           },
         },
@@ -82,7 +82,7 @@ describe.each(FAILING_STEPS.flatMap((step) => PHASES.map((phase) => ({ step, pha
       expect(journal?.failedStep).toBe(step);
       expect(journal?.reason).not.toContain("FICT-");
       expect(report.messages.join(" ")).not.toContain("FICT-");
-      // E depois da falha o cca ainda consegue trocar normalmente.
+      // And after the failure cca can still swap normally.
       const retry = await lab.swapper().swap("b");
       expect(retry.outcome).toBe(SwapOutcome.Committed);
       expect(await lab.readSlotCredential()).toBe(account(lab, "b").credential(1));
@@ -90,22 +90,22 @@ describe.each(FAILING_STEPS.flatMap((step) => PHASES.map((phase) => ({ step, pha
   },
 );
 
-describe("falhas reais do cofre e do arquivo", () => {
-  it("dado erro do cofre ao gravar a credencial no slot (mensagem com segredo), quando troca, então restaura e o erro é mascarado", async () => {
+describe("real vault and file failures", () => {
+  it("given a vault error when writing the credential to the slot (message carrying a secret), when swapping, then it restores and the error is masked", async () => {
     // Given
     const lab = await labAB();
     const faulty = new FaultyKeychain(lab.keychain);
-    faulty.errorMessage = `cofre recusou ${account(lab, "b").credential(1)}`;
+    faulty.errorMessage = `vault refused ${account(lab, "b").credential(1)}`;
     faulty.failWritesTo = (service) => service === SLOT_SERVICE;
     const before = await slotFingerprint(lab);
     // When
     const report = await lab.swapper({ keychain: faulty }).swap("b");
-    // Then: a restauração também escreve no slot e também falha
+    // Then: the restore also writes to the slot and also fails
     expect(report.outcome).toBe(SwapOutcome.RestoreFailed);
     expect(report.messages.join(" ")).not.toContain("FICT-");
     const journal = (await lab.swapper().listJournal()).at(-1);
     expect(JSON.stringify(journal)).not.toContain("FICT-");
-    // When: o cofre volta e o dono restaura pelo backup
+    // When: the vault recovers and you restore from the backup
     faulty.failWritesTo = null;
     const restored = await lab.swapper({ keychain: faulty }).restore(journal?.id ?? "");
     // Then
@@ -116,7 +116,7 @@ describe("falhas reais do cofre e do arquivo", () => {
     expect((await lab.swapper().loadState()).activeAccountId).toBe("a");
   });
 
-  it("dado cofre que grava valor adulterado no slot, quando troca, então a verificação pega e restaura", async () => {
+  it("given a vault that stores a tampered value in the slot, when swapping, then the verification catches it and restores", async () => {
     // Given
     const lab = await labAB();
     const faulty = new FaultyKeychain(lab.keychain);
@@ -133,7 +133,7 @@ describe("falhas reais do cofre e do arquivo", () => {
         },
         beforeStep: (step) => {
           if (step === SwapStep.Commit) {
-            throw new Error("não deveria chegar aqui");
+            throw new Error("should not get here");
           }
         },
       },
@@ -141,7 +141,7 @@ describe("falhas reais do cofre e do arquivo", () => {
     // When
     corrupt = true;
     const report = await swapper.swap("b");
-    // Then: a restauração também escreve no slot com corrupção ligada, então precisa falhar de forma visível
+    // Then: the restore also writes to the slot with corruption on, so it must fail visibly
     expect([SwapOutcome.RolledBack, SwapOutcome.RestoreFailed]).toContain(report.outcome);
     corrupt = false;
     if (report.outcome === SwapOutcome.RestoreFailed) {
@@ -151,11 +151,11 @@ describe("falhas reais do cofre e do arquivo", () => {
     expect((await slotFingerprint(lab)).credential).toBe(before.credential);
   });
 
-  it("dado .claude.json inválido, quando troca, então recusa a mexer, nada é alterado e o arquivo fica como estava", async () => {
+  it("given an invalid .claude.json, when swapping, then it refuses to touch it, nothing is changed and the file stays as it was", async () => {
     // Given
     const lab = await labAB();
     const { writeFile } = await import("node:fs/promises");
-    await writeFile(lab.slotJson, "{ isto não é json");
+    await writeFile(lab.slotJson, "{ this is not json");
     const before = await snapshotTree(lab.paths.userHome);
     // When
     const report = await lab.swapper().swap("b");
@@ -165,7 +165,7 @@ describe("falhas reais do cofre e do arquivo", () => {
     expect(await lab.readSlotCredential()).toBe(account(lab, "a").credential(1));
   });
 
-  it("dado falha ao gravar o backup no cofre, quando troca, então não toca no slot", async () => {
+  it("given a failure writing the backup to the vault, when swapping, then it does not touch the slot", async () => {
     // Given
     const lab = await labAB();
     const faulty = new FaultyKeychain(lab.keychain);

@@ -13,8 +13,8 @@ import { HotSwapper, type SwapReport } from "../swap/swapper.js";
 import { SHARED_OWNER_REFUSAL } from "../swap/vault.js";
 import { type LoginProcessRunner, VaultLogin } from "../swap/vault-login.js";
 
-/** Palavra que o dono digita para confirmar uma operação sobre o slot REAL. */
-export const CONFIRMATION_WORD = "confirmo";
+/** Word you type to confirm an operation on the REAL slot. */
+export const CONFIRMATION_WORD = "confirm";
 
 export interface SwapCliIo {
   out(text: string): void;
@@ -25,20 +25,20 @@ export interface SwapCliDeps {
   readonly env?: CcaEnv;
   readonly io?: SwapCliIo;
   readonly clock?: ClockPort;
-  /** Pergunta interativa ao dono. Padrão: readline no terminal. */
+  /** Interactive question to the user. Defaults to readline on the terminal. */
   readonly ask?: (question: string) => Promise<string>;
-  /** O padrão olha se stdin é um terminal. */
+  /** The default checks whether stdin is a terminal. */
   readonly isInteractive?: () => boolean;
   readonly keychainAccount?: string;
-  /** Home real do usuário, para detectar um CCA_USER_HOME apontando para o estado de verdade. */
+  /** The user's real home, used to detect a CCA_USER_HOME pointing at the real state. */
   readonly realHome?: string;
   readonly setExitCode?: (code: number) => void;
-  /** Executa o `claude auth login` do `cca vault login`. Padrão: processo real com stdio herdado. Testes injetam um fake. */
+  /** Runs the `claude auth login` behind `cca vault login`. Defaults to a real process with inherited stdio. Tests inject a fake. */
   readonly loginRunner?: LoginProcessRunner;
-  /** Ambiente do dono repassado ao login (sem as variáveis de conta). Padrão: process.env. */
+  /** Your environment, passed on to the login (without the account variables). Defaults to process.env. */
   readonly baseEnv?: Readonly<Record<string, string | undefined>>;
   readonly claudeCommand?: string;
-  /** Só testes: troca o motor (ex.: com ganchos de falha). */
+  /** Tests only: replaces the engine (e.g. with failure hooks). */
   readonly createSwapper?: (config: ConstructorParameters<typeof HotSwapper>[0]) => HotSwapper;
 }
 
@@ -60,7 +60,7 @@ export interface LiveFlags {
   live?: boolean;
 }
 
-/** Peças compartilhadas pelos comandos que tocam o slot (swap, vault, auto): contexto, autorização e saída. */
+/** Pieces shared by the commands that touch the slot (swap, vault, auto): context, authorization and output. */
 export interface SwapRuntime {
   readonly io: SwapCliIo;
   setExitCode(code: number): void;
@@ -105,22 +105,22 @@ export function createSwapRuntime(deps: SwapCliDeps = {}): SwapRuntime {
     }
     if (flags.live !== true) {
       io.err(
-        `isto ${what} na conta REAL do Claude Code: use --live, com você presente. Para ensaiar, use --dry-run.`,
+        `this ${what} on the REAL Claude Code account: use --live, while you are present. To rehearse, use --dry-run.`,
       );
       setExitCode(2);
       return false;
     }
     const interactive = (deps.isInteractive ?? (() => process.stdin.isTTY === true))();
     if (!interactive) {
-      io.err("o modo --live só roda em terminal interativo, com o dono presente");
+      io.err("--live mode only runs in an interactive terminal, with you present");
       setExitCode(2);
       return false;
     }
     const answer = await (deps.ask ?? defaultAsk)(
-      `Isto ${what} na conta REAL. Digite "${CONFIRMATION_WORD}" para continuar: `,
+      `This ${what} on the REAL account. Type "${CONFIRMATION_WORD}" to continue: `,
     );
     if (answer.trim() !== CONFIRMATION_WORD) {
-      io.err("confirmação não recebida; nada foi feito");
+      io.err("confirmation not received; nothing was done");
       setExitCode(2);
       return false;
     }
@@ -142,7 +142,7 @@ export function createSwapRuntime(deps: SwapCliDeps = {}): SwapRuntime {
       }
     }
     if (report.journalId !== null) {
-      io.out(`diário: ${report.journalId}`);
+      io.out(`journal: ${report.journalId}`);
     }
     setExitCode(succeeded ? 0 : 1);
   }
@@ -151,19 +151,19 @@ export function createSwapRuntime(deps: SwapCliDeps = {}): SwapRuntime {
 }
 
 /**
- * Comandos de troca a quente. Regras da SPEC (3 e 4): no Keychain real, ou com CCA_USER_HOME igual à home real,
- * qualquer comando que leia ou escreva segredo exige `--live` e confirmação interativa do dono. Em laboratório
- * (backend `file` e home temporária) roda sem `--live`.
+ * Hot swap commands. On the real Keychain, or with CCA_USER_HOME equal to the real home, any command that reads
+ * or writes a secret requires `--live` and interactive confirmation from you. In a lab setup (`file` backend and
+ * a temporary home) it runs without `--live`.
  */
 export function registerSwapCommands(program: Command, deps: SwapCliDeps = {}): void {
   const runtime = createSwapRuntime(deps);
   const { io, setExitCode, context, authorize, show } = runtime;
 
-  const vault = program.command("vault").description("Cofre próprio do cca (uma cópia por conta).");
+  const vault = program.command("vault").description("cca's own vault (one copy per account).");
 
   const registry = (paths: ReturnType<typeof resolvePaths>) => new RegistryStore(paths.registryFile);
 
-  /** Registra a conta guardada no registro (só identidade mascarada) e avisa o dono. */
+  /** Registers the stored account in the registry (masked identity only) and tells the user. */
   async function registerInRegistry(
     paths: ReturnType<typeof resolvePaths>,
     swapper: HotSwapper,
@@ -178,25 +178,25 @@ export function registerSwapCommands(program: Command, deps: SwapCliDeps = {}): 
     });
     io.out(
       outcome === "added"
-        ? `conta ${id} registrada no registro (veja com "cca status")`
+        ? `account ${id} added to the registry (see it with "cca status")`
         : outcome === "updated"
-          ? `conta ${id} já estava no registro; identidade atualizada`
-          : `conta ${id} não foi registrada: identidade ilegível`,
+          ? `account ${id} was already in the registry; identity updated`
+          : `account ${id} was not registered: unreadable identity`,
     );
   }
 
   vault
     .command("import <id>")
     .description(
-      "Copia a credencial do slot padrão para o cofre do cca. De pasta de outro dono recusa (use `vault login`).",
+      "Copies the default slot credential into cca's vault. Refuses folders another holder still uses (use `vault login`).",
     )
-    .requiredOption("--from <origem>", 'pasta da conta ou "slot" (slot padrão)')
-    .option("--label <texto>", "nome amigável")
+    .requiredOption("--from <source>", 'account folder or "slot" (the default slot)')
+    .option("--label <text>", "friendly name")
     .option(
       "--allow-shared-owner",
-      "aceita importar de uma pasta que continuará viva em outro lugar (dois donos do mesmo token: arriscado)",
+      "allows importing from a folder that will stay live elsewhere (two holders of the same token: risky)",
     )
-    .option("--live", "confirma que é a conta real, com o dono presente")
+    .option("--live", "confirms this is the real account, with you present")
     .action(
       async (
         id: string,
@@ -211,10 +211,10 @@ export function registerSwapCommands(program: Command, deps: SwapCliDeps = {}): 
         }
         if (isFolder) {
           io.err(
-            "ATENÇÃO: você aceitou dois donos vivos para o mesmo token de renovação. A primeira renovação de um lado invalida o outro e força novo login. Prefira `cca vault login`.",
+            "WARNING: you accepted two live holders for the same refresh token. The first refresh on one side invalidates the other and forces a new login. Prefer `cca vault login`.",
           );
         }
-        if (!(await authorize(touchesReal, options, "lê a credencial"))) {
+        if (!(await authorize(touchesReal, options, "reads the credential"))) {
           return;
         }
         try {
@@ -225,10 +225,10 @@ export function registerSwapCommands(program: Command, deps: SwapCliDeps = {}): 
             allowSharedOwner: options.allowSharedOwner === true,
           });
           io.out(
-            `conta ${result.id} guardada no cofre (hash ${result.accountHash}, origem ${result.source})`,
+            `account ${result.id} stored in the vault (hash ${result.accountHash}, source ${result.source})`,
           );
           for (const warning of result.warnings) {
-            io.out(`atenção: ${warning}`);
+            io.out(`warning: ${warning}`);
           }
           await registerInRegistry(paths, swapper, id, options.label ?? null);
           setExitCode(0);
@@ -246,20 +246,20 @@ export function registerSwapCommands(program: Command, deps: SwapCliDeps = {}): 
   vault
     .command("login <id>")
     .description(
-      "Faz um login novo e independente (token próprio) numa pasta temporária do cca e guarda a conta no cofre.",
+      "Does a new, independent login (its own token) in a temporary cca folder and stores the account in the vault.",
     )
-    .option("--label <texto>", "nome amigável")
-    .option("--replace", "refaz o login de uma conta que já está no cofre")
-    .option("--email <email>", "preenche o e-mail na página de login")
-    .option("--sso", "login por SSO")
-    .option("--live", "confirma que é o Keychain real, com o dono presente")
+    .option("--label <text>", "friendly name")
+    .option("--replace", "redoes the login of an account that is already in the vault")
+    .option("--email <email>", "pre-fills the e-mail on the login page")
+    .option("--sso", "log in with SSO")
+    .option("--live", "confirms this is the real Keychain, with you present")
     .action(
       async (
         id: string,
         options: { label?: string; replace?: boolean; email?: string; sso?: boolean } & LiveFlags,
       ) => {
         const { swapper, touchesReal, paths, keychain, keychainAccount } = context();
-        if (!(await authorize(touchesReal, options, "cria um login novo e guarda a credencial"))) {
+        if (!(await authorize(touchesReal, options, "creates a new login and stores the credential"))) {
           return;
         }
         const login = new VaultLogin({
@@ -272,7 +272,7 @@ export function registerSwapCommands(program: Command, deps: SwapCliDeps = {}): 
           ...(deps.claudeCommand === undefined ? {} : { claudeCommand: deps.claudeCommand }),
         });
         io.out(
-          "vou abrir o login do claude numa pasta temporária; faça o login no navegador com a conta que deseja guardar.",
+          "opening the claude login in a temporary folder; log in in the browser with the account you want to store.",
         );
         try {
           const result = await login.login(id, {
@@ -282,7 +282,7 @@ export function registerSwapCommands(program: Command, deps: SwapCliDeps = {}): 
             ...(options.sso === true ? { sso: true } : {}),
           });
           io.out(
-            `conta ${result.id} guardada no cofre (hash ${result.accountHash}, login independente; pasta temporária apagada)`,
+            `account ${result.id} stored in the vault (hash ${result.accountHash}, independent login; temporary folder deleted)`,
           );
           await registerInRegistry(paths, swapper, id, options.label ?? null);
           setExitCode(0);
@@ -299,8 +299,8 @@ export function registerSwapCommands(program: Command, deps: SwapCliDeps = {}): 
 
   vault
     .command("list")
-    .description("Lista as contas do cofre e o estado de cada uma (sem segredo).")
-    .option("--json", "saída estável em JSON")
+    .description("Lists the vault accounts and the state of each (no secrets).")
+    .option("--json", "stable JSON output")
     .action(async (options: { json?: boolean }) => {
       const { swapper } = context();
       const external = await swapper.syncWithSlot();
@@ -321,27 +321,27 @@ export function registerSwapCommands(program: Command, deps: SwapCliDeps = {}): 
         return;
       }
       if (rows.length === 0) {
-        io.out("o cofre está vazio");
+        io.out("the vault is empty");
         return;
       }
       for (const row of rows) {
         io.out(
-          `${row.active ? "*" : " "} ${row.id}  hash ${row.hash}  ${row.state === "active" ? "ativa no slot" : "guardada"}${row.vaultCopyObsolete ? " (cópia do cofre é só backup)" : ""}`,
+          `${row.active ? "*" : " "} ${row.id}  hash ${row.hash}  ${row.state === "active" ? "active in slot" : "parked"}${row.vaultCopyObsolete ? " (vault copy is only a backup)" : ""}`,
         );
       }
     });
 
   program
     .command("swap [id]")
-    .description("Troca a conta ativa do slot padrão a quente (credencial e identidade juntas).")
-    .option("--dry-run", "mostra o plano sem tocar em nada")
-    .option("--undo", "desfaz a última troca (volta para a conta de saída)")
-    .option("--restore <diario>", "restaura o slot a partir do backup de uma troca (uso manual)")
+    .description("Hot-swaps the active account of the default slot (credential and identity together).")
+    .option("--dry-run", "shows the plan without touching anything")
+    .option("--undo", "undoes the last swap (goes back to the outgoing account)")
+    .option("--restore <journal>", "restores the slot from a swap backup (manual use)")
     .option(
       "--recent-window-ms <ms>",
-      "janela (ms) de escrita recente no slot que bloqueia a troca; 0 desliga",
+      "window (ms) of recent slot writes that blocks the swap; 0 disables it",
     )
-    .option("--live", "confirma que é a conta real, com o dono presente")
+    .option("--live", "confirms this is the real account, with you present")
     .action(
       async (
         id: string | undefined,
@@ -351,21 +351,21 @@ export function registerSwapCommands(program: Command, deps: SwapCliDeps = {}): 
           options.recentWindowMs === undefined ? undefined : Number(options.recentWindowMs),
         );
         if (options.undo === true) {
-          if (!(await authorize(touchesReal, options, "troca a conta ativa"))) {
+          if (!(await authorize(touchesReal, options, "swaps the active account"))) {
             return;
           }
           show(await swapper.undo());
           return;
         }
         if (options.restore !== undefined) {
-          if (!(await authorize(touchesReal, options, "restaura a credencial"))) {
+          if (!(await authorize(touchesReal, options, "restores the credential"))) {
             return;
           }
           show(await swapper.restore(options.restore));
           return;
         }
         if (id === undefined) {
-          io.err("informe a conta de destino: cca swap <id> [--dry-run]");
+          io.err("specify the target account: cca swap <id> [--dry-run]");
           setExitCode(2);
           return;
         }
@@ -373,7 +373,7 @@ export function registerSwapCommands(program: Command, deps: SwapCliDeps = {}): 
           show(await swapper.plan(id));
           return;
         }
-        if (!(await authorize(touchesReal, options, "troca a conta ativa"))) {
+        if (!(await authorize(touchesReal, options, "swaps the active account"))) {
           return;
         }
         show(await swapper.swap(id));
@@ -382,8 +382,8 @@ export function registerSwapCommands(program: Command, deps: SwapCliDeps = {}): 
 
   program
     .command("swap-log")
-    .description("Mostra o diário das trocas (sem segredo).")
-    .option("--json", "saída estável em JSON")
+    .description("Shows the swap journal (no secrets).")
+    .option("--json", "stable JSON output")
     .action(async (options: { json?: boolean }) => {
       const { swapper } = context();
       const records = await swapper.listJournal();

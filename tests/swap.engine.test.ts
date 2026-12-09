@@ -31,13 +31,13 @@ async function labAB(): Promise<Lab> {
 function account(lab: Lab, id: string): FictionalAccount {
   const found = lab.accounts[id];
   if (found === undefined) {
-    throw new Error("conta fictícia inexistente");
+    throw new Error("fictitious account does not exist");
   }
   return found;
 }
 
-describe("importação para o cofre", () => {
-  it("dado o slot com a conta A, quando importa do slot, então A fica ativa no estado e a cópia do cofre é backup obsoleto", async () => {
+describe("import into the vault", () => {
+  it("given the slot holding account A, when importing from the slot, then A is active in the state and the vault copy is an obsolete backup", async () => {
     // Given
     const lab = await labAB();
     // When
@@ -50,46 +50,46 @@ describe("importação para o cofre", () => {
     expect(state.accounts.a?.accountHash).toBe(accountHashOf(account(lab, "a").oauthAccount));
   });
 
-  it("dado a mesma conta real já no cofre, quando importa com outro id, então recusa (um dono vivo por conta)", async () => {
+  it("given the same real account already in the vault, when importing under another id, then it refuses (one live holder per account)", async () => {
     // Given
     const lab = await labAB();
     const folder = await lab.seedFolder(account(lab, "a"), 1);
     // When / Then
     await expect(
-      lab.swapper().vault.import("a-copia", { kind: "folder", path: folder }, null, SHARED),
-    ).rejects.toThrow(/já está no cofre como a/);
+      lab.swapper().vault.import("a-copy", { kind: "folder", path: folder }, null, SHARED),
+    ).rejects.toThrow(/already in the vault as a/);
   });
 
-  it("dado id com caractere inválido, quando importa, então recusa", async () => {
+  it("given an id with an invalid character, when importing, then it refuses", async () => {
     // Given
     const lab = await labAB();
     // When / Then
-    await expect(lab.swapper().vault.import("Id.Ruim", { kind: "slot" }, null)).rejects.toThrow(
-      /id de conta inválido/,
+    await expect(lab.swapper().vault.import("Bad.Id", { kind: "slot" }, null)).rejects.toThrow(
+      /invalid account id/,
     );
   });
 
-  it("dado pasta sem login, quando importa, então recusa e não cria item no cofre", async () => {
+  it("given a folder with no login, when importing, then it refuses and creates no vault item", async () => {
     // Given
     const lab = await createLab();
     labs.push(lab);
-    const folder = join(lab.root, "pasta-vazia");
+    const folder = join(lab.root, "empty-folder");
     await writeFile(join(lab.root, "x"), "");
     // When / Then
     await expect(
       lab.swapper().vault.import("zzz", { kind: "folder", path: folder }, null, SHARED),
-    ).rejects.toThrow(/não achei credencial/);
+    ).rejects.toThrow(/no credential found/);
     expect(await lab.keychain.exists("claude-accounts.zzz", KEYCHAIN_ACCOUNT)).toBe(false);
   });
 });
 
-describe("troca A para B", () => {
-  it("dado A ativa e B no cofre, quando troca para B, então slot e identidade são de B, A volta ao cofre com o token renovado e o estado confere", async () => {
+describe("swap A to B", () => {
+  it("given A active and B in the vault, when swapping to B, then slot and identity are B's, A returns to the vault with the refreshed token and the state matches", async () => {
     // Given
     const lab = await labAB();
     const a = account(lab, "a");
     const b = account(lab, "b");
-    await lab.renewSlot(a, 2); // o CLI renovou o token de A depois do import
+    await lab.renewSlot(a, 2); // the CLI refreshed A's token after the import
     // When
     const report = await lab.swapper().swap("b");
     // Then
@@ -109,7 +109,7 @@ describe("troca A para B", () => {
     );
   });
 
-  it("dado a troca, quando termina, então o resto do .claude.json fica igual (chaves, ordem, indentação, modo) e só oauthAccount muda", async () => {
+  it("given the swap, when it finishes, then the rest of .claude.json stays the same (keys, order, indentation, mode) and only oauthAccount changes", async () => {
     // Given
     const lab = await labAB();
     const before = (await lab.readSlotJson()) ?? "";
@@ -130,7 +130,7 @@ describe("troca A para B", () => {
     expect((await listFiles(lab.paths.userHome)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
   });
 
-  it("dado B já ativa, quando troca para B, então não faz nada", async () => {
+  it("given B already active, when swapping to B, then it does nothing", async () => {
     // Given
     const lab = await labAB();
     await lab.swapper().swap("b");
@@ -147,7 +147,7 @@ describe("troca A para B", () => {
     expect(changed).toEqual([]);
   });
 
-  it("dado conta fora do cofre, quando troca, então recusa sem mexer no slot", async () => {
+  it("given an account outside the vault, when swapping, then it refuses without touching the slot", async () => {
     // Given
     const lab = await labAB();
     const before = await snapshotTree(lab.paths.userHome);
@@ -155,27 +155,27 @@ describe("troca A para B", () => {
     const report = await lab.swapper().swap("c");
     // Then
     expect(report.outcome).toBe(SwapOutcome.Refused);
-    expect(report.messages[0]).toMatch(/não está no cofre/);
+    expect(report.messages[0]).toMatch(/is not in the vault/);
     expect(await snapshotTree(lab.paths.userHome)).toEqual(before);
     expect(await lab.readSlotCredential()).toBe(account(lab, "a").credential(1));
   });
 
-  it("dado conta no slot que não está no cofre, quando troca, então recusa para não perder o login, e deixa diário de recusa", async () => {
+  it("given an account in the slot that is not in the vault, when swapping, then it refuses so the login is not lost, and leaves a refusal journal entry", async () => {
     // Given
     const lab = await labAB();
-    await lab.seedSlot(account(lab, "c"), 1); // alguém logou na C por fora
+    await lab.seedSlot(account(lab, "c"), 1); // someone logged into C outside cca
     const before = await snapshotTree(lab.paths.userHome);
     // When
     const report = await lab.swapper().swap("b");
     // Then
     expect(report.outcome).toBe(SwapOutcome.Refused);
-    expect(report.messages[0]).toMatch(/não está no cofre/);
+    expect(report.messages[0]).toMatch(/is not in the vault/);
     expect(await snapshotTree(lab.paths.userHome)).toEqual(before);
     const journal = await lab.swapper().listJournal();
     expect(journal.at(-1)?.outcome).toBe(SwapOutcome.Refused);
   });
 
-  it("dado slot vazio, quando troca para B, então B entra sem conta de saída e o estado fica coerente", async () => {
+  it("given an empty slot, when swapping to B, then B goes in with no outgoing account and the state stays consistent", async () => {
     // Given
     const lab = await createLab();
     labs.push(lab);
@@ -193,7 +193,7 @@ describe("troca A para B", () => {
 });
 
 describe("--dry-run", () => {
-  it("dado A ativa, quando pede o plano para B, então devolve 7 passos e nenhum arquivo, item ou trava muda", async () => {
+  it("given A active, when asking for the plan to B, then it returns 7 steps and no file, item or lock changes", async () => {
     // Given
     const lab = await labAB();
     const before = await snapshotTree(lab.root);
@@ -208,8 +208,8 @@ describe("--dry-run", () => {
   });
 });
 
-describe("segurança operacional", () => {
-  it("dado escrita recente no slot, quando troca, então recusa; passada a janela, troca", async () => {
+describe("operational safety", () => {
+  it("given a recent write to the slot, when swapping, then it refuses; once the window has passed, it swaps", async () => {
     // Given
     const lab = await labAB();
     const now = lab.clock.now();
@@ -223,16 +223,16 @@ describe("segurança operacional", () => {
     const refused = await guarded.swap("b");
     // Then
     expect(refused.outcome).toBe(SwapOutcome.Refused);
-    expect(refused.messages[0]).toMatch(/escrita no slot/);
+    expect(refused.messages[0]).toMatch(/slot was written/);
     expect(await lab.readSlotCredential()).toBe(account(lab, "a").credential(1));
-    // When: a janela passa
+    // When: the window passes
     lab.clock.advance(30_000);
     const accepted = await guarded.swap("b");
     // Then
     expect(accepted.outcome).toBe(SwapOutcome.Committed);
   });
 
-  it("dado a escrita recente ser da própria troca anterior, quando desfaz logo depois, então não recusa", async () => {
+  it("given the recent write being from the previous swap itself, when undoing right after, then it does not refuse", async () => {
     // Given
     const lab = await labAB();
     const guarded = lab.swapper({ recentWriteWindowMs: 10_000 });
@@ -247,38 +247,38 @@ describe("segurança operacional", () => {
     expect(undone.outcome).toBe(SwapOutcome.Committed);
   });
 
-  it("dado outra troca em andamento (trava de processo vivo), quando troca, então recusa e não toca em nada", async () => {
+  it("given another swap in progress (lock held by a live process), when swapping, then it refuses and touches nothing", async () => {
     // Given
     const lab = await labAB();
     await writeFile(
       join(lab.paths.home, "swap.lock"),
-      JSON.stringify({ pid: process.pid, token: "outro", acquiredAt: lab.clock.now().toISOString() }),
+      JSON.stringify({ pid: process.pid, token: "other", acquiredAt: lab.clock.now().toISOString() }),
     );
     const before = await snapshotTree(lab.paths.userHome);
     // When
     const report = await lab.swapper().swap("b");
     // Then
     expect(report.outcome).toBe(SwapOutcome.Refused);
-    expect(report.messages[0]).toMatch(/outra troca/);
+    expect(report.messages[0]).toMatch(/another swap/);
     expect(await snapshotTree(lab.paths.userHome)).toEqual(before);
   });
 
-  it("dado trava de processo morto, quando troca, então assume a trava vencida e conclui", async () => {
+  it("given a lock from a dead process, when swapping, then it takes over the expired lock and completes", async () => {
     // Given
     const lab = await labAB();
     await writeFile(
       join(lab.paths.home, "swap.lock"),
-      JSON.stringify({ pid: 999999, token: "morto", acquiredAt: lab.clock.now().toISOString() }),
+      JSON.stringify({ pid: 999999, token: "dead", acquiredAt: lab.clock.now().toISOString() }),
     );
     // When
     const report = await lab.swapper({ isProcessAlive: () => false }).swap("b");
     // Then
     expect(report.outcome).toBe(SwapOutcome.Committed);
-    expect(report.messages.join(" ")).toMatch(/trava de uma troca anterior/);
+    expect(report.messages.join(" ")).toMatch(/lock from a previous swap/);
     expect(await listFiles(lab.paths.home)).not.toContain("swap.lock");
   });
 
-  it("dado duas trocas disparadas juntas, quando rodam, então no máximo uma conclui e o slot fica coerente com o estado", async () => {
+  it("given two swaps fired together, when they run, then at most one completes and the slot stays consistent with the state", async () => {
     // Given
     const lab = await labAB();
     const folder = await lab.seedFolder(account(lab, "c"), 1);

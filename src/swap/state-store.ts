@@ -7,11 +7,11 @@ import { SourceKind, VaultState } from "./constants.js";
 const accountStateSchema = z.object({
   state: z.enum([VaultState.Parked, VaultState.Active]),
   accountHash: z.string(),
-  /** true = a cópia do cofre é só backup (a viva está no slot) ou pode estar velha. */
+  /** true = the vault copy is only a backup (the live one is in the slot) or may be stale. */
   vaultObsolete: z.boolean(),
   label: z.string().nullable(),
   source: z.enum([SourceKind.Slot, SourceKind.Folder, SourceKind.Login]),
-  /** Pasta de origem do import, quando houver (aviso de dono duplicado). Caminho, nunca segredo. */
+  /** Source folder of the import, when there is one (used to warn about duplicate accounts). A path, never a secret. */
   sourceFolder: z.string().nullable(),
   updatedAt: z.string(),
 });
@@ -33,7 +33,7 @@ export function swapStatePath(paths: CcaPaths): string {
   return join(paths.home, "swap-state.json");
 }
 
-/** Estado da troca (sem segredo): quem está ativo, quem está guardado, se a cópia do cofre é só backup. */
+/** Swap state (no secrets): which account is active, which are parked, whether the vault copy is only a backup. */
 export class SwapStateStore {
   constructor(private readonly file: string) {}
 

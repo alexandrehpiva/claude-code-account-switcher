@@ -24,11 +24,11 @@ import type { AccountVaultState, SwapState, SwapStateStore } from "./state-store
 
 const ID_EXTRA_CHARACTERS = "-_";
 
-/** Texto da recusa de importar de uma pasta que continua viva em outro lugar. */
+/** Refusal text for importing from a folder that stays live somewhere else. */
 export const SHARED_OWNER_REFUSAL =
-  'importar de uma pasta deixaria o mesmo token de renovação vivo em dois lugares (a pasta e o cofre); a primeira renovação de um lado invalida o outro e força novo login. Recomendado: "cca vault login <id>", que faz um login independente. Só use --allow-shared-owner se a pasta de origem nunca mais for usada. Nada foi copiado';
+  'importing from a folder would leave the same refresh token live in two places (the folder and the vault); the first refresh on one side invalidates the other and forces a new login. Recommended: "cca vault login <id>", which does an independent login. Only use --allow-shared-owner if the source folder will never be used again. Nothing was copied';
 
-/** Id de conta: minúsculas, dígitos, `-` e `_` (sem ponto: nunca colide com `claude-accounts.backup.*`). */
+/** Account id: lowercase letters, digits, `-` and `_` (no dot: never collides with `claude-accounts.backup.*`). */
 export function assertValidAccountId(id: AccountId): void {
   let valid = id.length > 0 && id.length <= 40;
   for (const character of id) {
@@ -40,7 +40,7 @@ export function assertValidAccountId(id: AccountId): void {
   }
   if (!valid) {
     throw new SwapRefusedError(
-      "id de conta inválido: use minúsculas, dígitos, '-' e '_' (até 40 caracteres)",
+      "invalid account id: use lowercase letters, digits, '-' and '_' (up to 40 characters)",
     );
   }
 }
@@ -69,8 +69,9 @@ export interface VaultDeps {
 
 export interface ImportOptions {
   /**
-   * Aceita importar de uma pasta de outro dono vivo (ex.: pasta do assistente). Por padrão recusa: copiar a
-   * credencial deixa o mesmo token de renovação em dois lugares vivos, e a primeira renovação invalida o outro.
+   * Allows importing from a folder that another live holder still uses (e.g. an assistant's folder). Refused by
+   * default: copying the credential leaves the same refresh token live in two places, and the first refresh
+   * invalidates the other.
    */
   readonly allowSharedOwner?: boolean;
 }
@@ -82,7 +83,7 @@ export interface ImportResult {
   readonly warnings: readonly string[];
 }
 
-/** Cofre próprio: itens `claude-accounts.<id>` com credencial + identidade da mesma conta. */
+/** cca's own vault: `claude-accounts.<id>` items holding the credential + identity of the same account. */
 export class Vault {
   constructor(private readonly deps: VaultDeps) {}
 
@@ -98,13 +99,13 @@ export class Vault {
     const text = await this.deps.keychain.read(vaultService(id), this.deps.keychainAccount);
     if (text === undefined) {
       throw new SwapRefusedError(
-        `a conta ${id} não está no cofre; rode "cca vault import ${id} --from <pasta|slot>"`,
+        `account ${id} is not in the vault; run "cca vault import ${id} --from <folder|slot>"`,
       );
     }
     try {
       return decodeVaultEnvelope(text);
     } catch {
-      throw new SwapRefusedError(`o item do cofre da conta ${id} está num formato que não reconheço`);
+      throw new SwapRefusedError(`the vault item for account ${id} is in a format I do not recognize`);
     }
   }
 
@@ -113,14 +114,15 @@ export class Vault {
     await this.deps.keychain.write(vaultService(id), this.deps.keychainAccount, encoded);
     const stored = await this.deps.keychain.read(vaultService(id), this.deps.keychainAccount);
     if (stored !== encoded) {
-      throw new Error(`a releitura do item do cofre da conta ${id} não confere`);
+      throw new Error(`the readback of the vault item for account ${id} does not match`);
     }
   }
 
   /**
-   * Copia a credencial atual de uma conta para o cofre. Lê o item de origem: é comando do dono, nunca de teste
-   * contra o Keychain real. Importar do slot deixa a conta viva no slot (cópia do cofre = backup obsoleto);
-   * importar de pasta deixa a conta viva nos dois lugares (aviso de dono duplicado).
+   * Copies an account's current credential into the vault. It reads the source item: a user-run command, never
+   * run by tests against the real Keychain. Importing from the slot leaves the account live in the slot (the vault
+   * copy is an obsolete backup); importing from a folder leaves the account live in both places (duplicate-holder
+   * warning).
    */
   async import(
     id: AccountId,
@@ -144,16 +146,16 @@ export class Vault {
       credential = await readCredentialsFile(join(source.path, CREDENTIALS_FILE_NAME));
     }
     if (credential === undefined) {
-      throw new SwapRefusedError("não achei credencial na origem informada; nada foi copiado");
+      throw new SwapRefusedError("no credential found at the given source; nothing was copied");
     }
     if (!looksLikeClaudeCredential(credential)) {
       throw new SwapRefusedError(
-        "o item da origem não tem a forma de uma credencial do Claude Code; nada foi copiado",
+        "the source item does not have the shape of a Claude Code credential; nothing was copied",
       );
     }
     const identity = (await readOauthAccount(jsonPath)).oauthAccount;
     if (identity === undefined) {
-      throw new SwapRefusedError("a origem não tem oauthAccount (sem login); nada foi copiado");
+      throw new SwapRefusedError("the source has no oauthAccount (not logged in); nothing was copied");
     }
     const hash = accountHashOf(identity);
 
@@ -163,7 +165,7 @@ export class Vault {
     );
     if (duplicate !== undefined) {
       throw new SwapRefusedError(
-        `esta conta real já está no cofre como ${duplicate[0]}; uma conta tem um id só (um dono vivo por conta)`,
+        `this real account is already in the vault as ${duplicate[0]}; an account has a single id (one live holder per account)`,
       );
     }
 
@@ -184,7 +186,7 @@ export class Vault {
       const previous = state.activeAccountId;
       if (previous !== null && previous !== id && next.accounts[previous] !== undefined) {
         warnings.push(
-          `a conta ${previous} estava marcada como ativa e foi substituída fora do cca; a cópia dela no cofre pode estar velha`,
+          `account ${previous} was marked active and was replaced outside cca; its vault copy may be stale`,
         );
         next.accounts[previous] = {
           ...(next.accounts[previous] as AccountVaultState),
@@ -196,7 +198,7 @@ export class Vault {
       next.activeAccountId = id;
     } else {
       warnings.push(
-        "a pasta de origem continua com a mesma credencial: use a conta só num lugar por vez (um dono vivo por conta), senão a renovação de um lado invalida o outro",
+        "the source folder still holds the same credential: use the account in one place at a time (one live holder per account), otherwise a refresh on one side invalidates the other",
       );
     }
     await this.deps.stateStore.save(next);
@@ -212,9 +214,9 @@ export class Vault {
   }
 
   /**
-   * Guarda no cofre uma credencial obtida por login independente (`cca vault login`): token de renovação próprio,
-   * sem dono compartilhado. A conta entra como guardada (`parked`). Reaproveitar um id exige `replace` e a mesma
-   * conta real; a mesma conta real sob outro id é recusada (um id por conta).
+   * Stores in the vault a credential obtained by independent login (`cca vault login`): its own refresh token,
+   * not shared with any other holder. The account enters as parked. Reusing an id requires `replace` and the
+   * same real account; the same real account under another id is refused (one id per account).
    */
   async recordLogin(
     id: AccountId,
@@ -226,7 +228,7 @@ export class Vault {
     assertValidAccountId(id);
     if (!looksLikeClaudeCredential(credential)) {
       throw new SwapRefusedError(
-        "o login não produziu uma credencial com a forma esperada do Claude Code; nada foi guardado",
+        "the login did not produce a credential with the expected Claude Code shape; nothing was stored",
       );
     }
     const hash = accountHashOf(identity);
@@ -234,12 +236,12 @@ export class Vault {
     const existing = state.accounts[id];
     if (existing !== undefined && !replace) {
       throw new SwapRefusedError(
-        `a conta ${id} já está no cofre; para refazer o login dela use --replace (o login novo substitui a cópia do cofre)`,
+        `account ${id} is already in the vault; to redo its login use --replace (the new login replaces the vault copy)`,
       );
     }
     if (existing !== undefined && existing.accountHash !== hash) {
       throw new SwapRefusedError(
-        `o login feito é de outra conta real; o id ${id} já pertence a outra conta. Nada foi guardado`,
+        `the login belongs to a different real account; id ${id} already belongs to another account. Nothing was stored`,
       );
     }
     const duplicate = Object.entries(state.accounts).find(
@@ -247,14 +249,14 @@ export class Vault {
     );
     if (duplicate !== undefined) {
       throw new SwapRefusedError(
-        `esta conta real já está no cofre como ${duplicate[0]}; uma conta tem um id só (um dono vivo por conta)`,
+        `this real account is already in the vault as ${duplicate[0]}; an account has a single id (one live holder per account)`,
       );
     }
     await this.put(id, credential, identity);
     const now = this.deps.clock.now().toISOString();
     const isActive = existing?.state === VaultState.Active && state.activeAccountId === id;
     const entry: AccountVaultState = {
-      // Conta que está viva no slot continua ativa: o login novo é só a cópia do cofre, ainda assim só backup.
+      // An account that is live in the slot stays active: the new login is only the vault copy, still just a backup.
       state: isActive ? VaultState.Active : VaultState.Parked,
       accountHash: hash,
       vaultObsolete: isActive,
