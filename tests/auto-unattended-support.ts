@@ -39,7 +39,9 @@ export class FakeCommands implements CommandRunner {
     this.calls.push({ command, args, input });
     if (command === "ps") return this.psOutput;
     if (command === "lsof") return this.lsofOutput;
+    if (command === WA_PATH && args[0] === "--version") return "wa 1.0.0";
     if (command === WA_PATH && args[0] === "status") return this.waStatus;
+    if (command === WA_PATH && args[0] === "notify" && args[1] === "--help") return "Usage: wa notify --source <label>";
     if (command === WA_PATH && this.failWa) throw new CommandError("failed", "");
     if (command === "my-notifier" && this.failCustom) throw new CommandError("failed", "");
     if (command === "launchctl" && this.failLaunchctl) throw new CommandError("failed", "");
@@ -48,7 +50,7 @@ export class FakeCommands implements CommandRunner {
 
   get messages(): string[] {
     return this.calls
-      .filter((call) => call.command === WA_PATH && call.args[0] === "notify")
+      .filter((call) => call.command === WA_PATH && call.args[0] === "notify" && call.args[1] !== "--help")
       .map((call) => call.input ?? "");
   }
 

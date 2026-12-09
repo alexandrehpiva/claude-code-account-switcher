@@ -40,7 +40,9 @@ class FakeCommands implements CommandRunner {
     this.calls.push({ command, args, input });
     if (command === PATH_CLAUDE) return this.pathVersionOutput;
     if (command === "git" && this.failGit) throw new CommandError("failed", "");
+    if (command === WA_PATH && args[0] === "--version") return "wa 1.0.0";
     if (command === WA_PATH && args[0] === "status") return this.waStatus;
+    if (command === WA_PATH && args[0] === "notify" && args[1] === "--help") return "Usage: wa notify --source <label>";
     if (command === WA_PATH && this.failNotify) throw new CommandError("failed", "");
     if (command === "my-notifier" && this.failCustom) throw new CommandError("failed", "");
     return "";
@@ -48,7 +50,7 @@ class FakeCommands implements CommandRunner {
 
   get messages(): string[] {
     return this.calls
-      .filter((call) => call.command === WA_PATH && call.args[0] === "notify")
+      .filter((call) => call.command === WA_PATH && call.args[0] === "notify" && call.args[1] !== "--help")
       .map((call) => call.input ?? "");
   }
 
@@ -551,10 +553,12 @@ describe("guard: notification channels", () => {
     // Then
     const calls = env.commands.of(WA_PATH);
     expect(calls.map((call) => call.args)).toEqual([
+      ["--version"],
       ["status", "--json"],
-      ["notify", "--kind", "final_report", "--text", "-"],
+      ["notify", "--help"],
+      ["notify", "--kind", "final_report", "--source", "cca", "--text", "-"],
     ]);
-    expect(calls[1]?.input).toContain("I paused auto-swap");
+    expect(calls[3]?.input).toContain("I paused auto-swap");
     expect(await guardEvents(env, "guard.notify")).toMatchObject([{ action: "sent", channel: "whatsapp" }]);
   });
 

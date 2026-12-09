@@ -46,8 +46,10 @@ describe("unattended auto-swap: decision rule", () => {
     ]);
     const wa = commands.calls.filter((call) => call.command === WA_PATH);
     expect(wa.map((call) => call.args)).toEqual([
+      ["--version"],
       ["status", "--json"],
-      ["notify", "--kind", "final_report", "--text", "-"],
+      ["notify", "--help"],
+      ["notify", "--kind", "final_report", "--source", "cca", "--text", "-"],
     ]);
     expect(JSON.stringify(wa.map((call) => call.args))).not.toContain("Swapped");
     const events = await readEvents(lab);
