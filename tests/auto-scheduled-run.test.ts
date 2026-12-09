@@ -399,6 +399,23 @@ describe("cca auto simulate --scenario", () => {
     expect(blocked.out.join("\n")).toContain("Action: swap. Reason: exit-blocked.");
   });
 
+  it("given the pro-burst-after-swap scenario, when it runs, then it prints the estimate origin and sends the load to the account that lasts, writing nothing", async () => {
+    // Given
+    const lab = await setup([{ id: "a", cls: "work" }]);
+    const commands = new FakeCommands();
+    // When
+    const run = await runCca(lab, commands, ["simulate", "--scenario", "pro-burst-after-swap"]);
+    // Then
+    const text = run.out.join("\n");
+    expect(run.exitCode).toBe(0);
+    expect(text).toContain("Scenario pro-burst-after-swap:");
+    expect(text).toContain("swap to work-b");
+    expect(text).toContain("Skipped for a short runway at the estimated load: personal (about 13 min)");
+    expect(text).toContain("Runway at the estimated load: work-b about 1 h; personal about 13 min.");
+    expect(await readEvents(lab)).toEqual([]);
+    expect(commands.calls).toEqual([]);
+  });
+
   it("given --json, when the scenario runs, then it prints the decision and the projection", async () => {
     // Given
     const lab = await setup([{ id: "a", cls: "work" }]);

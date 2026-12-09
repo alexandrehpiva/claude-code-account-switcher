@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { Origin, type OriginName, originOfRun } from "../core/origin.js";
 import type { CcaPaths } from "../core/paths.js";
 import type { ClockPort } from "../core/types.js";
 import { GuardService } from "../guard/guard-service.js";
@@ -15,8 +16,10 @@ import { PolicyStore } from "../policy/policy-store.js";
 import { ReservationStore } from "../registry/reservations.js";
 import { SwapOutcome } from "../swap/constants.js";
 import { SwapRefusalCode } from "../swap/errors.js";
-import type { ProcessAliveCheck } from "../swap/lock.js";
+import { type ProcessAliveCheck, systemProcessAlive } from "../swap/lock.js";
 import type { HotSwapper } from "../swap/swapper.js";
+import { DetachedClaudeLauncher, type WakeLauncher } from "../wake/detached-launcher.js";
+import { hasSessionsToWake, runWake, WakeTrigger } from "../wake/wake-run.js";
 import type { AutoConfig } from "./auto-config.js";
 import { type AutoState, AutoStateStore, nextHarvestState } from "./auto-state.js";
 import { type CheckInterval, checkIntervalAfter } from "./check-interval.js";
@@ -63,6 +66,8 @@ export interface UnattendedContext {
   readonly fresh?: boolean;
   /** Claude Code just reported a limit (the limit hook): measures fresh and any exit skips the minimum interval between swaps. */
   readonly limitHit?: boolean;
+  /** The run was asked for by an external client (`cca limit-hit`): only changes the origin written to events, journals and the log. */
+  readonly client?: boolean;
   /** A run of the schedule: it measures again (ignoring the cache) when the last real measurement is older than `minMeasureSeconds`. */
   readonly scheduled?: boolean;
   readonly paths: CcaPaths;
@@ -83,6 +88,8 @@ export interface UnattendedContext {
   readonly sleep?: Sleep;
   /** Tests only: replaces the liveness check of the run-lock holder (default: `process.kill(pid, 0)`). */
   readonly isProcessAlive?: ProcessAliveCheck;
+  /** Tests only: replaces the detached `claude --resume` of the wake step. */
+  readonly wakeLauncher?: WakeLauncher;
   /** Tests only: poll interval (ms) while waiting for the run lock. */
   readonly runLockPollMs?: number;
   /** false = only decides and records the decision (no swap, no notification). */
@@ -168,7 +175,7 @@ async function recordNextCheck(
   const interval: CheckInterval = swapAttempted
     ? // After a swap, or a refused or failed attempt: confirm the new situation soon.
       { seconds: config.checkMinSeconds, reason: "urgent" }
-    : checkIntervalAfter(result.decision, config);
+    : checkIntervalAfter(result.decision, config, clock.now());
   const at = new Date(clock.now().getTime() + interval.seconds * MS_PER_SECOND).toISOString();
   const store = new AutoStateStore(paths.autoStateFile);
   await store.update({ nextCheckAt: at });
@@ -177,11 +184,17 @@ async function recordNextCheck(
 
 async function runCycle(context: UnattendedContext): Promise<CycleResult> {
   const { paths, config, clock, log } = context;
+  const origin = originOfRun(context);
   const events = new EventLog(paths.eventsFile);
   const stateStore = new AutoStateStore(paths.autoStateFile);
 
   const external = await context.swapper.syncWithSlot();
-  if (external !== null) log(`Notice: ${external}.`);
+  if (external !== null) {
+    log(`Notice: ${external}.`);
+    // Not a swap cca did: the slot changed under it (a /login, the VS Code extension). Recorded so the history
+    // can tell it apart from the swaps that cca delivered.
+    await events.append(externalSwitchEvent(config, clock.now(), external));
+  }
 
   const snapshot = await new AccountSource(paths).load();
   const activeId = snapshot.state.activeAccountId;
@@ -251,9 +264,18 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
   // A `keep` with the same reason as the last decision event, a few minutes ago, is not written again: the log line
   // below still shows it, but `events.jsonl` does not grow on every measured run.
   if (!isRepeatedKeep(state, decision, now, context.apply)) {
-    await events.append(
-      eventOf(config, now, EventType.AutoDecision, decision, decision.action, swapping && context.apply),
-    );
+    await events.append({
+      ...eventOf(
+        config,
+        now,
+        EventType.AutoDecision,
+        decision,
+        decision.action,
+        swapping && context.apply,
+        origin,
+      ),
+      ...(decision.rejected.length === 0 ? {} : { rejected: decision.rejected }),
+    });
     if (context.apply) {
       await save({
         lastDecisionEvent: { action: decision.action, reason: decision.reason, at: now.toISOString() },
@@ -276,7 +298,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
     try {
       const channel = await notifier.send(text);
       const action = channel === NotifyChannel.Fallback ? NOTIFY_FALLBACK : NOTIFY_SENT;
-      await events.append(notifyEvent(config, clock.now(), decision, action, text, channel));
+      await events.append(notifyEvent(config, clock.now(), decision, action, text, origin, channel));
       return true;
     } catch {
       // Fixed text: the error message may carry the command's arguments.
@@ -287,10 +309,43 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
           decision,
           NOTIFY_FAILED,
           "failed to send the notification; the swap was kept",
+          origin,
         ),
       );
       log("Failed to send the notification; the swap was kept.");
       return false;
+    }
+  };
+
+  /**
+   * Wakes the sessions that a limit stopped (see `cca wake`). A failure here is only a log line and an event: it never
+   * undoes a swap and never throws. `onlyIfAny` skips the step (no event) when no session qualifies, so the cheap check
+   * can run on every measured run.
+   */
+  const wakeSessions = async (
+    trigger: WakeTrigger,
+    activeAccountId: string,
+    onlyIfAny: boolean,
+  ): Promise<void> => {
+    if (!context.apply) return;
+    try {
+      const claude = (await context.resolveExecutable?.("claude")) ?? context.claudeCommand;
+      const wakeContext = {
+        paths,
+        clock,
+        config: config.wake,
+        notifier,
+        launcher: context.wakeLauncher ?? new DetachedClaudeLauncher({ claudeCommand: claude }),
+        isProcessAlive: context.isProcessAlive ?? systemProcessAlive,
+        activeAccountId,
+        trigger,
+        origin,
+        log,
+      };
+      if (onlyIfAny && (config.wake.mode === "off" || !(await hasSessionsToWake(wakeContext)))) return;
+      await runWake(wakeContext);
+    } catch {
+      log("Notice: waking the stopped sessions failed; the swap was kept.");
     }
   };
 
@@ -319,6 +374,13 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
         // The situation has passed: a new squeeze in the future will be notified again.
         await save({ noCandidateKey: null, failureKey: null });
       }
+      // The active account has headroom: sessions that stopped on an earlier account can go on.
+      if (
+        decision.action === UnattendedAction.Keep &&
+        decision.reason === UnattendedReason.ActiveWithinLimit
+      ) {
+        if (activeId !== null) await wakeSessions(WakeTrigger.Recovered, activeId, true);
+      }
     }
     return { decision, outcome: null, journalId: null, notified: null };
   }
@@ -330,7 +392,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
   if (pause !== null) {
     const text = pausedBySentinelText(pause.version, pause.reason);
     await events.append({
-      ...eventOf(config, now, EventType.AutoDecision, decision, "paused", false),
+      ...eventOf(config, now, EventType.AutoDecision, decision, "paused", false, origin),
       reason: "guard-paused",
       message: text,
     });
@@ -345,7 +407,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
   // retried with a short backoff until it commits or `swapPersistMinutes` pass. Each attempt line is an event.
   const attemptEvent = async (record: AttemptRecord): Promise<void> => {
     await events.append({
-      ...eventOf(config, clock.now(), EventType.AutoSwap, decision, record.report.outcome, true),
+      ...eventOf(config, clock.now(), EventType.AutoSwap, decision, record.report.outcome, true, origin),
       reason: record.code,
       journalId: record.report.journalId,
       message: attemptMessage(record),
@@ -360,7 +422,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
   };
   const waitEvent = async (record: WaitRecord): Promise<void> => {
     await events.append({
-      ...eventOf(config, clock.now(), EventType.AutoSwap, decision, "deferred", true),
+      ...eventOf(config, clock.now(), EventType.AutoSwap, decision, "deferred", true, origin),
       reason: record.code,
       message: record.message,
     });
@@ -379,6 +441,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
       ...(context.isProcessAlive === undefined ? {} : { isAlive: context.isProcessAlive }),
     }),
     holder: context.limitHit === true ? "limit-hit" : context.scheduled === true ? "scheduled" : "manual",
+    origin,
     ...(context.runLockPollMs === undefined ? {} : { pollMs: context.runLockPollMs }),
     onAttempt: attemptEvent,
     onWait: waitEvent,
@@ -410,6 +473,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
       swapDoneText(snapshot.views, decision) +
         (slow ? slowSwapSuffix(delivery.elapsedMs, delivery.attempts) : ""),
     );
+    await wakeSessions(WakeTrigger.Swap, decision.to, false);
     return { decision, outcome: report.outcome, journalId: report.journalId, notified };
   }
   await save({ harvest: nextHarvestState(state.harvest, decision, report.outcome, activeId) });
@@ -421,7 +485,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
     const rounds = sameSwap ? previous.rounds + 1 : 1;
     await save({ refusal: { key: failureKey, rounds, notified: alreadyNotified } });
     await events.append({
-      ...eventOf(config, clock.now(), EventType.AutoSwap, decision, "deadline", true),
+      ...eventOf(config, clock.now(), EventType.AutoSwap, decision, "deadline", true, origin),
       reason: DeliveryCode.Deadline,
       message: `the swap did not commit within ${config.swapPersistMinutes} min (${delivery.attempts} attempts)`,
     });
@@ -503,6 +567,7 @@ function eventOf(
   decision: UnattendedDecision,
   action: string,
   applied: boolean,
+  origin: OriginName,
 ): CcaEvent {
   return {
     version: 1,
@@ -520,6 +585,28 @@ function eventOf(
     message: decision.message,
     worstPercent: decision.fromWorst?.percent ?? null,
     unattended: true,
+    origin,
+  };
+}
+
+/** The slot showed another account than cca's state: someone switched outside cca. */
+function externalSwitchEvent(config: AutoConfig, at: Date, notice: string): CcaEvent {
+  return {
+    version: 1,
+    at: at.toISOString(),
+    type: EventType.AutoSwap,
+    action: "detected",
+    reason: "external-switch",
+    from: null,
+    to: null,
+    folder: "",
+    thresholdPercent: config.thresholdPercent,
+    fiveHourPercent: null,
+    blocked: false,
+    applied: false,
+    message: notice,
+    unattended: true,
+    origin: Origin.External,
   };
 }
 
@@ -529,10 +616,11 @@ function notifyEvent(
   decision: UnattendedDecision,
   action: string,
   message: string,
+  origin: OriginName,
   channel?: NotifyChannel,
 ): CcaEvent {
   return {
-    ...eventOf(config, at, EventType.AutoNotify, decision, action, true),
+    ...eventOf(config, at, EventType.AutoNotify, decision, action, true, origin),
     message,
     ...(channel === undefined ? {} : { channel }),
   };

@@ -122,6 +122,7 @@ describe("cca status with the vault", () => {
       activeLabel: "b",
       parkedIds: ["a"],
       vaultOnlyIds: [],
+      changedAt: null,
     });
     const byId = Object.fromEntries(report.accounts.map((entry: { id: string }) => [entry.id, entry]));
     expect(byId.a.vault.state).toBe("parked");

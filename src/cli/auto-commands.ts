@@ -23,11 +23,19 @@ import {
   DEFAULT_SAFETY_MARGIN_PERCENT,
   DEFAULT_SWAP_PERSIST_MINUTES,
   DEFAULT_THRESHOLD_PERCENT,
+  DEFAULT_UNKNOWN_LOAD_PERCENT_PER_MINUTE,
   DEFAULT_URGENT_RECENT_WRITE_MS,
+  DEFAULT_WAKE_MAX_SESSIONS,
+  DEFAULT_WAKE_MODE,
   defaultAutoConfig,
   isUnattendedAllowed,
+  WAKE_MODES,
+  type WakeMode,
+  wakeConfigSchema,
 } from "../auto/auto-config.js";
+import { AutoStateStore } from "../auto/auto-state.js";
 import { type CommandRunner, realCommandRunner } from "../auto/command-runner.js";
+import { describeTickStatus, gapLine, recordTick, tickStatus } from "../auto/heartbeat.js";
 import { trimLogFile } from "../auto/log-retention.js";
 import { SCENARIO_NAMES, type ScenarioName } from "../auto/scenarios.js";
 import {
@@ -47,7 +55,9 @@ import {
   simulationJson,
 } from "../auto/simulate.js";
 import { SWAP_LOCK_WAIT_MS } from "../auto/swap-delivery.js";
-import { isCheckDue, runUnattendedCycle, type Sleep } from "../auto/unattended-run.js";
+import { UnattendedAction } from "../auto/unattended-decision.js";
+import { isCheckDue, runUnattendedCycle, type Sleep, type UnattendedResult } from "../auto/unattended-run.js";
+import { Origin, originOfRun } from "../core/origin.js";
 import { resolvePaths, searchPathOf } from "../core/paths.js";
 import { systemClock } from "../core/types.js";
 import { AccountSource } from "../integration/account-source.js";
@@ -70,11 +80,15 @@ import { PolicyStore } from "../policy/policy-store.js";
 import { RESERVATION_HOLDERS, ReservationStore } from "../registry/reservations.js";
 import { UserFacingError } from "../registry/user-error.js";
 import { SwapOutcome } from "../swap/constants.js";
+import type { WakeLauncher } from "../wake/detached-launcher.js";
+import { recordClientSession } from "../wake/record.js";
 import { createSwapRuntime, type LiveFlags, type SwapCliDeps } from "./swap-commands.js";
 
 const JSON_INDENT = 2;
 const MAX_PERCENT = 100;
 const NOT_AUTHORIZED = "not-authorized";
+const NOT_AUTHORIZED_MESSAGE =
+  "unattended auto-swap is not authorized (auto.json missing or turned off). To authorize: cca auto enable. Nothing was done.";
 
 export interface AutoCliDeps extends SwapCliDeps {
   /** `claude -p /usage` process (only with `--measure`). Default: the real one. */
@@ -85,6 +99,8 @@ export interface AutoCliDeps extends SwapCliDeps {
   readonly commandRunner?: CommandRunner;
   /** Tests only: replaces the sending of the auto-swap notification. */
   readonly notifier?: Notifier;
+  /** Tests only: replaces the detached `claude --resume` used to wake stopped sessions. */
+  readonly wakeLauncher?: WakeLauncher;
   /** Terminal for the fallback notification. Default: stderr when it is a terminal, else none. */
   readonly writeTerminal?: ((text: string) => void) | null;
   /** Tests only: wait between attempts of a swap refused because of a recent write. Default: real `setTimeout`. */
@@ -127,7 +143,8 @@ interface SmartSwapParameter {
     | "swapRetryMaxMs"
     | "urgentRecentWriteMs"
     | "runLockWaitSeconds"
-    | "swapSlowNotifySeconds";
+    | "swapSlowNotifySeconds"
+    | "unknownLoadPercentPerMinute";
   readonly min: number;
   /** null = no ceiling (minutes and hours). */
   readonly max: number | null;
@@ -252,6 +269,14 @@ const SMART_SWAP_PARAMETERS: readonly SmartSwapParameter[] = [
     max: null,
   },
   {
+    flag: "--unknown-load-pp-min <points>",
+    description:
+      "pace (points per minute of the candidate's 5 h window) assumed for a destination when no load is known and sessions are open (0 = no floor)",
+    key: "unknownLoadPercentPerMinute",
+    min: 0,
+    max: null,
+  },
+  {
     flag: "--swap-persist-min <minutes>",
     description:
       "an urgent swap keeps retrying for this long (min) before it is left to the next run (0 = few attempts only)",
@@ -306,9 +331,18 @@ interface AutoOptions extends LiveFlags {
   fresh?: boolean;
   limitHit?: boolean;
   scheduled?: boolean;
+  /** Set by `cca limit-hit` (never a flag of `cca auto`): the run was asked for by an external client. */
+  client?: boolean;
   json?: boolean;
   recentWindowMs?: string;
 }
+
+/** What one unattended run came to, before anything is printed (shared by `cca auto --unattended` and `cca limit-hit`). */
+type UnattendedRun =
+  | { readonly kind: "unauthorized" }
+  | { readonly kind: "config-error"; readonly message: string }
+  | { readonly kind: "not-due" }
+  | { readonly kind: "done"; readonly result: UnattendedResult };
 
 /**
  * `cca auto`: decides, based on measured usage and the policy, whether the account active in the slot should be
@@ -435,7 +469,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       if (wantsApply && swapTo !== null) {
         if (await runtime.authorize(touchesReal, options, "swaps the active account")) {
           // Queue briefly behind another swap (a scheduled run or a hook) instead of refusing at once.
-          const report = await swapper.swap(swapTo, { waitMs: SWAP_LOCK_WAIT_MS });
+          const report = await swapper.swap(swapTo, { waitMs: SWAP_LOCK_WAIT_MS, origin: Origin.ManualAuto });
           outcome = report.outcome;
           journalId = report.journalId;
           if (options.json !== true) runtime.show(report);
@@ -471,7 +505,11 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
   const resolveExecutable = deps.resolveExecutable ?? executableFinder(searchPathOf(deps.env));
   const configStore = (): AutoConfigStore => new AutoConfigStore(runtime.context().paths.autoConfigFile);
 
-  async function runUnattended(options: AutoOptions): Promise<void> {
+  /** Runs the unattended machinery (authorization, minimum interval, run lock, swap, wake) and reports what happened. */
+  async function performUnattended(
+    options: AutoOptions,
+    logOverride?: (line: string) => void,
+  ): Promise<UnattendedRun> {
     const { paths, swapper } = runtime.context(
       options.recentWindowMs === undefined ? undefined : Number(options.recentWindowMs),
     );
@@ -479,19 +517,16 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
     try {
       config = await new AutoConfigStore(paths.autoConfigFile).load();
     } catch (error) {
-      io.err(error instanceof UserFacingError ? error.message : "could not read auto.json");
-      setExitCode(2);
-      return;
+      return {
+        kind: "config-error",
+        message: error instanceof UserFacingError ? error.message : "could not read auto.json",
+      };
     }
     const apply = options.apply === true;
-    if (apply && !isUnattendedAllowed(config)) {
-      io.err(
-        "unattended auto-swap is not authorized (auto.json missing or turned off). To authorize: cca auto enable. Nothing was done.",
-      );
-      setExitCode(2);
-      return;
-    }
-    const stamp = (line: string): void => io.out(`[${clock.now().toISOString()}] ${line}`);
+    if (apply && !isUnattendedAllowed(config)) return { kind: "unauthorized" };
+    const origin = originOfRun(options);
+    const stamp =
+      logOverride ?? ((line: string): void => io.out(`[${clock.now().toISOString()}] [${origin}] ${line}`));
     const forced = options.fresh === true || options.limitHit === true;
     const due = {
       paths,
@@ -503,10 +538,16 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
     };
     // launchd never rotates the redirected log: the scheduled run keeps it bounded.
     if (options.scheduled === true) await trimLogFile(paths.autoLogFile);
-    if (options.scheduled === true && !forced && !(await isCheckDue(due))) {
-      if (options.json === true) io.out(JSON.stringify({ version: 1, skipped: true }, null, JSON_INDENT));
-      return;
+    if (options.scheduled === true) {
+      // Heartbeat: every tick, due or not, so a silent stretch leaves a trace (event and log line).
+      try {
+        const gap = await recordTick(paths, due.config, clock.now());
+        if (gap !== null) stamp(gapLine(gap));
+      } catch {
+        // The heartbeat is a diagnostic aid: failing to write it must never stop a swap.
+      }
     }
+    if (options.scheduled === true && !forced && !(await isCheckDue(due))) return { kind: "not-due" };
     const result = await runUnattendedCycle({
       paths,
       config: config ?? defaultAutoConfig(),
@@ -519,19 +560,85 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       resolveExecutable,
       writeTerminal: deps.writeTerminal === undefined ? stderrTerminalWriter() : deps.writeTerminal,
       ...(deps.notifier === undefined ? {} : { notifier: deps.notifier }),
+      ...(deps.wakeLauncher === undefined ? {} : { wakeLauncher: deps.wakeLauncher }),
       ...(deps.sleep === undefined ? {} : { sleep: deps.sleep }),
       apply,
       fresh: options.fresh === true,
       limitHit: options.limitHit === true,
       scheduled: options.scheduled === true,
+      client: options.client === true,
       log: stamp,
     });
-    if (options.json === true) {
-      io.out(JSON.stringify({ version: 1, ...result }, null, JSON_INDENT));
-    }
-    const failedOutcomes: readonly string[] = [SwapOutcome.RolledBack, SwapOutcome.RestoreFailed];
-    setExitCode(result.outcome !== null && failedOutcomes.includes(result.outcome) ? 1 : 0);
+    return { kind: "done", result };
   }
+
+  const FAILED_OUTCOMES: readonly string[] = [SwapOutcome.RolledBack, SwapOutcome.RestoreFailed];
+
+  async function runUnattended(options: AutoOptions): Promise<void> {
+    const run = await performUnattended(options);
+    if (run.kind === "config-error") {
+      io.err(run.message);
+      setExitCode(2);
+    } else if (run.kind === "unauthorized") {
+      io.err(NOT_AUTHORIZED_MESSAGE);
+      setExitCode(2);
+    } else if (run.kind === "not-due") {
+      if (options.json === true) io.out(JSON.stringify({ version: 1, skipped: true }, null, JSON_INDENT));
+    } else {
+      if (options.json === true) {
+        io.out(JSON.stringify({ version: 1, ...run.result }, null, JSON_INDENT));
+      }
+      setExitCode(run.result.outcome !== null && FAILED_OUTCOMES.includes(run.result.outcome) ? 1 : 0);
+    }
+  }
+
+  program
+    .command("limit-hit")
+    .description(
+      "For a client that hit a usage limit (for example an assistant running `claude -p`): measures fresh and swaps now if the rules allow. Same as `cca auto --apply --unattended --limit-hit`, with a stable output.",
+    )
+    .option("--json", "one stable JSON object on one line")
+    .option(
+      "--session <id>",
+      "records this session as stopped (id and current folder only) so it is woken after the swap",
+    )
+    .action(async (options: { json?: boolean; session?: string }) => {
+      const { paths, swapper } = runtime.context();
+      if (options.session !== undefined) {
+        try {
+          await recordClientSession(
+            { paths, clock, commands },
+            options.session,
+            resolve(deps.cwd ?? process.cwd()),
+            null,
+          );
+        } catch {
+          // A missed record only means a missed wake: the swap request must go on.
+        }
+      }
+      // Nothing but the final answer goes to stdout, so the output stays parseable.
+      const run = await performUnattended(
+        {
+          threshold: String(DEFAULT_SWITCH_THRESHOLD_PERCENT),
+          apply: true,
+          unattended: true,
+          limitHit: true,
+          client: true,
+          fresh: true,
+        },
+        () => undefined,
+      );
+      let active: string | null = null;
+      try {
+        await swapper.syncWithSlot();
+        active = (await swapper.loadState()).activeAccountId;
+      } catch {
+        // Unknown active account: reported as null.
+      }
+      const answer = limitHitAnswer(run, active);
+      io.out(options.json === true ? JSON.stringify(answer.body) : answer.body.message);
+      setExitCode(answer.exitCode);
+    });
 
   // `auto` options only apply before the subcommand; `enable --threshold` belongs to the subcommand.
   program.enablePositionalOptions();
@@ -550,6 +657,14 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
     option: new Option(parameter.flag, parameter.description),
   }));
   for (const { option } of smartSwapOptions) enable.addOption(option);
+  enable
+    .addOption(
+      new Option("--wake-mode <mode>", "what to do with sessions a limit stopped, after a swap").choices(
+        WAKE_MODES,
+      ),
+    )
+    .option("--wake-prompt <text>", "message sent to a resumed session (wake mode resume)")
+    .option("--wake-max-sessions <n>", "sessions handled by one wake run");
   enable.action(async (options: { threshold?: string; authorizedBy?: string } & Record<string, unknown>) => {
     const store = configStore();
     let current: AutoConfig;
@@ -587,6 +702,18 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       }
       smart[parameter.key] = value;
     }
+    const wake = { ...current.wake };
+    if (typeof options.wakeMode === "string") wake.mode = options.wakeMode as WakeMode;
+    if (typeof options.wakePrompt === "string") wake.prompt = options.wakePrompt;
+    if (typeof options.wakeMaxSessions === "string") wake.maxSessions = Number(options.wakeMaxSessions);
+    const wakeCheck = wakeConfigSchema.safeParse(wake);
+    if (!wakeCheck.success) {
+      io.err(
+        "the wake options are invalid: --wake-prompt needs 1 to 500 characters and --wake-max-sessions a whole number from 1 to 50",
+      );
+      setExitCode(2);
+      return;
+    }
     const merged = { ...current, ...smart };
     if (merged.checkMinSeconds > merged.checkMaxSeconds) {
       io.err("--check-min-seconds must not be greater than --check-max-seconds");
@@ -601,6 +728,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
     const next: AutoConfig = {
       ...current,
       ...smart,
+      wake: wakeCheck.data,
       enabled: true,
       unattended: true,
       authorizedBy: options.authorizedBy ?? current.authorizedBy ?? "the user, via cca auto enable",
@@ -629,6 +757,47 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
         io.out("To remove the schedule: cca auto uninstall-schedule");
       } catch (error) {
         io.err(error instanceof UserFacingError ? error.message : "could not read auto.json");
+        setExitCode(2);
+      }
+    });
+
+  auto
+    .command("status")
+    .description(
+      "Shows whether the scheduled monitor is alive: the last tick, the next check and the last measurement.",
+    )
+    .option("--json", "stable JSON output")
+    .action(async (options: { json?: boolean }) => {
+      try {
+        const { paths } = runtime.context();
+        const config = (await configStore().load()) ?? defaultAutoConfig();
+        const state = await new AutoStateStore(paths.autoStateFile).load();
+        const now = clock.now();
+        const tick = tickStatus(state.lastTickAt, config, now);
+        if (options.json === true) {
+          io.out(
+            JSON.stringify(
+              {
+                version: 1,
+                lastTickAt: state.lastTickAt,
+                sinceTickSeconds: tick.sinceTickSeconds,
+                silentLimitSeconds: tick.limitSeconds,
+                silent: tick.silent,
+                nextCheckAt: state.nextCheckAt,
+                lastMeasuredAt: state.lastMeasuredAt,
+              },
+              null,
+              JSON_INDENT,
+            ),
+          );
+          return;
+        }
+        io.out(`Auto-swap: ${config.enabled && config.unattended ? "on" : "off"}.`);
+        for (const line of describeTickStatus(tick)) io.out(line);
+        io.out(`Next check: ${state.nextCheckAt ?? "not recorded"}.`);
+        io.out(`Last real measurement: ${state.lastMeasuredAt ?? "not recorded"}.`);
+      } catch (error) {
+        io.err(error instanceof UserFacingError ? error.message : "could not read the auto state");
         setExitCode(2);
       }
     });
@@ -775,6 +944,78 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
     });
 }
 
+/** The stable answer of `cca limit-hit --json` (version 1). No field carries a secret. */
+export interface LimitHitAnswer {
+  readonly version: 1;
+  readonly action: "swap" | "keep" | "wait" | "error" | "disabled";
+  readonly reason: string;
+  readonly swapped: boolean;
+  readonly from: string | null;
+  readonly to: string | null;
+  readonly activeAccountId: string | null;
+  /** When the first limited account comes back (ISO), in `wait`; null otherwise or when unknown. */
+  readonly firstReturnAt: string | null;
+  readonly message: string;
+}
+
+/** Maps what the unattended run came to onto the answer and the exit code (0 decided, 1 swap failed, 2 not authorized). */
+function limitHitAnswer(
+  run: UnattendedRun,
+  active: string | null,
+): { readonly body: LimitHitAnswer; readonly exitCode: number } {
+  const base = {
+    version: 1,
+    swapped: false,
+    from: null,
+    to: null,
+    activeAccountId: active,
+    firstReturnAt: null,
+  } as const;
+  if (run.kind === "unauthorized") {
+    return {
+      body: { ...base, action: "disabled", reason: "not-authorized", message: NOT_AUTHORIZED_MESSAGE },
+      exitCode: 2,
+    };
+  }
+  if (run.kind !== "done") {
+    const message = run.kind === "config-error" ? run.message : "nothing to do";
+    return { body: { ...base, action: "error", reason: "config-unreadable", message }, exitCode: 1 };
+  }
+  const { decision, outcome } = run.result;
+  const common = { ...base, reason: decision.reason, from: decision.from, to: decision.to };
+  if (decision.action === UnattendedAction.Swap && decision.to !== null) {
+    if (outcome !== null && outcome !== SwapOutcome.Committed) {
+      return {
+        body: {
+          ...common,
+          action: "error",
+          reason: outcome,
+          message: `The swap from ${decision.from ?? "?"} to ${decision.to} did not complete (${outcome}); the slot was left as it was.`,
+        },
+        exitCode: 1,
+      };
+    }
+    // `outcome` null: another run held the lock and delivered (or is delivering) it; the active account tells which.
+    const swapped = outcome === SwapOutcome.Committed || active === decision.to;
+    const message = swapped
+      ? `Swapped the active account from ${decision.from ?? "?"} to ${decision.to}. Launch the process again.`
+      : `A swap to ${decision.to} is being delivered by another run. Try again shortly.`;
+    return { body: { ...common, action: "swap", swapped, message }, exitCode: 0 };
+  }
+  if (decision.action === UnattendedAction.Wait) {
+    return {
+      body: {
+        ...common,
+        action: "wait",
+        firstReturnAt: decision.comebackAt?.toISOString() ?? null,
+        message: decision.message,
+      },
+      exitCode: 0,
+    };
+  }
+  return { body: { ...common, action: "keep", message: decision.message }, exitCode: 0 };
+}
+
 function describeConfig(config: AutoConfig): string {
   const lines = [
     `On: ${config.enabled && config.unattended ? "yes" : "no"} (enabled=${config.enabled}, unattended=${config.unattended})`,
@@ -794,6 +1035,8 @@ function describeConfig(config: AutoConfig): string {
     `Absolute ceiling: any window at or above ${config.ceilingPercent}% (default ${DEFAULT_CEILING_PERCENT}%) leaves at once, skipping the minimum interval between swaps`,
     `Check interval: ${config.checkMinSeconds}-${config.checkMaxSeconds} s (default ${DEFAULT_CHECK_MIN_SECONDS}-${DEFAULT_CHECK_MAX_SECONDS}), at least ${config.minMeasureSeconds} s between real measurements (default ${DEFAULT_MIN_MEASURE_SECONDS})`,
     `Swap delivery: an urgent swap retries for up to ${config.swapPersistMinutes} min (default ${DEFAULT_SWAP_PERSIST_MINUTES}; 0 = few attempts only), waiting ${config.swapRetryInitialMs}-${config.swapRetryMaxMs} ms between attempts, with a ${config.urgentRecentWriteMs} ms recent-write window (default ${DEFAULT_URGENT_RECENT_WRITE_MS}); a run that loses the single-flight lock waits up to ${config.runLockWaitSeconds} s; the notification mentions a swap that needed ${config.swapSlowNotifySeconds} s or more`,
+    `Unknown load: when the active account shows no load and sessions are open, a destination is judged at its own recent burn, then the active account's, then a floor of ${config.unknownLoadPercentPerMinute} points per minute (default ${DEFAULT_UNKNOWN_LOAD_PERCENT_PER_MINUTE}; 0 = no floor)`,
+    `Waking stopped sessions: mode ${config.wake.mode} (default ${DEFAULT_WAKE_MODE}; off, notify or resume), prompt "${config.wake.prompt}" for resumed sessions, up to ${config.wake.maxSessions} sessions per run (default ${DEFAULT_WAKE_MAX_SESSIONS}); see cca wake list`,
     `Harvest: another account's week resetting within ${config.harvestWeekHours} h (default ${DEFAULT_HARVEST_WEEK_HOURS}) with at least ${config.harvestMinSlackPercent}% leftover (default ${DEFAULT_HARVEST_MIN_SLACK_PERCENT}%)`,
   ];
   return lines.join("\n");
@@ -821,6 +1064,7 @@ function eventOf(
     blocked: decision.blocked,
     applied,
     message: decision.message,
+    origin: Origin.ManualAuto,
   };
 }
 

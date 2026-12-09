@@ -32,6 +32,8 @@ const autoStateSchema = z.strictObject({
     .default(null),
   /** Earliest time the next scheduled run should measure; the runs before it exit at once. null = no wait. */
   nextCheckAt: z.iso.datetime({ offset: true }).nullable().default(null),
+  /** When the last scheduled tick started, measured or not (a heartbeat: a silent monitor leaves a gap here). */
+  lastTickAt: z.iso.datetime({ offset: true }).nullable().default(null),
   /** When usage was last really measured (not read from the cache). */
   lastMeasuredAt: z.iso.datetime({ offset: true }).nullable().default(null),
   /** The last `auto.decision` event written (action, reason, time): a repeated `keep` is not written again for a while. */
@@ -57,6 +59,7 @@ export function emptyAutoState(): AutoState {
     harvest: null,
     refusal: null,
     nextCheckAt: null,
+    lastTickAt: null,
     lastMeasuredAt: null,
     lastDecisionEvent: null,
   };

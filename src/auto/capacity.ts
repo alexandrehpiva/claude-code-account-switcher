@@ -179,36 +179,85 @@ function learnedRate(account: AccountCapacity): number | null {
   return profile.p90PerMinute;
 }
 
+export const LoadSource = {
+  /** The pessimistic rate of the active account's projection. */
+  Measured: "measured",
+  /** The candidate's own burn profile: the typical pace of the owner on that account (already in its own points). */
+  CandidateProfile: "candidate-profile",
+  /** The burn profile of the active account, converted by the size ratio. */
+  ActiveProfile: "active-profile",
+  /** The configured conservative floor (`unknownLoadPercentPerMinute`), in the candidate's own points. */
+  DefaultFloor: "default-floor",
+} as const;
+export type LoadSource = (typeof LoadSource)[keyof typeof LoadSource];
+
 /** The load the active account carries, per window, in the active account's own percentage points per minute. */
 export interface ActiveLoad {
   readonly fiveHour: number | null;
   readonly week: number | null;
-  /** `measured` = the pessimistic rate of the projection; `profile` = the burn profile stood in for an idle or unmeasured pace. */
-  readonly source: "measured" | "profile";
+  /** Where the 5 h rate comes from (see `LoadSource`). */
+  readonly source: LoadSource;
 }
 
 /**
- * Current load of the active account: the pessimistic rate of each window (the projection's). When the 5 h rate is
- * unknown or zero (no history yet, or the account is idle right after a swap), the account's own typical burn (p90 of
- * its profile) stands in for it. null = no load known.
+ * Measured load of the active account: the pessimistic rate of each window (the projection's). null = no rate is
+ * known for either window (no history yet). A flat account (stopped at the ceiling, blocked, or idle) has a rate of
+ * zero or none: that says nothing about the work the owner has open, so `loadForCandidate` completes it.
  */
 export function activeLoadOf(
   sample: UsageSample,
   history: readonly UsageSample[],
   params: ProjectionParams,
   now: Date,
-  profile: BurnProfile | null,
 ): ActiveLoad | null {
   const projection = projectUsage(sample, history, params, now);
   const rateOf = (window: ProjectedWindow): number | null =>
     projection?.windows.find((entry) => entry.window === window)?.rates.pessimistic ?? null;
   const five = rateOf(ProjectedWindow.FiveHour);
   const week = rateOf(ProjectedWindow.Week);
-  if ((five === null || five <= 0) && profile !== null && profile.p90PerMinute > 0) {
-    return { fiveHour: profile.p90PerMinute, week, source: "profile" };
-  }
   if (five === null && week === null) return null;
-  return { fiveHour: five, week, source: "measured" };
+  return { fiveHour: five, week, source: LoadSource.Measured };
+}
+
+/** A profile counts as the owner's typical pace on a candidate from this many rising observations. */
+export const MIN_CANDIDATE_PROFILE_OBSERVATIONS = 3;
+/** The active account's profile stands in for an unknown load from this many rising observations. */
+export const MIN_ACTIVE_PROFILE_OBSERVATIONS = 2;
+
+function usableProfileRate(profile: BurnProfile | null, minObservations: number): number | null {
+  if (profile === null || profile.observations < minObservations || profile.p90PerMinute <= 0) return null;
+  return profile.p90PerMinute;
+}
+
+export interface LoadFallbackInput {
+  readonly active: AccountCapacity;
+  readonly candidate: AccountCapacity;
+  readonly ratio: CapacityRatio;
+  /** Conservative floor in the candidate's 5 h points per minute (0 = no floor). */
+  readonly floorPerMinute: number;
+  /** Sessions are open (or could not be listed): the owner has work that would follow the slot. */
+  readonly sessionsOpen: boolean;
+}
+
+/**
+ * The load a candidate would carry. A measured rising 5 h rate wins. Otherwise (unknown, flat, stopped at the ceiling)
+ * the first of these applies: (a) the candidate's own p90 burn, which is the owner's typical pace on that account and
+ * is already in its points; (b) the active account's profile, converted by the size ratio; (c) the configured floor,
+ * only when sessions are open, so that a really idle account does not invent a risk. A weekly rate is kept as measured.
+ */
+export function loadForCandidate(measured: ActiveLoad | null, input: LoadFallbackInput): ActiveLoad | null {
+  if (measured !== null && measured.fiveHour !== null && measured.fiveHour > 0) return measured;
+  const week = measured?.week ?? null;
+  const own = usableProfileRate(input.candidate.profile, MIN_CANDIDATE_PROFILE_OBSERVATIONS);
+  if (own !== null) {
+    return { fiveHour: own / input.ratio.ratio, week, source: LoadSource.CandidateProfile };
+  }
+  const activeRate = usableProfileRate(input.active.profile, MIN_ACTIVE_PROFILE_OBSERVATIONS);
+  if (activeRate !== null) return { fiveHour: activeRate, week, source: LoadSource.ActiveProfile };
+  if (input.sessionsOpen && input.floorPerMinute > 0) {
+    return { fiveHour: input.floorPerMinute / input.ratio.ratio, week, source: LoadSource.DefaultFloor };
+  }
+  return measured;
 }
 
 /** Runway of a candidate under the current load. */
@@ -221,6 +270,8 @@ export interface RunwayEstimate {
   readonly loadPerMinute: number;
   readonly ratio: number;
   readonly source: RatioSource;
+  /** Where the load comes from: measured, or estimated from a profile or the floor. */
+  readonly loadSource: LoadSource;
 }
 
 /**
@@ -263,6 +314,7 @@ export function estimateRunway(
     loadPerMinute: (load.fiveHour ?? 0) * ratio.ratio,
     ratio: ratio.ratio,
     source: ratio.source,
+    loadSource: load.source,
   };
 }
 
@@ -332,12 +384,33 @@ export function describeRunwayMinutes(minutes: number): string {
   return "more than a day";
 }
 
-/** "it should last about 12 min under the current load" / "it is not expected to run out under the current load". */
+/** Where an estimated (not measured) load comes from, for a sentence; null = measured. */
+export function describeLoadBasis(runway: RunwayEstimate): string | null {
+  const perMinute = Math.round(runway.loadPerMinute * 10) / 10;
+  const rate = `${perMinute} ${perMinute === 1 ? "point" : "points"} per minute`;
+  if (runway.loadSource === LoadSource.CandidateProfile) {
+    return `estimated from its own recent burn (about ${rate})`;
+  }
+  if (runway.loadSource === LoadSource.ActiveProfile) {
+    return `estimated from the recent burn of the account it replaces (about ${rate} on this window)`;
+  }
+  if (runway.loadSource === LoadSource.DefaultFloor) {
+    return `estimated from a conservative assumed load of ${rate}, because no load is known`;
+  }
+  return null;
+}
+
+/**
+ * "it should last about 12 min under the current load" / "it is not expected to run out under the current load". An
+ * estimate that comes from a profile or the floor says so instead of "the current load", and is never worded as a promise.
+ */
 export function describeRunway(
   runway: RunwayEstimate | null | undefined,
   verb: "should" | "will" = "should",
 ): string | null {
   if (runway === null || runway === undefined) return null;
-  if (runway.minutes === null) return "it is not expected to run out under the current load";
-  return `it ${verb} last ${describeRunwayMinutes(runway.minutes)} under the current load`;
+  const basis = describeLoadBasis(runway);
+  const where = basis === null ? " under the current load" : `, ${basis}`;
+  if (runway.minutes === null) return `it is not expected to run out${where}`;
+  return `it ${verb} last ${describeRunwayMinutes(runway.minutes)}${where}`;
 }

@@ -99,6 +99,81 @@ describe("pro-exhausting", () => {
   });
 });
 
+describe("pro-burst-after-swap", () => {
+  it("given a stopped Max account with twelve agents, when it runs, then the load does not go to the Pro window that burns about 8 points per minute", () => {
+    // When
+    const run = runScenario(ScenarioName.ProBurstAfterSwap, config, NOW_DATE);
+    // Then: the Pro window would last 12.5 min on its own burn; the other Max account lasts
+    expect(run.decision.action).toBe(UnattendedAction.Swap);
+    expect(run.decision.to).toBe("work-b");
+    expect(run.decision.followUpSoon).toBe(false);
+    expect(run.decision.message).toContain(
+      "Skipped for a short runway at the estimated load: personal (about 13 min)",
+    );
+    expect(run.decision.message).toContain(
+      "estimated from a conservative assumed load of 1 point per minute",
+    );
+    const personal = run.decision.ranking.find((entry) => entry.accountId === "personal");
+    expect(personal?.runway).toMatchObject({ loadSource: "candidate-profile", loadPerMinute: 8 });
+    expect(run.decision.ranking.find((entry) => entry.accountId === "work-b")?.runway?.loadSource).toBe(
+      "default-floor",
+    );
+  });
+
+  it("given the other Max account is gone, when it runs, then the Pro window is used with a short 'about N min' estimate and a follow-up", () => {
+    // Given: a scenario with the same accounts but without work-b
+    const spec = {
+      title: "only the Pro window serves",
+      accounts: [
+        {
+          id: "work-a",
+          class: "work",
+          plan: "max",
+          size: 5,
+          fivePercent: 97,
+          fiveResetMinutes: 30,
+          weekPercent: 93,
+          weekResetMinutes: 4 * 24 * 60,
+        },
+        {
+          id: "personal",
+          class: "personal",
+          plan: "pro",
+          size: 1,
+          fivePercent: 0,
+          fiveResetMinutes: 300,
+          weekPercent: 20,
+          weekResetMinutes: 4 * 24 * 60,
+          profile: { p90PerMinute: 8, observations: 8 },
+        },
+      ],
+      activeId: "work-a",
+      load: () => 0,
+      historyMinutes: 10,
+      lastSwapMinutesAgo: 40,
+      durationMinutes: 0,
+      folders: ["/home/user/projects/app-1"],
+    } satisfies TimelineSpec;
+    // When
+    const decision = runTimeline(spec, config, NOW_DATE).steps[0]?.decision;
+    // Then
+    expect(decision?.to).toBe("personal");
+    expect(decision?.followUpSoon).toBe(true);
+    expect(decision?.message).toContain("estimated from its own recent burn");
+    expect(decision?.message).toContain("it will last about 13 min");
+  });
+
+  it("given the scenario is formatted, when it is printed, then the origin of the load estimate is shown", () => {
+    // Given
+    const run = runScenario(ScenarioName.ProBurstAfterSwap, config, NOW_DATE);
+    // When
+    const text = formatScenario({ version: 1, simulated: true, configFound: false, run }, "UTC").join("\n");
+    // Then
+    expect(text).toContain("Scenario pro-burst-after-swap");
+    expect(text).toContain("Runway at the estimated load: work-b about 1 h; personal about 13 min.");
+  });
+});
+
 describe("rising-43", () => {
   it("given 43% rising fast right after a swap 12 min ago, when it runs, then it returns to the preferred class at once", () => {
     // When
