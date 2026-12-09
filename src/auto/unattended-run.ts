@@ -168,7 +168,7 @@ async function recordNextCheck(
   const interval: CheckInterval = swapAttempted
     ? // After a swap, or a refused or failed attempt: confirm the new situation soon.
       { seconds: config.checkMinSeconds, reason: "urgent" }
-    : checkIntervalAfter(result.decision, config);
+    : checkIntervalAfter(result.decision, config, clock.now());
   const at = new Date(clock.now().getTime() + interval.seconds * MS_PER_SECOND).toISOString();
   const store = new AutoStateStore(paths.autoStateFile);
   await store.update({ nextCheckAt: at });

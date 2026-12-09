@@ -661,8 +661,7 @@ function assessCandidates(
       excluded.push({ accountId: account.id, reason: "reserved by another holder" });
       continue;
     }
-    const sample = input.usage.get(account.id);
-    const worst = worstUsage(sample, now);
+    const { sample, worst } = readingOf(input, account.id);
     if (sample === undefined || worst === null) {
       excluded.push({ accountId: account.id, reason: "usage not measured" });
       continue;
@@ -709,6 +708,28 @@ function assessCandidates(
     limited,
     capacity: { skipped: order.skipped, noneLasts: order.noneLasts },
   };
+}
+
+/**
+ * What a candidate's usage is known to be. The current measurement; when there is none (a parked account that
+ * `/usage` cannot reach, or one whose cache entry expired) the latest earlier measurement of the history. Usage
+ * does not drop before a reset and a window whose reset has passed counts as zero, so an old reading either still
+ * holds or has become better: a blocked account is back as soon as its reset passes, without a new reading.
+ */
+function readingOf(
+  input: UnattendedInput,
+  accountId: AccountId,
+): { sample: UsageSample | undefined; worst: WorstUsage | null } {
+  const current = input.usage.get(accountId);
+  const worst = worstUsage(current, input.now);
+  if (current !== undefined && worst !== null) return { sample: current, worst };
+  const earlier = (input.history?.get(accountId) ?? [])
+    .filter((sample) => hasUsageData(sample) && Date.parse(sample.measuredAt) <= input.now.getTime())
+    .at(-1);
+  const earlierWorst = worstUsage(earlier, input.now);
+  return earlier === undefined || earlierWorst === null
+    ? { sample: current, worst }
+    : { sample: earlier, worst: earlierWorst };
 }
 
 /** Reason of the first open folder that the policy denies for the account; null = permitted in all. */
