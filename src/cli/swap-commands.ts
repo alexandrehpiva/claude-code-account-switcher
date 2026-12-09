@@ -42,6 +42,8 @@ export interface SwapCliDeps {
   readonly createSwapper?: (config: ConstructorParameters<typeof HotSwapper>[0]) => HotSwapper;
 }
 
+const MS_PER_SECOND = 1000;
+
 const defaultIo: SwapCliIo = {
   out: (text) => process.stdout.write(`${text}\n`),
   err: (text) => process.stderr.write(`${text}\n`),
@@ -341,15 +343,31 @@ export function registerSwapCommands(program: Command, deps: SwapCliDeps = {}): 
       "--recent-window-ms <ms>",
       "window (ms) of recent slot writes that blocks the swap; 0 disables it",
     )
+    .option(
+      "--wait <seconds>",
+      "when another swap holds the lock, queue for up to this many seconds instead of refusing at once (default 0)",
+    )
     .option("--live", "confirms this is the real account, with you present")
     .action(
       async (
         id: string | undefined,
-        options: { dryRun?: boolean; undo?: boolean; restore?: string; recentWindowMs?: string } & LiveFlags,
+        options: {
+          dryRun?: boolean;
+          undo?: boolean;
+          restore?: string;
+          recentWindowMs?: string;
+          wait?: string;
+        } & LiveFlags,
       ) => {
         const { swapper, touchesReal } = context(
           options.recentWindowMs === undefined ? undefined : Number(options.recentWindowMs),
         );
+        const waitSeconds = options.wait === undefined ? 0 : Number(options.wait);
+        if (!Number.isFinite(waitSeconds) || waitSeconds < 0) {
+          io.err("--wait must be a number of seconds, zero or more");
+          setExitCode(2);
+          return;
+        }
         if (options.undo === true) {
           if (!(await authorize(touchesReal, options, "swaps the active account"))) {
             return;
@@ -376,7 +394,7 @@ export function registerSwapCommands(program: Command, deps: SwapCliDeps = {}): 
         if (!(await authorize(touchesReal, options, "swaps the active account"))) {
           return;
         }
-        show(await swapper.swap(id));
+        show(await swapper.swap(id, { waitMs: waitSeconds * MS_PER_SECOND }));
       },
     );
 

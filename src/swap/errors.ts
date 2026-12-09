@@ -4,6 +4,8 @@ export const SwapRefusalCode = {
   IncoherentSlot: "incoherent-slot",
   /** The slot was written a few seconds ago (some Claude Code process refreshing the credential): worth retrying soon. */
   RecentSlotWrite: "recent-slot-write",
+  /** Another swap holds the exclusive lock (and the optional queue wait ran out): worth retrying soon. */
+  LockBusy: "lock-busy",
 } as const;
 export type SwapRefusalCodeName = (typeof SwapRefusalCode)[keyof typeof SwapRefusalCode];
 
@@ -15,5 +17,16 @@ export class SwapRefusedError extends Error {
   ) {
     super(message);
     this.name = "SwapRefusedError";
+  }
+}
+
+/**
+ * Verification found that something else overwrote the slot while the swap was writing it (a Claude Code process
+ * refreshing a token it had read before the swap). The swap rolls back; retrying it is the right answer.
+ */
+export class SlotOverwrittenError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SlotOverwrittenError";
   }
 }

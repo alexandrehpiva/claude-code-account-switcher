@@ -39,6 +39,19 @@ export const DEFAULT_CHECK_MAX_SECONDS = 300;
 export const DEFAULT_MIN_MEASURE_SECONDS = 30;
 const MAX_PERCENT = 100;
 
+// Swap delivery (persistence and single-flight); see docs/SMART-SWAP.md, "Swap delivery".
+/** An urgent swap keeps retrying for this long (min) before it is left to the next run; 0 turns persistence off. */
+export const DEFAULT_SWAP_PERSIST_MINUTES = 5;
+/** First wait (ms) between attempts of a persistent swap; it grows by half each time up to the maximum. */
+export const DEFAULT_SWAP_RETRY_INITIAL_MS = 2000;
+export const DEFAULT_SWAP_RETRY_MAX_MS = 5000;
+/** Recent-write window (ms) of an urgent swap; the strict window (10 s) stays for manual and non-urgent swaps. */
+export const DEFAULT_URGENT_RECENT_WRITE_MS = 2000;
+/** How long (s) a run that lost the single-flight lock waits for the holder before giving up. */
+export const DEFAULT_RUN_LOCK_WAIT_SECONDS = 30;
+/** An urgent swap that needed at least this many seconds is mentioned in the notification. */
+export const DEFAULT_SWAP_SLOW_NOTIFY_SECONDS = 30;
+
 /**
  * Advanced override: a custom notification program (argv, no shell; the text goes through stdin). When absent
  * (the default), notifications go through the WhatsApp Agent Assistant when it is installed.
@@ -74,14 +87,23 @@ const autoConfigShape = z.strictObject({
   checkMinSeconds: z.number().min(5).default(DEFAULT_CHECK_MIN_SECONDS),
   checkMaxSeconds: z.number().min(5).default(DEFAULT_CHECK_MAX_SECONDS),
   minMeasureSeconds: z.number().min(0).default(DEFAULT_MIN_MEASURE_SECONDS),
+  // Swap delivery block.
+  swapPersistMinutes: z.number().min(0).default(DEFAULT_SWAP_PERSIST_MINUTES),
+  swapRetryInitialMs: z.number().min(100).default(DEFAULT_SWAP_RETRY_INITIAL_MS),
+  swapRetryMaxMs: z.number().min(100).default(DEFAULT_SWAP_RETRY_MAX_MS),
+  urgentRecentWriteMs: z.number().min(0).default(DEFAULT_URGENT_RECENT_WRITE_MS),
+  runLockWaitSeconds: z.number().min(0).default(DEFAULT_RUN_LOCK_WAIT_SECONDS),
+  swapSlowNotifySeconds: z.number().min(0).default(DEFAULT_SWAP_SLOW_NOTIFY_SECONDS),
 });
-export const autoConfigSchema = autoConfigShape.refine(
-  (config) => config.checkMinSeconds <= config.checkMaxSeconds,
-  {
+export const autoConfigSchema = autoConfigShape
+  .refine((config) => config.checkMinSeconds <= config.checkMaxSeconds, {
     message: "checkMinSeconds must not be greater than checkMaxSeconds",
     path: ["checkMinSeconds"],
-  },
-);
+  })
+  .refine((config) => config.swapRetryInitialMs <= config.swapRetryMaxMs, {
+    message: "swapRetryInitialMs must not be greater than swapRetryMaxMs",
+    path: ["swapRetryInitialMs"],
+  });
 export type AutoConfig = z.infer<typeof autoConfigSchema>;
 
 export function defaultAutoConfig(): AutoConfig {

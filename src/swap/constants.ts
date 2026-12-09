@@ -54,5 +54,12 @@ export const VAULT_SERVICE_PREFIX = "claude-accounts.";
 export const BACKUP_SERVICE_PREFIX = "claude-accounts.backup.";
 
 export const DEFAULT_RECENT_WRITE_WINDOW_MS = 10_000;
+/**
+ * Recent-write window of an urgent swap (an account at its limit): much shorter than the strict one, because the
+ * exclusive lock, the atomic write and the post-write verification already cover the race that the window guards against.
+ */
+export const DEFAULT_URGENT_RECENT_WRITE_WINDOW_MS = 2_000;
+/** How often a queued swap-lock acquisition looks at the lock again. */
+export const DEFAULT_LOCK_POLL_MS = 100;
 export const DEFAULT_LOCK_STALE_MS = 120_000;
 export const DEFAULT_BACKUP_RETENTION = 5;

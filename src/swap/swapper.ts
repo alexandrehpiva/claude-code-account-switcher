@@ -9,6 +9,7 @@ import {
   DEFAULT_BACKUP_RETENTION,
   DEFAULT_LOCK_STALE_MS,
   DEFAULT_RECENT_WRITE_WINDOW_MS,
+  DEFAULT_URGENT_RECENT_WRITE_WINDOW_MS,
   JournalKind,
   type JournalKindName,
   SLOT_SERVICE,
@@ -27,10 +28,21 @@ import {
   looksLikeClaudeCredential,
   type VaultEnvelope,
 } from "./envelope.js";
-import { SwapRefusalCode, type SwapRefusalCodeName, SwapRefusedError } from "./errors.js";
+import {
+  SlotOverwrittenError,
+  SwapRefusalCode,
+  type SwapRefusalCodeName,
+  SwapRefusedError,
+} from "./errors.js";
 import { accountHashOf, tryAccountHash } from "./identity.js";
 import { type JournalRecord, JournalStore } from "./journal.js";
-import { type LockHandle, type ProcessAliveCheck, SwapLock, systemProcessAlive } from "./lock.js";
+import {
+  type LockHandle,
+  type LockWait,
+  type ProcessAliveCheck,
+  SwapLock,
+  systemProcessAlive,
+} from "./lock.js";
 import { collectSecrets, Redactor } from "./redaction.js";
 import { type SwapState, SwapStateStore, swapStatePath } from "./state-store.js";
 import { backupService, Vault } from "./vault.js";
@@ -51,11 +63,23 @@ export interface SwapConfig {
   readonly slotService?: string;
   /** Defaults to the `CCA_USER_HOME` ~/.claude.json. */
   readonly slotClaudeJson?: string;
+  /** Strict window (manual and non-urgent swaps): a slot written more recently than this refuses the swap. */
   readonly recentWriteWindowMs?: number;
+  /** Window of an urgent swap; the smaller of this and `recentWriteWindowMs` applies. Defaults to 2 s. */
+  readonly urgentRecentWriteWindowMs?: number;
   readonly lockStaleMs?: number;
   readonly backupRetention?: number;
   readonly hooks?: SwapHooks;
   readonly isProcessAlive?: ProcessAliveCheck;
+}
+
+/** How one swap request behaves; the default is the strict, fail-fast manual behaviour. */
+export interface SwapOptions extends LockWait {
+  /**
+   * An urgent exit (the active account is at its limit): uses the short recent-write window, relying on the exclusive
+   * lock, the atomic writes and the post-write verification instead of refusing for a long time.
+   */
+  readonly urgent?: boolean;
 }
 
 export interface PlanLine {
@@ -73,6 +97,10 @@ export interface SwapReport {
   readonly plan?: readonly PlanLine[];
   /** Only on `refused`: stable reason code, when there is one (e.g. incoherent slot). */
   readonly refusalCode?: SwapRefusalCodeName;
+  /** Only on `rolled_back` and `restore_failed`: the step that failed. */
+  readonly failedStep?: SwapStepName;
+  /** Only on `rolled_back`: verification found the slot overwritten by something else during the swap. */
+  readonly slotOverwritten?: true;
 }
 
 interface RunContext {
@@ -85,6 +113,7 @@ interface RunContext {
   fromHash: string | null;
   toHash: string | null;
   lockTookOver: boolean;
+  readonly urgent: boolean;
   /** State before the commit, to roll back if something fails after it was saved. */
   previousState?: SwapState;
 }
@@ -231,9 +260,9 @@ export class HotSwapper {
     }
   }
 
-  async swap(to: AccountId): Promise<SwapReport> {
+  async swap(to: AccountId, options: SwapOptions = {}): Promise<SwapReport> {
     const external = await this.syncWithSlot();
-    const report = await this.run(JournalKind.Swap, to);
+    const report = await this.run(JournalKind.Swap, to, undefined, options);
     return external === null ? report : { ...report, messages: [external, ...report.messages] };
   }
 
@@ -255,7 +284,7 @@ export class HotSwapper {
         "the active account changed after the last swap (outside cca); I will not undo it automatically, check with 'cca vault list'",
       );
     }
-    const report = await this.run(JournalKind.Undo, last.from, last.id);
+    const report = await this.run(JournalKind.Undo, last.from, last.id, {});
     if (report.outcome === SwapOutcome.Committed && report.journalId !== null) {
       last.undoneBy = report.journalId;
       await this.journals.save(last);
@@ -342,13 +371,18 @@ export class HotSwapper {
     ];
   }
 
-  private async run(kind: JournalKindName, to: AccountId, undoOf?: string): Promise<SwapReport> {
+  private async run(
+    kind: JournalKindName,
+    to: AccountId,
+    undoOf: string | undefined,
+    options: SwapOptions,
+  ): Promise<SwapReport> {
     let handle: LockHandle;
     try {
-      handle = await this.lock.acquire();
+      handle = await this.lock.acquire(options);
     } catch (error) {
       if (error instanceof SwapRefusedError) {
-        return refusal(error.message, to);
+        return refusal(error.message, to, error.code);
       }
       throw error;
     }
@@ -369,6 +403,7 @@ export class HotSwapper {
         fromHash: null,
         toHash: null,
         lockTookOver: handle.tookOverStale,
+        urgent: options.urgent === true,
       };
       return await this.execute(context, to);
     } finally {
@@ -450,6 +485,7 @@ export class HotSwapper {
           `the swap failed and the automatic restore also failed: ${restoreReason}`,
           `the backup is in the vault; run "cca swap --restore ${journal.id}" while you are present`,
         ],
+        ...(failedStep === null ? {} : { failedStep }),
       };
     }
     await this.journals.finish(journal, SwapOutcome.RolledBack, reason);
@@ -461,6 +497,8 @@ export class HotSwapper {
       messages: [
         `the swap failed${failedStep === null ? "" : ` at step ${stepNumber(failedStep)}`} and the previous state was restored: ${reason}`,
       ],
+      ...(failedStep === null ? {} : { failedStep }),
+      ...(cause instanceof SlotOverwrittenError ? { slotOverwritten: true as const } : {}),
     };
   }
 
@@ -537,12 +575,15 @@ export class HotSwapper {
       context.journal.from = outgoing[0];
       context.journal.fromHash = currentHash;
     }
-    await this.assertNoRecentWrite(state);
+    await this.assertNoRecentWrite(state, context.urgent);
     return "go";
   }
 
-  private async assertNoRecentWrite(state: SwapState): Promise<void> {
-    const windowMs = this.config.recentWriteWindowMs ?? DEFAULT_RECENT_WRITE_WINDOW_MS;
+  private async assertNoRecentWrite(state: SwapState, urgent: boolean): Promise<void> {
+    const strictMs = this.config.recentWriteWindowMs ?? DEFAULT_RECENT_WRITE_WINDOW_MS;
+    const windowMs = urgent
+      ? Math.min(strictMs, this.config.urgentRecentWriteWindowMs ?? DEFAULT_URGENT_RECENT_WRITE_WINDOW_MS)
+      : strictMs;
     if (windowMs <= 0) {
       return;
     }
@@ -620,8 +661,44 @@ export class HotSwapper {
     if (target === undefined) {
       throw new Error("incoming account not loaded");
     }
+    await this.reconcileOutgoing(context);
     context.touched.credential = true;
     await this.config.keychain.write(this.slotService, this.config.keychainAccount, target.credential);
+  }
+
+  /**
+   * Last look at the slot before it is overwritten: Claude Code may have refreshed the outgoing account's token
+   * between the backup and now. When it did, the newer credential replaces the backup copy and the vault copy of
+   * the outgoing account, so neither the restore nor the next swap back goes to a spent refresh token. If the identity
+   * changed meanwhile (a switch outside cca), the swap stops instead of overwriting it.
+   */
+  private async reconcileOutgoing(context: RunContext): Promise<void> {
+    const { backup, fromId, fromHash } = context;
+    if (backup === undefined || fromId === null || backup.slotCredential === null) {
+      return;
+    }
+    const current = await this.config.keychain.read(this.slotService, this.config.keychainAccount);
+    if (current === undefined || current === backup.slotCredential) {
+      return;
+    }
+    const snapshot = await readOauthAccount(this.slotJson);
+    if (tryAccountHash(snapshot.oauthAccount) !== fromHash) {
+      throw new Error("the slot identity changed during the swap");
+    }
+    if (!looksLikeClaudeCredential(current) || backup.oauthAccount === null) {
+      throw new Error("the slot credential changed during the swap and has an unexpected shape");
+    }
+    context.redactor.add(collectSecrets(current, undefined));
+    const encoded = encodeBackupEnvelope(
+      current,
+      snapshot.oauthAccount,
+      snapshot.exists,
+      this.config.clock.now(),
+    );
+    const service = backupService(context.journal.id);
+    await this.config.keychain.write(service, this.config.keychainAccount, encoded);
+    context.backup = decodeBackupEnvelope(encoded);
+    await this.vault.put(fromId, current, backup.oauthAccount);
   }
 
   /** Step 5: writes only the oauthAccount key (read, apply, write, atomic rename, read back). */
@@ -642,7 +719,7 @@ export class HotSwapper {
     }
     const credential = await this.config.keychain.read(this.slotService, this.config.keychainAccount);
     if (credential !== target.credential) {
-      throw new Error("verification: the slot credential is not the incoming account's");
+      throw new SlotOverwrittenError("verification: the slot credential is not the incoming account's");
     }
     const identity = (await readOauthAccount(this.slotJson)).oauthAccount;
     if (
@@ -650,7 +727,9 @@ export class HotSwapper {
       tryAccountHash(identity) !== toHash ||
       !isDeepStrictEqual(identity, target.oauthAccount)
     ) {
-      throw new Error("verification: the slot identity is not the incoming account's (hybrid account)");
+      throw new SlotOverwrittenError(
+        "verification: the slot identity is not the incoming account's (hybrid account)",
+      );
     }
     if (fromId !== null && backup?.slotCredential !== null && backup?.slotCredential !== undefined) {
       const returned = await this.vault.get(fromId);
@@ -782,6 +861,17 @@ export class HotSwapper {
   }
 }
 
-function refusal(message: string, to: AccountId | null = null): SwapReport {
-  return { outcome: SwapOutcome.Refused, journalId: null, from: null, to, messages: [message] };
+function refusal(
+  message: string,
+  to: AccountId | null = null,
+  code: SwapRefusalCodeName | null = null,
+): SwapReport {
+  return {
+    outcome: SwapOutcome.Refused,
+    journalId: null,
+    from: null,
+    to,
+    messages: [message],
+    ...(code === null ? {} : { refusalCode: code }),
+  };
 }

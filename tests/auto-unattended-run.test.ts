@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { AutoConfigStore } from "../src/auto/auto-config.js";
+import { type AutoConfig, AutoConfigStore } from "../src/auto/auto-config.js";
 import { AutoStateStore, nextHarvestState } from "../src/auto/auto-state.js";
 import { formatSimulation, type Simulation } from "../src/auto/simulate.js";
 import {
@@ -326,13 +326,22 @@ async function writeSlotAgo(lab: Lab, ageMs: number): Promise<void> {
   }
 }
 
-async function twoAccountsOverThreshold(): Promise<{ lab: Lab; commands: FakeCommands }> {
+/**
+ * `a` (active) over the threshold, `b` free. The classic few-attempts delivery is selected with
+ * `swapPersistMinutes: 0` by default; the persistent delivery of urgent exits has its own tests.
+ */
+async function twoAccountsOverThreshold(
+  config: Partial<AutoConfig> = { swapPersistMinutes: 0 },
+): Promise<{ lab: Lab; commands: FakeCommands }> {
   const lab = await setup([
     { id: "a", cls: "work" },
     { id: "b", cls: "work" },
   ]);
   const commands = new FakeCommands();
   await enable(lab, commands);
+  const store = new AutoConfigStore(lab.paths.autoConfigFile);
+  const current = await store.load();
+  if (current !== null) await store.save({ ...current, ...config });
   await seedUsage(lab, "a", 95);
   await seedUsage(lab, "b", 10);
   return { lab, commands };

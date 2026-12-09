@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import type { CcaPaths } from "../core/paths.js";
 import type { ClockPort } from "../core/types.js";
 import { GuardService } from "../guard/guard-service.js";
@@ -14,13 +15,24 @@ import { PolicyStore } from "../policy/policy-store.js";
 import { ReservationStore } from "../registry/reservations.js";
 import { SwapOutcome } from "../swap/constants.js";
 import { SwapRefusalCode } from "../swap/errors.js";
-import type { HotSwapper, SwapReport } from "../swap/swapper.js";
+import type { ProcessAliveCheck } from "../swap/lock.js";
+import type { HotSwapper } from "../swap/swapper.js";
 import type { AutoConfig } from "./auto-config.js";
 import { type AutoState, AutoStateStore, nextHarvestState } from "./auto-state.js";
 import { type CheckInterval, checkIntervalAfter } from "./check-interval.js";
 import type { CommandRunner } from "./command-runner.js";
 import { noCandidateText, swapDoneText, swapFailedText, swapRefusedText } from "./messages.js";
 import { discoverOpenFolders } from "./open-folders.js";
+import { RunLock } from "./run-lock.js";
+import {
+  type AttemptRecord,
+  DeliveryCode,
+  deliverSwap,
+  RUN_LOCK_STALE_MARGIN_MS,
+  slowSwapSuffix,
+  swapDeadlineText,
+  type WaitRecord,
+} from "./swap-delivery.js";
 import {
   decideUnattended,
   UnattendedAction,
@@ -35,13 +47,11 @@ const NOTIFY_SENT = "sent";
 const NOTIFY_FAILED = "failed";
 const NOTIFY_FALLBACK = "fallback";
 
-/** Attempts at the same swap in the same run when the slot was just written (in total, the first one included). */
-export const SWAP_MAX_ATTEMPTS = 4;
-/** Wait between attempts: longer than the slot's recent-write window (10 s), so the next one already sees it empty. */
-export const SWAP_RETRY_DELAY_MS = 15_000;
+export { SWAP_MAX_ATTEMPTS, SWAP_RETRY_DELAY_MS } from "./swap-delivery.js";
 /** Consecutive runs fully refused because of a recent write before notifying you (once). */
 export const REFUSAL_NOTIFY_ROUNDS = 2;
 const MS_PER_SECOND = 1000;
+const MS_PER_MINUTE = 60_000;
 
 export type Sleep = (ms: number) => Promise<void>;
 
@@ -69,8 +79,12 @@ export interface UnattendedContext {
   readonly resolveExecutable?: ExecutableResolver;
   /** Terminal for the fallback notification; null/absent = no terminal. */
   readonly writeTerminal?: ((text: string) => void) | null;
-  /** Tests only: replaces the wait between attempts of a swap refused because of a recent write. Default: `setTimeout`. */
+  /** Tests only: replaces the wait between attempts of a swap and the wait for the run lock. Default: `setTimeout`. */
   readonly sleep?: Sleep;
+  /** Tests only: replaces the liveness check of the run-lock holder (default: `process.kill(pid, 0)`). */
+  readonly isProcessAlive?: ProcessAliveCheck;
+  /** Tests only: poll interval (ms) while waiting for the run lock. */
+  readonly runLockPollMs?: number;
   /** false = only decides and records the decision (no swap, no notification). */
   readonly apply: boolean;
   readonly log: (line: string) => void;
@@ -317,23 +331,59 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
 
   const failureKey = `${decision.from ?? "?"}->${decision.to}`;
   const sleep = context.sleep ?? realSleep;
-  let report: SwapReport;
-  // Some Claude Code opens a session or refreshes the credential every ~25 s and the lock refuses the swap for 10 s;
-  // a refusal because of a recent write clears by itself, so it repeats in the same run. Each attempt is an event and a log line.
-  for (let attempt = 1; ; attempt += 1) {
-    report = await context.swapper.swap(decision.to);
+  // Some Claude Code sessions refresh the credential every ~25 s, so the slot is often "recently written" and other
+  // processes may be firing the same swap. One process at a time delivers it (the run lock); an urgent swap is
+  // retried with a short backoff until it commits or `swapPersistMinutes` pass. Each attempt line is an event.
+  const attemptEvent = async (record: AttemptRecord): Promise<void> => {
     await events.append({
-      ...eventOf(config, clock.now(), EventType.AutoSwap, decision, report.outcome, true),
-      journalId: report.journalId,
+      ...eventOf(config, clock.now(), EventType.AutoSwap, decision, record.report.outcome, true),
+      reason: record.code,
+      journalId: record.report.journalId,
+      message: attemptMessage(record),
     });
-    const retryable =
-      report.outcome === SwapOutcome.Refused && report.refusalCode === SwapRefusalCode.RecentSlotWrite;
-    const label = attempt === 1 && !retryable ? "swap" : `swap (attempt ${attempt} of ${SWAP_MAX_ATTEMPTS})`;
-    log(`${label}: ${report.outcome}. ${report.messages.join(" ")}`);
-    if (!retryable || attempt >= SWAP_MAX_ATTEMPTS) break;
-    log(`Recent write to the slot; trying again in ${SWAP_RETRY_DELAY_MS / MS_PER_SECOND} s.`);
-    await sleep(SWAP_RETRY_DELAY_MS);
+    const of = record.maxAttempts === null ? "" : ` of ${record.maxAttempts}`;
+    const label =
+      record.attempt === 1 && record.nextDelayMs === null ? "swap" : `swap (attempt ${record.attempt}${of})`;
+    log(`${label}: ${record.report.outcome} [${record.code}]. ${record.report.messages.join(" ")}`);
+    if (record.nextDelayMs !== null) {
+      log(`Trying again in ${Math.round(record.nextDelayMs / MS_PER_SECOND)} s.`);
+    }
+  };
+  const waitEvent = async (record: WaitRecord): Promise<void> => {
+    await events.append({
+      ...eventOf(config, clock.now(), EventType.AutoSwap, decision, "deferred", true),
+      reason: record.code,
+      message: record.message,
+    });
+    log(`${record.message} [${record.code}]`);
+  };
+  const delivery = await deliverSwap({
+    swapper: context.swapper,
+    decision,
+    config,
+    clock,
+    sleep,
+    lock: new RunLock({
+      file: join(paths.home, "auto-run.lock"),
+      clock,
+      staleMs: config.swapPersistMinutes * MS_PER_MINUTE + RUN_LOCK_STALE_MARGIN_MS,
+      ...(context.isProcessAlive === undefined ? {} : { isAlive: context.isProcessAlive }),
+    }),
+    holder: context.limitHit === true ? "limit-hit" : context.scheduled === true ? "scheduled" : "manual",
+    ...(context.runLockPollMs === undefined ? {} : { pollMs: context.runLockPollMs }),
+    onAttempt: attemptEvent,
+    onWait: waitEvent,
+  });
+  if (delivery.kind !== "swapped") {
+    // Another run is delivering (or already delivered) this swap: nothing is written, nothing is notified from here.
+    return {
+      decision,
+      outcome: delivery.kind === "busy" ? DeliveryCode.RunLockBusy : DeliveryCode.RunLockSuperseded,
+      journalId: null,
+      notified: null,
+    };
   }
+  const { report } = delivery;
 
   if (report.outcome === SwapOutcome.Committed) {
     await save({
@@ -343,10 +393,35 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
       harvest: nextHarvestState(state.harvest, decision, report.outcome, decision.to),
       refusal: null,
     });
-    const notified = await notify(swapDoneText(snapshot.views, decision));
+    const slow =
+      delivery.persistent &&
+      delivery.elapsedMs >= config.swapSlowNotifySeconds * MS_PER_SECOND &&
+      delivery.attempts > 1;
+    const notified = await notify(
+      swapDoneText(snapshot.views, decision) +
+        (slow ? slowSwapSuffix(delivery.elapsedMs, delivery.attempts) : ""),
+    );
     return { decision, outcome: report.outcome, journalId: report.journalId, notified };
   }
   await save({ harvest: nextHarvestState(state.harvest, decision, report.outcome, activeId) });
+  if (delivery.deadlineHit) {
+    // An urgent swap that persisted to its deadline and still did not commit: say so at once, but only once per swap.
+    const previous = state.refusal;
+    const sameSwap = previous !== null && previous.key === failureKey;
+    const alreadyNotified = sameSwap && previous.notified;
+    await save({ refusal: { key: failureKey, rounds: sameSwap ? previous.rounds + 1 : 1, notified: true } });
+    await events.append({
+      ...eventOf(config, clock.now(), EventType.AutoSwap, decision, "deadline", true),
+      reason: DeliveryCode.Deadline,
+      message: `the swap did not commit within ${config.swapPersistMinutes} min (${delivery.attempts} attempts)`,
+    });
+    if (alreadyNotified)
+      return { decision, outcome: report.outcome, journalId: report.journalId, notified: null };
+    const notified = await notify(
+      swapDeadlineText(snapshot.views, decision, config.swapPersistMinutes, delivery.attempts),
+    );
+    return { decision, outcome: report.outcome, journalId: report.journalId, notified };
+  }
   if (report.outcome === SwapOutcome.Refused && report.refusalCode === SwapRefusalCode.RecentSlotWrite) {
     // All attempts of the run refused: count the run; on the second in a row notify you, only once.
     const previous = state.refusal;
@@ -381,6 +456,15 @@ export function lastSwapOf(autoLastSwapAt: string | null, vaultLastSwapAt: strin
     value === null ? [] : [Date.parse(value)],
   );
   return times.length === 0 ? null : new Date(Math.max(...times));
+}
+
+function attemptMessage(record: AttemptRecord): string {
+  const seconds = Math.round(record.elapsedMs / MS_PER_SECOND);
+  const next =
+    record.nextDelayMs === null
+      ? "no further attempt"
+      : `next in ${Math.round(record.nextDelayMs / MS_PER_SECOND)} s`;
+  return `attempt ${record.attempt}, ${seconds} s since the first; ${next}. ${record.report.messages.join(" ")}`;
 }
 
 function eventOf(

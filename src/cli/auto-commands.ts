@@ -20,7 +20,9 @@ import {
   DEFAULT_PROJECTION_SAFETY_FACTOR,
   DEFAULT_PROJECTION_SHORT_MINUTES,
   DEFAULT_SAFETY_MARGIN_PERCENT,
+  DEFAULT_SWAP_PERSIST_MINUTES,
   DEFAULT_THRESHOLD_PERCENT,
+  DEFAULT_URGENT_RECENT_WRITE_MS,
   defaultAutoConfig,
   isUnattendedAllowed,
 } from "../auto/auto-config.js";
@@ -115,7 +117,13 @@ interface SmartSwapParameter {
     | "projectionSafetyFactor"
     | "checkMinSeconds"
     | "checkMaxSeconds"
-    | "minMeasureSeconds";
+    | "minMeasureSeconds"
+    | "swapPersistMinutes"
+    | "swapRetryInitialMs"
+    | "swapRetryMaxMs"
+    | "urgentRecentWriteMs"
+    | "runLockWaitSeconds"
+    | "swapSlowNotifySeconds";
   readonly min: number;
   /** null = no ceiling (minutes and hours). */
   readonly max: number | null;
@@ -229,6 +237,49 @@ const SMART_SWAP_PARAMETERS: readonly SmartSwapParameter[] = [
     flag: "--min-measure-seconds <seconds>",
     description: "minimum time between two real measurements (a due check closer than this reuses the cache)",
     key: "minMeasureSeconds",
+    min: 0,
+    max: null,
+  },
+  {
+    flag: "--swap-persist-min <minutes>",
+    description:
+      "an urgent swap keeps retrying for this long (min) before it is left to the next run (0 = few attempts only)",
+    key: "swapPersistMinutes",
+    min: 0,
+    max: null,
+  },
+  {
+    flag: "--swap-retry-initial-ms <ms>",
+    description: "first wait (ms) between attempts of a persistent swap; it grows by half each time",
+    key: "swapRetryInitialMs",
+    min: 100,
+    max: null,
+  },
+  {
+    flag: "--swap-retry-max-ms <ms>",
+    description: "longest wait (ms) between attempts of a persistent swap",
+    key: "swapRetryMaxMs",
+    min: 100,
+    max: null,
+  },
+  {
+    flag: "--urgent-recent-write-ms <ms>",
+    description: "recent-write window (ms) of an urgent swap (the strict 10 s window stays for the others)",
+    key: "urgentRecentWriteMs",
+    min: 0,
+    max: null,
+  },
+  {
+    flag: "--run-lock-wait-seconds <seconds>",
+    description: "how long (s) a run that lost the single-flight lock waits for the run that holds it",
+    key: "runLockWaitSeconds",
+    min: 0,
+    max: null,
+  },
+  {
+    flag: "--swap-slow-notify-seconds <seconds>",
+    description: "an urgent swap that needed at least this many seconds is mentioned in the notification",
+    key: "swapSlowNotifySeconds",
     min: 0,
     max: null,
   },
@@ -528,6 +579,11 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       setExitCode(2);
       return;
     }
+    if (merged.swapRetryInitialMs > merged.swapRetryMaxMs) {
+      io.err("--swap-retry-initial-ms must not be greater than --swap-retry-max-ms");
+      setExitCode(2);
+      return;
+    }
     const next: AutoConfig = {
       ...current,
       ...smart,
@@ -723,6 +779,7 @@ function describeConfig(config: AutoConfig): string {
     `Preventive exit: leaves when the projection reaches ${100 - config.safetyMarginPercent}% (safety margin ${config.safetyMarginPercent}%, default ${DEFAULT_SAFETY_MARGIN_PERCENT}%) inside the horizon`,
     `Absolute ceiling: any window at or above ${config.ceilingPercent}% (default ${DEFAULT_CEILING_PERCENT}%) leaves at once, skipping the minimum interval between swaps`,
     `Check interval: ${config.checkMinSeconds}-${config.checkMaxSeconds} s (default ${DEFAULT_CHECK_MIN_SECONDS}-${DEFAULT_CHECK_MAX_SECONDS}), at least ${config.minMeasureSeconds} s between real measurements (default ${DEFAULT_MIN_MEASURE_SECONDS})`,
+    `Swap delivery: an urgent swap retries for up to ${config.swapPersistMinutes} min (default ${DEFAULT_SWAP_PERSIST_MINUTES}; 0 = few attempts only), waiting ${config.swapRetryInitialMs}-${config.swapRetryMaxMs} ms between attempts, with a ${config.urgentRecentWriteMs} ms recent-write window (default ${DEFAULT_URGENT_RECENT_WRITE_MS}); a run that loses the single-flight lock waits up to ${config.runLockWaitSeconds} s; the notification mentions a swap that needed ${config.swapSlowNotifySeconds} s or more`,
     `Harvest: another account's week resetting within ${config.harvestWeekHours} h (default ${DEFAULT_HARVEST_WEEK_HOURS}) with at least ${config.harvestMinSlackPercent}% leftover (default ${DEFAULT_HARVEST_MIN_SLACK_PERCENT}%)`,
   ];
   return lines.join("\n");
