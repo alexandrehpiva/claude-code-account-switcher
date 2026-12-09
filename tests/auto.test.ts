@@ -4,7 +4,13 @@ import { Command } from "commander";
 import { afterEach, describe, expect, it } from "vitest";
 import { type AutoCliDeps, registerAutoCommands } from "../src/cli/auto-commands.js";
 import { CONFIRMATION_WORD } from "../src/cli/swap-commands.js";
-import type { AccountRecord, KeychainPort, Reservation, UsageSample } from "../src/core/types.js";
+import {
+  type AccountRecord,
+  type KeychainPort,
+  type Reservation,
+  systemClock,
+  type UsageSample,
+} from "../src/core/types.js";
 import {
   AutoAction,
   AutoReason,
@@ -16,6 +22,7 @@ import { PROPOSED_POLICY } from "../src/policy/schema.js";
 import { RegistryStore } from "../src/registry/store.js";
 import { SourceKind, VaultState } from "../src/swap/constants.js";
 import { accountHashOf } from "../src/swap/identity.js";
+import { SwapLock } from "../src/swap/lock.js";
 import { emptyState, type SwapState } from "../src/swap/state-store.js";
 import { HotSwapper } from "../src/swap/swapper.js";
 import { account, ForbiddenRunner, hashFor } from "./integration-support.js";
@@ -428,6 +435,22 @@ describe("cca auto in the CLI (lab)", () => {
     expect(events.map((event) => event.type)).toEqual(["auto.decision", "auto.swap"]);
     expect(events[1]).toMatchObject({ action: "committed", applied: true, from: "a", to: "b" });
     expect(typeof events[1]?.journalId).toBe("string");
+  });
+
+  it("given another swap holding the swap lock for a moment, when --apply runs, then it queues behind it and swaps instead of refusing", async () => {
+    // Given
+    const lab = await labWithAAndB();
+    await seedUsage(lab, "a", 99);
+    await seedUsage(lab, "b", 10);
+    const held = await new SwapLock(join(lab.paths.home, "swap.lock"), systemClock, 600_000).acquire();
+    const release = setTimeout(() => void held.release(), 300);
+    // When
+    const run = await runAuto(lab, ["--apply"]);
+    clearTimeout(release);
+    // Then
+    expect(run.exitCode).toBe(0);
+    expect((await lab.swapper().loadState()).activeAccountId).toBe("b");
+    expect((await readEvents(lab))[1]).toMatchObject({ action: "committed", applied: true });
   });
 
   it("given --threshold above the usage, when --threshold 99 is passed, then it keeps even with A at 95%", async () => {

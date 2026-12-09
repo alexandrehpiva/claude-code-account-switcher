@@ -76,6 +76,8 @@ export function nextCheckInterval(input: CheckIntervalInput, params: CheckInterv
 /** Interval after a decision: reads the exit plan; with no plan (nothing evaluated) it is `unknown`. */
 export function checkIntervalAfter(decision: UnattendedDecision, params: CheckIntervalParams): CheckInterval {
   const { plan, fromWorst } = decision;
+  // No destination lasts the minimum runway: the swap goes to the best of a bad lot, so look again soon.
+  if (decision.followUpSoon === true) return { seconds: params.checkMinSeconds, reason: CheckReason.Urgent };
   return nextCheckInterval(
     {
       worstPercent: fromWorst?.percent ?? null,

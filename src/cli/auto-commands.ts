@@ -44,6 +44,7 @@ import {
   simulateUnattended,
   simulationJson,
 } from "../auto/simulate.js";
+import { SWAP_LOCK_WAIT_MS } from "../auto/swap-delivery.js";
 import { isCheckDue, runUnattendedCycle, type Sleep } from "../auto/unattended-run.js";
 import { resolvePaths, searchPathOf } from "../core/paths.js";
 import { systemClock } from "../core/types.js";
@@ -423,7 +424,8 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       let journalId: string | null = null;
       if (wantsApply && swapTo !== null) {
         if (await runtime.authorize(touchesReal, options, "swaps the active account")) {
-          const report = await swapper.swap(swapTo);
+          // Queue briefly behind another swap (a scheduled run or a hook) instead of refusing at once.
+          const report = await swapper.swap(swapTo, { waitMs: SWAP_LOCK_WAIT_MS });
           outcome = report.outcome;
           journalId = report.journalId;
           if (options.json !== true) runtime.show(report);

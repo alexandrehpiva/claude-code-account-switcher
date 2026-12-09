@@ -234,6 +234,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
     lastSwapAt: lastSwapOf(state.lastSwapAt, snapshot.state.lastSwap?.finishedAt ?? null),
     timeZone: context.timeZone,
     history: await history.load(),
+    burnProfiles: await history.loadProfiles(),
     harvest: state.harvest,
     limitHit: context.limitHit === true,
   });

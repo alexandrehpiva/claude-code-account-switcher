@@ -13,3 +13,4 @@ coverage/
 .claude-accounts/
 *.credentials.json
 .credentials.json
+.safe-chain/
