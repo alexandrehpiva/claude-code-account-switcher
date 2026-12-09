@@ -20,6 +20,8 @@ export const EventType = {
   AutoSwap: "auto.swap",
   /** Notification after an auto-swap (`sent`, `fallback` or `failed`; the `channel` field says which one handled it). */
   AutoNotify: "auto.notify",
+  /** The scheduled monitor was silent for longer than its limit (`gapSeconds`, `previousTickAt`). */
+  AutoGap: "auto.gap",
 } as const;
 export type EventType = (typeof EventType)[keyof typeof EventType];
 
@@ -52,6 +54,12 @@ export interface CcaEvent {
   readonly unattended?: boolean;
   /** `auto.notify` only: `whatsapp`, `command` or `fallback`. */
   readonly channel?: string;
+  /** `auto.decision` only: the accounts that were not chosen, with a stable code each (see `RejectionCode`). */
+  readonly rejected?: readonly { accountId: string; reason: string }[];
+  /** `auto.gap` only: seconds between the previous scheduled tick and this one. */
+  readonly gapSeconds?: number;
+  /** `auto.gap` only: when the previous scheduled tick started. */
+  readonly previousTickAt?: string;
 }
 
 /** JSONL event file (one line per event), append-only, mode 0600, rotated by size (see `EventRetention`). */

@@ -168,6 +168,7 @@ function decisionOf(patch: Partial<UnattendedDecision>): UnattendedDecision {
     toWorst: null,
     message: "",
     excluded: [],
+    rejected: [],
     comebackAt: null,
     comebackAccountId: null,
     situationKey: null,
