@@ -41,6 +41,8 @@ export const DEFAULT_CHECK_MAX_SECONDS = 300;
 export const DEFAULT_MIN_MEASURE_SECONDS = 30;
 /** Capacity: a destination that would last fewer minutes than this under the current load is passed over for one that lasts longer. */
 export const DEFAULT_MIN_RUNWAY_MINUTES = 15;
+/** Capacity: when no load is known and sessions are open, a candidate is judged at this 5 h pace (points per minute; 0 = no floor). */
+export const DEFAULT_UNKNOWN_LOAD_PERCENT_PER_MINUTE = 1;
 const MAX_PERCENT = 100;
 
 // Swap delivery (persistence and single-flight); see docs/SMART-SWAP.md, "Swap delivery".
@@ -101,6 +103,7 @@ const autoConfigShape = z.strictObject({
   swapSlowNotifySeconds: z.number().min(0).default(DEFAULT_SWAP_SLOW_NOTIFY_SECONDS),
   // Capacity-aware destination choice (see docs/SMART-SWAP.md).
   minRunwayMinutes: z.number().min(0).default(DEFAULT_MIN_RUNWAY_MINUTES),
+  unknownLoadPercentPerMinute: z.number().min(0).default(DEFAULT_UNKNOWN_LOAD_PERCENT_PER_MINUTE),
   /** Optional relative window size per account id (tokens per percentage point); overrides the plan prior and the learned ratio. */
   capacityWeights: z.record(z.string().min(1), z.number().positive()).default({}),
 });

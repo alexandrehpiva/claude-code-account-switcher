@@ -25,6 +25,9 @@ export interface CapacitySpec {
   readonly history?: readonly Win[];
   readonly lastSwapMinutesAgo?: number;
   readonly burnProfiles?: ReadonlyMap<string, BurnProfile>;
+  /** Folders of the open sessions (default none). */
+  readonly folders?: readonly string[];
+  readonly foldersUnknown?: boolean;
 }
 
 function stateOf(active: string, ids: readonly string[]): SwapState {
@@ -87,8 +90,8 @@ export function decideCapacity(spec: CapacitySpec): UnattendedDecision {
     reservations: [],
     now: new Date(NOW),
     userHome: "/home/fake",
-    folders: [],
-    foldersUnknown: false,
+    folders: spec.folders ?? [],
+    foldersUnknown: spec.foldersUnknown ?? false,
     timeZone: "UTC",
     lastSwapAt:
       spec.lastSwapMinutesAgo === undefined ? null : new Date(NOW_MS - spec.lastSwapMinutesAgo * MIN),
