@@ -115,7 +115,7 @@ describe("runway when the active account shows no load", () => {
     // Then: 1 point per minute on a window at 0% = 100 min, labelled as an assumption
     expect(decision.toRunway?.loadSource).toBe(LoadSource.DefaultFloor);
     expect(decision.toRunway?.minutes).toBeCloseTo(100, 5);
-    expect(decision.message).toContain("conservative assumed load of 1 points per minute");
+    expect(decision.message).toContain("conservative assumed load of 1 point per minute");
   });
 
   it("given a candidate already at 90%, when the floor applies, then it counts as short instead of being called safe", () => {
