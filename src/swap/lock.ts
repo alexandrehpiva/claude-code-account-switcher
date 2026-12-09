@@ -8,6 +8,9 @@ import { SwapRefusalCode, SwapRefusedError } from "./errors.js";
 export type ProcessAliveCheck = (pid: number) => boolean;
 
 export const systemProcessAlive: ProcessAliveCheck = (pid) => {
+  if (!Number.isInteger(pid) || pid < 1) {
+    return false; // process.kill(0, 0) and negative pids signal a whole process group
+  }
   try {
     process.kill(pid, 0);
     return true;
@@ -175,7 +178,9 @@ export class SwapLock {
       return ""; // lock unreadable or gone midway: it does not belong to anyone alive
     }
     const ageMs = this.clock.now().getTime() - new Date(existing.acquiredAt).getTime();
-    return !this.isAlive(existing.pid) || ageMs > this.staleMs ? existing.token : null;
+    return !(existing.pid >= 1) || !this.isAlive(existing.pid) || ageMs > this.staleMs
+      ? existing.token
+      : null;
   }
 
   private async releaseIf(token: string): Promise<void> {

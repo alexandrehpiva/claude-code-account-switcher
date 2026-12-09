@@ -114,8 +114,10 @@ interface RunContext {
   toHash: string | null;
   lockTookOver: boolean;
   readonly urgent: boolean;
-  /** State before the commit, to roll back if something fails after it was saved. */
+  /** State before the commit, to roll back if saving the new state fails. */
   previousState?: SwapState;
+  /** Non-fatal problems after the swap succeeded (for example a failed backup cleanup), shown to the user. */
+  readonly warnings: string[];
 }
 
 class StepFailure extends Error {
@@ -404,6 +406,7 @@ export class HotSwapper {
         toHash: null,
         lockTookOver: handle.tookOverStale,
         urgent: options.urgent === true,
+        warnings: [],
       };
       return await this.execute(context, to);
     } finally {
@@ -446,7 +449,12 @@ export class HotSwapper {
       if (context.lockTookOver) {
         messages.push("the lock from a previous swap had expired and was taken over");
       }
-      await this.journals.finish(journal, SwapOutcome.Committed, null);
+      messages.push(...context.warnings);
+      await this.journals.finish(
+        journal,
+        SwapOutcome.Committed,
+        context.warnings.length === 0 ? null : context.warnings.join("; "),
+      );
       return { outcome: SwapOutcome.Committed, journalId: journal.id, from: context.fromId, to, messages };
     } catch (error) {
       return this.handleFailure(context, to, error);
@@ -607,9 +615,15 @@ export class HotSwapper {
     const newest = Math.max(...times);
     const ownWrite = state.lastSwap === null ? 0 : new Date(state.lastSwap.finishedAt).getTime();
     const age = this.config.clock.now().getTime() - newest;
-    if (newest > ownWrite && age >= 0 && age < windowMs) {
+    if (newest > ownWrite && age < windowMs) {
+      // A modification time in the future (clock skew, or a process with a different clock) is not older than the
+      // window: it counts as a recent write instead of slipping past the guard.
+      const when =
+        age < 0
+          ? `the slot has a modification time ${Math.round(-age / 1000)} s in the future`
+          : `the slot was written ${Math.round(age / 1000)} s ago`;
       throw new SwapRefusedError(
-        `the slot was written ${Math.round(age / 1000)} s ago (window of ${Math.round(windowMs / 1000)} s): some Claude Code process may be refreshing the credential; try again shortly`,
+        `${when} (window of ${Math.round(windowMs / 1000)} s): some Claude Code process may be refreshing the credential; try again shortly`,
         SwapRefusalCode.RecentSlotWrite,
       );
     }
@@ -767,7 +781,14 @@ export class HotSwapper {
       accounts,
       lastSwap: { journalId: context.journal.id, finishedAt: this.config.clock.now().toISOString() },
     });
-    await this.pruneBackups(context.journal.id);
+    // The swap is done once the state is saved: cleaning up old backups must never undo it.
+    try {
+      await this.pruneBackups(context.journal.id);
+    } catch (error) {
+      context.warnings.push(
+        `the swap succeeded but could not prune old backups: ${context.redactor.apply(errorMessage(error))}`,
+      );
+    }
   }
 
   private async pruneBackups(currentId: string): Promise<void> {
