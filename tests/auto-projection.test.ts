@@ -340,6 +340,7 @@ describe("synthetic scenarios (cca auto simulate --scenario)", () => {
       "incident-90-to-100",
       "near-ceiling",
       "parallel-agents",
+      "pro-burst-after-swap",
       "pro-exhausting",
       "rising-43",
     ]);

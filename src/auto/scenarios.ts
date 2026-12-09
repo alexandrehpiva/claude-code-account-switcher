@@ -31,6 +31,8 @@ export const ScenarioName = {
   ProExhausting: "pro-exhausting",
   /** Preferred class has plenty of headroom; the active account is at 43% and rising fast, 12 minutes after a swap. */
   Rising43: "rising-43",
+  /** Active Max account stopped at 97% with twelve agents open; a freshly reset Pro window that its owner burns at about 8 points per minute. */
+  ProBurstAfterSwap: "pro-burst-after-swap",
 } as const;
 export type ScenarioName = (typeof ScenarioName)[keyof typeof ScenarioName];
 export const SCENARIO_NAMES: readonly ScenarioName[] = Object.values(ScenarioName);
@@ -169,8 +171,10 @@ function simAccount(
   fivePercent: number,
   fiveResetMinutes: number,
   weekPercent = 30,
+  profile?: TimelineSpec["accounts"][number]["profile"],
 ): TimelineSpec["accounts"][number] {
   return {
+    ...(profile === undefined ? {} : { profile }),
     id,
     class: accountClass,
     plan,
@@ -227,6 +231,21 @@ const TIMELINE_SPECS: Readonly<Partial<Record<ScenarioName, TimelineSpec>>> = {
     historyMinutes: 10,
     lastSwapMinutesAgo: 12,
     durationMinutes: 0,
+  },
+  [ScenarioName.ProBurstAfterSwap]: {
+    title:
+      "Active Max account stopped at 97% (week at 93%) with twelve agents open; a Pro window just reset whose own burn profile is about 8 points per minute, and a Max account with its week at 70%",
+    accounts: [
+      simAccount(WORK_A, "work", "max", 5, 97, 30, 93),
+      simAccount(PERSONAL, "personal", "pro", 1, 0, 300, 20, { p90PerMinute: 8, observations: 8 }),
+      simAccount(WORK_B, "work", "max", 5, 20, 180, 70),
+    ],
+    activeId: WORK_A,
+    load: () => 0,
+    historyMinutes: 10,
+    lastSwapMinutesAgo: 40,
+    durationMinutes: 0,
+    folders: Array.from({ length: 12 }, (_, index) => `${HOME}/projects/app-${index + 1}`),
   },
 };
 

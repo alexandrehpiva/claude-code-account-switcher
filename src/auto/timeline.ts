@@ -6,6 +6,7 @@ import { PROPOSED_POLICY } from "../policy/schema.js";
 import { SourceKind, VaultState } from "../swap/constants.js";
 import { emptyState, type SwapState } from "../swap/state-store.js";
 import type { AutoConfig } from "./auto-config.js";
+import type { BurnProfile } from "./capacity.js";
 import { decideUnattended, UnattendedAction, type UnattendedDecision } from "./unattended-decision.js";
 
 const MS_PER_MINUTE = 60_000;
@@ -27,6 +28,8 @@ export interface SimAccount {
   /** Weekly percentage (constant over the timeline) and minutes to its reset. */
   readonly weekPercent: number;
   readonly weekResetMinutes: number;
+  /** Burn profile learned for this account in earlier runs (p90 in its own points per minute); absent = none. */
+  readonly profile?: { readonly p90PerMinute: number; readonly observations: number };
 }
 
 export interface TimelineSpec {
@@ -41,6 +44,8 @@ export interface TimelineSpec {
   readonly lastSwapMinutesAgo: number | null;
   /** Decisions are taken at minutes 0..durationMinutes. */
   readonly durationMinutes: number;
+  /** Folders of the open sessions (default none). */
+  readonly folders?: readonly string[];
   /** Swap outcomes used when the caller injects none (default: every swap commits). */
   readonly defaultOutcome?: SwapOutcomeFn;
 }
@@ -152,6 +157,23 @@ export function runTimeline(
     }
   }
 
+  const burnProfiles = new Map<AccountId, BurnProfile>(
+    spec.accounts.flatMap((account) =>
+      account.profile === undefined
+        ? []
+        : [
+            [
+              account.id,
+              {
+                peakPerMinute: account.profile.p90PerMinute,
+                p90PerMinute: account.profile.p90PerMinute,
+                observations: account.profile.observations,
+                updatedAt: now.toISOString(),
+              },
+            ] as const,
+          ],
+    ),
+  );
   let activeId = spec.activeId;
   let lastSwapAt: Date | null =
     spec.lastSwapMinutesAgo === null
@@ -181,11 +203,12 @@ export function runTimeline(
       reservations: [],
       now: at,
       userHome: HOME,
-      folders: [],
+      folders: spec.folders ?? [],
       foldersUnknown: false,
       timeZone: "UTC",
       lastSwapAt,
       history,
+      burnProfiles,
     });
     const committed =
       decision.action === UnattendedAction.Swap && decision.to !== null
