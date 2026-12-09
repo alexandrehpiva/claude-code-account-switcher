@@ -1,0 +1,13 @@
+node_modules/
+dist/
+coverage/
+.env
+.env.*
+*.log
+.DS_Store
+.vscode/
+.idea/
+# estado e segredos nunca no git
+.claude-accounts/
+*.credentials.json
+.credentials.json

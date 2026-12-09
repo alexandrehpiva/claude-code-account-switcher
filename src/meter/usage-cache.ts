@@ -1,0 +1,64 @@
+import { z } from "zod";
+import type { AccountId, ClockPort, UsageSample } from "../core/types.js";
+import { readJsonIfExists, withFileLock, writeJsonAtomic } from "../registry/atomic-file.js";
+
+export const DEFAULT_CACHE_TTL_MS = 5 * 60_000;
+
+const nullableIso = z.iso.datetime({ offset: true }).nullable();
+const sampleSchema = z.strictObject({
+  accountId: z.string().min(1),
+  measuredAt: z.iso.datetime({ offset: true }),
+  source: z.enum(["usage-command", "rate-limit-header", "statusline", "fixture"]),
+  fiveHourPercent: z.number().nullable(),
+  fiveHourResetsAt: nullableIso,
+  weeklyPercent: z.number().nullable(),
+  weeklyResetsAt: nullableIso,
+  blocked: z.boolean(),
+});
+const cacheFileSchema = z.strictObject({
+  version: z.literal(1),
+  entries: z.record(
+    z.string(),
+    z.strictObject({ cachedAt: z.iso.datetime({ offset: true }), sample: sampleSchema }),
+  ),
+});
+type CacheFile = z.infer<typeof cacheFileSchema>;
+
+/** Cache de amostras em arquivo, com TTL, para não rodar `claude -p /usage` a cada `status`. */
+export class UsageCache {
+  constructor(
+    private readonly file: string,
+    private readonly clock: ClockPort,
+    private readonly ttlMs: number = DEFAULT_CACHE_TTL_MS,
+  ) {}
+
+  /** Amostras ainda dentro do TTL. Arquivo ilegível equivale a cache vazio (cache nunca é fonte de erro). */
+  async fresh(): Promise<Map<AccountId, UsageSample>> {
+    const now = this.clock.now().getTime();
+    const result = new Map<AccountId, UsageSample>();
+    for (const [accountId, entry] of Object.entries((await this.read()).entries)) {
+      if (now - Date.parse(entry.cachedAt) <= this.ttlMs) result.set(accountId, entry.sample);
+    }
+    return result;
+  }
+
+  async store(samples: readonly UsageSample[]): Promise<void> {
+    if (samples.length === 0) return;
+    await withFileLock(this.file, async () => {
+      const current = await this.read();
+      const cachedAt = this.clock.now().toISOString();
+      const entries = { ...current.entries };
+      for (const sample of samples) entries[sample.accountId] = { cachedAt, sample };
+      await writeJsonAtomic(this.file, { version: 1, entries });
+    });
+  }
+
+  private async read(): Promise<CacheFile> {
+    try {
+      const parsed = cacheFileSchema.safeParse(await readJsonIfExists(this.file));
+      return parsed.success ? parsed.data : { version: 1, entries: {} };
+    } catch {
+      return { version: 1, entries: {} };
+    }
+  }
+}

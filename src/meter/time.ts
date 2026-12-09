@@ -1,0 +1,64 @@
+/** Fuso do dono; usado quando a saída do `/usage` não traz fuso ou traz um que não existe. */
+export const DEFAULT_TIME_ZONE = "America/Sao_Paulo";
+
+const MS_PER_MINUTE = 60_000;
+
+export interface WallClock {
+  readonly year: number;
+  readonly month: number; // 1..12
+  readonly day: number;
+  readonly hour: number;
+  readonly minute: number;
+}
+
+export function isValidTimeZone(timeZone: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Relógio de parede de um instante em um fuso. */
+export function wallClockOf(date: Date, timeZone: string): WallClock {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "numeric",
+    minute: "numeric",
+  }).formatToParts(date);
+  const pick = (type: string): number => Number(parts.find((part) => part.type === type)?.value ?? 0);
+  return {
+    year: pick("year"),
+    month: pick("month"),
+    day: pick("day"),
+    hour: pick("hour"),
+    minute: pick("minute"),
+  };
+}
+
+/** Instante UTC que corresponde a um relógio de parede em um fuso (resolve o horário de verão em duas passadas). */
+export function wallClockToDate(wall: WallClock, timeZone: string): Date {
+  const asUtc = Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute);
+  let guess = asUtc - offsetMinutes(new Date(asUtc), timeZone) * MS_PER_MINUTE;
+  guess = asUtc - offsetMinutes(new Date(guess), timeZone) * MS_PER_MINUTE;
+  return new Date(guess);
+}
+
+/** `08/12 14:30` no fuso dado. */
+export function formatInstantPt(value: Date | string, timeZone: string = DEFAULT_TIME_ZONE): string {
+  const wall = wallClockOf(typeof value === "string" ? new Date(value) : value, timeZone);
+  const two = (n: number): string => String(n).padStart(2, "0");
+  return `${two(wall.day)}/${two(wall.month)} ${two(wall.hour)}:${two(wall.minute)}`;
+}
+
+function offsetMinutes(date: Date, timeZone: string): number {
+  const wall = wallClockOf(date, timeZone);
+  const shown = Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute);
+  const truncated = Math.floor(date.getTime() / MS_PER_MINUTE) * MS_PER_MINUTE;
+  return (shown - truncated) / MS_PER_MINUTE;
+}

@@ -1,0 +1,95 @@
+import { readdir, realpath } from "node:fs/promises";
+import { join } from "node:path";
+import type { CommandRunner } from "../auto/command-runner.js";
+import { BinarySource, EXTENSION_BINARY_PARTS, EXTENSION_FOLDER_PREFIX } from "./constants.js";
+
+export interface ClaudeBinary {
+  /** Caminho já resolvido (sem link simbólico). */
+  readonly path: string;
+  readonly version: string;
+  readonly source: BinarySource;
+}
+
+export interface BinaryDiscoveryDeps {
+  readonly commands: CommandRunner;
+  /** Acha um programa pelo nome no PATH; null = não achou. */
+  readonly resolveExecutable: (name: string) => Promise<string | null>;
+  /** `~/.vscode/extensions` (injetável). */
+  readonly extensionsDir: string;
+  readonly fileExists: (file: string) => Promise<boolean>;
+  /** Padrão: `readdir`. Pasta ausente = lista vazia. */
+  readonly listDirectory?: (directory: string) => Promise<readonly string[]>;
+  /** Padrão: `realpath`. */
+  readonly resolvePath?: (file: string) => Promise<string>;
+}
+
+const VERSION_CHARS = "0123456789.";
+
+/** Versão = texto de dígitos e pontos com ao menos um ponto. Saída estruturada do programa, não linguagem natural. */
+export function isVersionToken(token: string): boolean {
+  return token.includes(".") && [...token].every((character) => VERSION_CHARS.includes(character));
+}
+
+/** `claude --version` imprime `2.1.332 (Claude Code)`: a versão é a primeira palavra. */
+export function parseClaudeVersionOutput(output: string): string | null {
+  const first = output.trim().split(" ")[0] ?? "";
+  return isVersionToken(first) ? first : null;
+}
+
+/** Pasta da extensão: `anthropic.claude-code-<versão>-<plataforma>`. */
+export function parseExtensionFolder(name: string): string | null {
+  if (!name.startsWith(EXTENSION_FOLDER_PREFIX)) return null;
+  const rest = name.slice(EXTENSION_FOLDER_PREFIX.length);
+  const version = rest.split("-")[0] ?? "";
+  return isVersionToken(version) ? version : null;
+}
+
+/** Ordena versões numericamente (2.1.337 > 2.1.40). */
+export function compareVersions(a: string, b: string): number {
+  const left = a.split(".").map(Number);
+  const right = b.split(".").map(Number);
+  for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
+    const difference = (left[index] ?? 0) - (right[index] ?? 0);
+    if (difference !== 0) return difference;
+  }
+  return 0;
+}
+
+/**
+ * Descobre os binários do Claude Code: o `claude` do PATH (versão por `claude --version`, SEM rede e SEM LLM) e
+ * os da extensão do VS Code (versão pelo nome da pasta). Duas fontes com a mesma versão contam uma vez (a do PATH).
+ */
+export async function discoverBinaries(deps: BinaryDiscoveryDeps): Promise<readonly ClaudeBinary[]> {
+  const found: ClaudeBinary[] = [];
+  const resolvePath = deps.resolvePath ?? realpath;
+  const onPath = await deps.resolveExecutable("claude");
+  if (onPath !== null) {
+    try {
+      const version = parseClaudeVersionOutput(await deps.commands.run(onPath, ["--version"]));
+      if (version !== null) {
+        found.push({ path: await resolvePath(onPath), version, source: BinarySource.Path });
+      }
+    } catch {
+      // claude do PATH não respondeu: fica só a extensão
+    }
+  }
+  let folders: readonly string[] = [];
+  try {
+    folders = await (deps.listDirectory ?? ((directory: string) => readdir(directory)))(deps.extensionsDir);
+  } catch {
+    folders = [];
+  }
+  for (const folder of [...folders].sort()) {
+    const version = parseExtensionFolder(folder);
+    if (version === null) continue;
+    const candidate = join(deps.extensionsDir, folder, ...EXTENSION_BINARY_PARTS);
+    if (await deps.fileExists(candidate)) {
+      found.push({ path: await resolvePath(candidate), version, source: BinarySource.Extension });
+    }
+  }
+  const byVersion = new Map<string, ClaudeBinary>();
+  for (const binary of found) {
+    if (!byVersion.has(binary.version)) byVersion.set(binary.version, binary);
+  }
+  return [...byVersion.values()].sort((a, b) => compareVersions(a.version, b.version));
+}

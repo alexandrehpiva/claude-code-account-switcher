@@ -1,0 +1,58 @@
+/** Passos da troca, na ordem da SPEC (onda 3). O número é o da SPEC. */
+export const SwapStep = {
+  Lock: "lock", // 1
+  Backup: "backup", // 2
+  ReturnOutgoing: "return-outgoing", // 3
+  WriteCredential: "write-credential", // 4
+  WriteIdentity: "write-identity", // 5
+  Verify: "verify", // 6
+  Commit: "commit", // 7
+} as const;
+export type SwapStepName = (typeof SwapStep)[keyof typeof SwapStep];
+
+export const SWAP_STEP_ORDER: readonly SwapStepName[] = [
+  SwapStep.Lock,
+  SwapStep.Backup,
+  SwapStep.ReturnOutgoing,
+  SwapStep.WriteCredential,
+  SwapStep.WriteIdentity,
+  SwapStep.Verify,
+  SwapStep.Commit,
+];
+
+export function stepNumber(step: SwapStepName): number {
+  return SWAP_STEP_ORDER.indexOf(step) + 1;
+}
+
+export const StepStatus = { Started: "started", Done: "done", Failed: "failed" } as const;
+export type StepStatusName = (typeof StepStatus)[keyof typeof StepStatus];
+
+export const JournalKind = { Swap: "swap", Undo: "undo", Restore: "restore" } as const;
+export type JournalKindName = (typeof JournalKind)[keyof typeof JournalKind];
+
+export const SwapOutcome = {
+  Running: "running",
+  Committed: "committed",
+  RolledBack: "rolled_back",
+  RestoreFailed: "restore_failed",
+  Refused: "refused",
+  Noop: "noop",
+  Restored: "restored",
+} as const;
+export type SwapOutcomeName = (typeof SwapOutcome)[keyof typeof SwapOutcome];
+
+export const VaultState = { Parked: "parked", Active: "active" } as const;
+export type VaultStateName = (typeof VaultState)[keyof typeof VaultState];
+
+/** `Login` = login independente feito pelo `cca vault login` (token de renovação próprio, sem dono compartilhado). */
+export const SourceKind = { Slot: "slot", Folder: "folder", Login: "login" } as const;
+export type SourceKindName = (typeof SourceKind)[keyof typeof SourceKind];
+
+/** Item do slot padrão do Claude Code (sem CLAUDE_CONFIG_DIR). E01/E09. */
+export const SLOT_SERVICE = "Claude Code-credentials";
+export const VAULT_SERVICE_PREFIX = "claude-accounts.";
+export const BACKUP_SERVICE_PREFIX = "claude-accounts.backup.";
+
+export const DEFAULT_RECENT_WRITE_WINDOW_MS = 10_000;
+export const DEFAULT_LOCK_STALE_MS = 120_000;
+export const DEFAULT_BACKUP_RETENTION = 5;
