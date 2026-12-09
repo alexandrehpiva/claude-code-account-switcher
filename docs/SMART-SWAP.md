@@ -252,7 +252,7 @@ Scheduled runs, the limit hook and manual `cca auto --apply` can all notice the 
 
 ### Events and notification
 
-Every `auto.decision`, `auto.swap` and `auto.notify` event, every swap journal and every line of `auto.log` has an `origin` (`scheduled`, `limit-hook`, `manual-auto`, `manual-swap` or `external`), so it can be shown afterwards who triggered a swap. `cca swap-log` prints it. A switch that `cca` did not perform (a `/login`, the VS Code extension) is detected when the next run syncs with the slot and becomes an `auto.swap` event with `action: "detected"` and `origin: "external"`; it has no journal.
+Every `auto.decision`, `auto.swap` and `auto.notify` event, every swap journal and every line of `auto.log` has an `origin` (`scheduled`, `limit-hook`, `manual-auto`, `manual-swap`, `client` or `external`; `client` is `cca limit-hit`, called by an external program), so it can be shown afterwards who triggered a swap. `cca swap-log` prints it. A switch that `cca` did not perform (a `/login`, the VS Code extension) is detected when the next run syncs with the slot and becomes an `auto.swap` event with `action: "detected"` and `origin: "external"`; it has no journal.
 
 Each attempt is an `auto.swap` event whose `reason` is a stable code: `swap-committed`, `swap-refused-recent-write`, `swap-refused-lock-busy`, `swap-rolled-back-overwritten`, `swap-rolled-back`, `swap-restore-failed`, `swap-refused`, `swap-noop`, `swap-deadline`, and for the run lock `run-lock-wait`, `run-lock-busy`, `run-lock-superseded`. To avoid flooding, an attempt gets an event and a log line only if it is one of the first three, every tenth after that, or the last; a storm of 60 attempts writes about 10 events.
 

@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- `cca limit-hit [--json] [--session <id>]`: for a client that got a limit error (for example an assistant running `claude -p`). Same cycle as `cca auto --apply --unattended --limit-hit`, a new `client` origin, and a stable one-line answer (`action`, `swapped`, `from`, `to`, `activeAccountId`, `firstReturnAt`) with exit codes 0, 1 and 2. `cca status --json` gains `slot.changedAt`.
 - Optional local router (`cca router install | status | start | stop | uninstall | serve`): an always-on loopback forwarder to Anthropic that passes requests and streamed responses through untouched, attributes a plan-limit `429` to the account that sent the request and records the decision in `router.log`, with install and uninstall of `ANTHROPIC_BASE_URL` in `settings.json` and a launchd agent. The guard reports its health without ever pausing swapping.
 
 - Smart swap exit plan: a usage projection (short, long and burst rates times a safety factor), an absolute ceiling (97%) and a near-reset rule, so an account leaves before it hits its limit instead of after.
