@@ -25,10 +25,6 @@ const TWO_ACCOUNTS = [
   { id: "b", cls: "work" as const },
 ];
 
-async function rmCache(lab: Lab): Promise<void> {
-  await rm(join(lab.paths.home, "usage-cache.json"), { force: true });
-}
-
 async function stateOf(lab: Lab) {
   return new AutoStateStore(lab.paths.autoStateFile).load();
 }
@@ -164,16 +160,11 @@ describe("scheduled runs: adaptive check interval", () => {
 });
 
 describe("limit reports (the limit hook)", () => {
-  it("given the active account past the threshold 5 min after a swap, when the limit hook runs, then it swaps; the same run without --limit-hit holds", async () => {
+  it("given the active account past the threshold 5 min after a swap, when the limit hook runs, then it swaps (an exit at the threshold is urgent)", async () => {
     // Given
     const { lab, commands } = await ready({ a: 92, b: 10 });
     await saveState(lab, { lastSwapAt: secondsFromNow(lab, -300) });
     // When
-    await runCca(lab, commands, UNATTENDED);
-    // Then
-    expect(await activeId(lab)).toBe("a");
-    // When
-    await rmCache(lab);
     await runCca(lab, commands, [...UNATTENDED, "--limit-hit"]);
     // Then
     expect(await activeId(lab)).toBe("b");

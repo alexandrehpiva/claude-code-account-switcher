@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { AccountId, UsageSample } from "../core/types.js";
 import { readJsonIfExists, writeJsonAtomic } from "../registry/atomic-file.js";
+import { type BurnProfile, learnBurnProfile, mergeBurnProfile, PROFILE_MAX_AGE_MS } from "./capacity.js";
 
 /** Points older than this (ms) are pruned. */
 export const HISTORY_RETENTION_MS = 6 * 60 * 60_000;
@@ -18,9 +19,17 @@ const sampleSchema = z.strictObject({
   weeklyResetsAt: nullableIso,
   blocked: z.boolean(),
 });
+const profileSchema = z.strictObject({
+  peakPerMinute: z.number().min(0),
+  p90PerMinute: z.number().min(0),
+  observations: z.number().int().min(0),
+  updatedAt: z.iso.datetime({ offset: true }),
+});
 const historySchema = z.strictObject({
   version: z.literal(1),
   entries: z.record(z.string(), z.array(sampleSchema)),
+  /** Burn profile per account (see capacity.ts). Optional: files written before it existed have none. */
+  profiles: z.record(z.string(), profileSchema).optional(),
 });
 type HistoryFile = z.infer<typeof historySchema>;
 
@@ -38,6 +47,12 @@ export class UsageHistoryStore {
     return new Map(
       Object.entries(file.entries).map(([accountId, samples]) => [accountId, sortedByTime(samples)]),
     );
+  }
+
+  /** Burn profiles per account (learned from the rising stretches of the history and kept across runs). */
+  async loadProfiles(): Promise<Map<AccountId, BurnProfile>> {
+    const file = await this.read();
+    return new Map(Object.entries(file.profiles ?? {}));
   }
 
   /** Appends the measurements (no duplicate account + time), prunes anything over 6 h old and caps at 100 per account. */
@@ -59,7 +74,29 @@ export class UsageHistoryStore {
         .slice(-HISTORY_MAX_SAMPLES_PER_ACCOUNT);
       if (kept.length > 0) pruned[accountId] = kept;
     }
-    await writeJsonAtomic(this.file, { version: 1, entries: pruned });
+    const profiles = this.updatedProfiles(current.profiles ?? {}, pruned, now);
+    await writeJsonAtomic(
+      this.file,
+      Object.keys(profiles).length === 0
+        ? { version: 1, entries: pruned }
+        : { version: 1, entries: pruned, profiles },
+    );
+  }
+
+  /** Relearns each account's profile from its retained measurements; an account with nothing rising keeps the stored one until it is too old. */
+  private updatedProfiles(
+    stored: Record<string, BurnProfile>,
+    entries: Record<string, UsageSample[]>,
+    now: Date,
+  ): Record<string, BurnProfile> {
+    const profiles: Record<string, BurnProfile> = {};
+    for (const accountId of new Set([...Object.keys(stored), ...Object.keys(entries)])) {
+      const merged = mergeBurnProfile(stored[accountId], learnBurnProfile(entries[accountId] ?? [], now));
+      if (merged !== null && now.getTime() - Date.parse(merged.updatedAt) <= PROFILE_MAX_AGE_MS) {
+        profiles[accountId] = merged;
+      }
+    }
+    return profiles;
   }
 
   private async read(): Promise<HistoryFile> {

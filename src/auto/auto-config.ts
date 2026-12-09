@@ -37,6 +37,8 @@ export const DEFAULT_CHECK_MIN_SECONDS = 30;
 export const DEFAULT_CHECK_MAX_SECONDS = 300;
 /** Minimum time (s) between two real measurements; a due check younger than this reuses the cache. */
 export const DEFAULT_MIN_MEASURE_SECONDS = 30;
+/** Capacity: a destination that would last fewer minutes than this under the current load is passed over for one that lasts longer. */
+export const DEFAULT_MIN_RUNWAY_MINUTES = 15;
 const MAX_PERCENT = 100;
 
 /**
@@ -74,6 +76,10 @@ const autoConfigShape = z.strictObject({
   checkMinSeconds: z.number().min(5).default(DEFAULT_CHECK_MIN_SECONDS),
   checkMaxSeconds: z.number().min(5).default(DEFAULT_CHECK_MAX_SECONDS),
   minMeasureSeconds: z.number().min(0).default(DEFAULT_MIN_MEASURE_SECONDS),
+  // Capacity-aware destination choice (see docs/SMART-SWAP.md).
+  minRunwayMinutes: z.number().min(0).default(DEFAULT_MIN_RUNWAY_MINUTES),
+  /** Optional relative window size per account id (tokens per percentage point); overrides the plan prior and the learned ratio. */
+  capacityWeights: z.record(z.string().min(1), z.number().positive()).default({}),
 });
 export const autoConfigSchema = autoConfigShape.refine(
   (config) => config.checkMinSeconds <= config.checkMaxSeconds,

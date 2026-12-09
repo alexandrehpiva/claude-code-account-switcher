@@ -7,6 +7,20 @@ import type { Policy } from "../policy/schema.js";
 import { VaultState } from "../swap/constants.js";
 import type { AutoConfig } from "./auto-config.js";
 import {
+  type AccountCapacity,
+  activeLoadOf,
+  type BurnProfile,
+  capacityRatio,
+  describeRunway,
+  describeRunwayMinutes,
+  estimateRunway,
+  freshProfile,
+  lastsLongEnough,
+  learnBurnProfile,
+  orderByRunway,
+  type RunwayEstimate,
+} from "./capacity.js";
+import {
   compareDestinations,
   describeDestination,
   describeDuration,
@@ -15,7 +29,9 @@ import {
   describeProjection,
   describeStay,
   destinationOf,
+  exhaustionImminent,
   expiresNotAfter,
+  imminentLeadMinutes,
   percentLabel,
   pickDestination,
   planExit,
@@ -28,6 +44,8 @@ import {
 
 const FULL_PERCENT = 100;
 const MS_PER_MINUTE = 60_000;
+/** Default lead (minutes to 100%) inside which an account about to run out skips the minimum interval. */
+const DEFAULT_IMMINENT_MINUTES = 10;
 
 export const UnattendedAction = { Keep: "keep", Swap: "swap", Wait: "wait" } as const;
 export type UnattendedAction = (typeof UnattendedAction)[keyof typeof UnattendedAction];
@@ -129,6 +147,8 @@ export interface DestinationView {
   /** When the headroom expires (reset of the window limiting it); null = unknown. */
   readonly slackExpiresAt: Date | null;
   readonly tier: DestinationTier;
+  /** How long it lasts under the load the active account carries now; absent or null = no load known. */
+  readonly runway?: RunwayEstimate | null;
 }
 
 export interface UnattendedInput {
@@ -153,6 +173,8 @@ export interface UnattendedInput {
   readonly harvest?: HarvestState | null;
   /** Claude Code just reported a limit (the limit hook): any exit skips the minimum interval between swaps. */
   readonly limitHit?: boolean;
+  /** Burn profiles kept across runs (`UsageHistoryStore.loadProfiles`); absent = learned from `history` alone. */
+  readonly burnProfiles?: ReadonlyMap<AccountId, BurnProfile>;
 }
 
 export interface Candidate {
@@ -182,6 +204,10 @@ export interface UnattendedDecision {
   readonly plan: ExitPlan | null;
   /** Destination candidates in order of preference (empty when not evaluated). */
   readonly ranking: readonly DestinationView[];
+  /** Runway of the chosen destination under the current load; absent or null = not estimated. */
+  readonly toRunway?: RunwayEstimate | null;
+  /** The chosen destination will not last the minimum runway: check again soon. */
+  readonly followUpSoon?: boolean;
 }
 
 /**
@@ -233,7 +259,7 @@ export function decideUnattended(input: UnattendedInput): UnattendedDecision {
   const blocked = activeWorst.window === WorstWindow.Blocked;
   const threshold = config.thresholdPercent;
   const plan = planExit(activeSample, activeWorst, config, now, input.history?.get(activeId) ?? []);
-  const assessment = assessCandidates(input, activeView);
+  const assessment = assessCandidates(input, activeView, activeSample, activeWorst);
   const base = {
     ...blank,
     fromWorst: activeWorst,
@@ -249,7 +275,8 @@ export function decideUnattended(input: UnattendedInput): UnattendedDecision {
     now.getTime() - input.lastSwapAt.getTime() < config.minMinutesBetweenSwaps * MS_PER_MINUTE;
   const intervalMessage = `Less than ${config.minMinutesBetweenSwaps} min since the last swap; waiting.`;
 
-  const verdict = exitVerdict(plan, activeWorst, blocked, input.limitHit === true);
+  const lead = imminentLeadMinutes(config);
+  const verdict = exitVerdict(plan, activeWorst, blocked, input.limitHit === true, lead);
   if (verdict !== null) {
     const reason = verdict.reason;
     const why = `${explainExit(reason, { activeId, percent, plan, params: config, now, zone })}${evidence?.staleNote ?? ""}`;
@@ -301,7 +328,9 @@ export function decideUnattended(input: UnattendedInput): UnattendedDecision {
       reason,
       to: best.accountId,
       toWorst: best.worst,
-      message: `${why}. ${describeDestination(best, now, zone)}.`,
+      toRunway: best.runway ?? null,
+      followUpSoon: assessment.capacity.noneLasts && best.runway?.minutes != null,
+      message: `${why}. ${describeDestination(best, now, zone)}.${capacityText(best, assessment.capacity, config.minRunwayMinutes)}`,
     };
   }
 
@@ -327,10 +356,12 @@ export function decideUnattended(input: UnattendedInput): UnattendedDecision {
       (candidate) =>
         candidate.class === config.preferClass &&
         candidate.worst.percent <= ceiling &&
-        expiresNotAfter(candidate.slackExpiresAt, activeExpiry),
+        expiresNotAfter(candidate.slackExpiresAt, activeExpiry) &&
+        lastsLongEnough(candidate.runway, config.minRunwayMinutes),
     );
     if (back !== undefined) {
-      if (intervalHolds) {
+      // An active account about to run out is not held back by the minimum interval: it would be stranded.
+      if (intervalHolds && !exhaustionImminent(plan, lead)) {
         return {
           ...base,
           action: UnattendedAction.Keep,
@@ -344,7 +375,8 @@ export function decideUnattended(input: UnattendedInput): UnattendedDecision {
         reason: UnattendedReason.ReturnPreferred,
         to: back.accountId,
         toWorst: back.worst,
-        message: `Account ${back.accountId} (preferred class) is at ${Math.round(back.worst.percent)}%, with headroom that does not expire after the active account's; going back to it.`,
+        toRunway: back.runway ?? null,
+        message: `Account ${back.accountId} (preferred class) is at ${Math.round(back.worst.percent)}%, with headroom that does not expire after the active account's; going back to it.${capacityText(back, assessment.capacity, config.minRunwayMinutes)}`,
       };
     }
   }
@@ -370,19 +402,27 @@ export interface ExitVerdict {
 
 /**
  * Why the active account must leave; null = it stays. Order: blocked; the exit percentage (threshold, or the
- * ceiling of a near reset); the absolute ceiling (outside a near reset); the projection. It is urgent when the
- * account is blocked, at or above the absolute ceiling, projected to reach 100% inside the horizon, or when
- * Claude Code has just reported a limit.
+ * ceiling of a near reset); the absolute ceiling (outside a near reset); the projection. It is urgent (it skips
+ * the minimum interval between swaps) when the account is blocked, at or above the exit percentage (the threshold,
+ * or the ceiling of a near reset) or the absolute ceiling, projected to reach 100% inside the horizon or within
+ * `imminentMinutes`, or when Claude Code has just reported a limit.
  */
 export function exitVerdict(
   plan: ExitPlan,
   worst: WorstUsage,
   blocked: boolean,
   limitHit = false,
+  imminentMinutes = DEFAULT_IMMINENT_MINUTES,
 ): ExitVerdict | null {
   const atCeiling = worst.percent >= plan.ceilingPercent;
   const overflowing = plan.projectedPercent !== null && plan.projectedPercent >= FULL_PERCENT;
-  const urgent = blocked || atCeiling || (plan.projectionExceeds && overflowing) || limitHit;
+  const urgent =
+    blocked ||
+    atCeiling ||
+    worst.percent >= plan.exitAtPercent ||
+    (plan.projectionExceeds && overflowing) ||
+    exhaustionImminent(plan, imminentMinutes) ||
+    limitHit;
   if (blocked) return { reason: UnattendedReason.ExitBlocked, urgent };
   if (worst.percent >= plan.exitAtPercent) return { reason: UnattendedReason.ExitThreshold, urgent };
   if (atCeiling && !plan.nearReset) return { reason: UnattendedReason.ExitCeiling, urgent };
@@ -496,7 +536,11 @@ function harvestDecision(
 ): UnattendedDecision | null {
   const { config, now } = input;
   if (reserved || weekHarvestable(activeSample, config, now)) return null;
-  const target = base.ranking.find((candidate) => candidate.tier === DestinationTier.Harvest);
+  const target = base.ranking.find(
+    (candidate) =>
+      candidate.tier === DestinationTier.Harvest &&
+      lastsLongEnough(candidate.runway, config.minRunwayMinutes),
+  );
   if (target === undefined) return null;
   const targetSample = input.usage.get(target.accountId);
   const weekSlack =
@@ -527,15 +571,69 @@ interface Assessment {
   readonly excluded: readonly { accountId: AccountId; reason: string }[];
   /** Accounts out only because of usage (unmeasured ones do not count): used to say when one comes back. */
   readonly limited: readonly { accountId: AccountId; worst: WorstUsage; sample: UsageSample }[];
+  /** Result of ordering the eligible destinations by runway (what was skipped, whether none lasts). */
+  readonly capacity: { readonly skipped: readonly DestinationView[]; readonly noneLasts: boolean };
 }
 
-function assessCandidates(input: UnattendedInput, activeView: AccountView): Assessment {
+function profileOf(input: UnattendedInput, accountId: AccountId): BurnProfile | null {
+  const learned = learnBurnProfile(input.history?.get(accountId) ?? [], input.now);
+  return freshProfile(learned ?? input.burnProfiles?.get(accountId), input.now);
+}
+
+function capacityOf(input: UnattendedInput, view: AccountView): AccountCapacity {
+  return {
+    accountId: view.account.id,
+    plan: view.account.plan,
+    weightOverride: input.config.capacityWeights[view.account.id] ?? null,
+    profile: profileOf(input, view.account.id),
+  };
+}
+
+/** The sentence about runway that follows the destination: how long it lasts, who was skipped, the warning. */
+function capacityText(
+  best: DestinationView,
+  capacity: Assessment["capacity"],
+  minRunwayMinutes: number,
+): string {
+  const parts: string[] = [];
+  if (capacity.noneLasts && best.runway?.minutes != null) {
+    parts.push(
+      `Warning: no candidate lasts ${minRunwayMinutes} min under the current load; ${best.accountId} lasts the longest and ${describeRunway(best.runway, "will")}. Checking again soon.`,
+    );
+  } else {
+    const sentence = describeRunway(best.runway);
+    if (sentence !== null) parts.push(`${sentence.charAt(0).toUpperCase()}${sentence.slice(1)}.`);
+  }
+  const skipped = capacity.skipped.filter((entry) => entry.accountId !== best.accountId);
+  if (skipped.length > 0) {
+    const named = skipped
+      .map((entry) => `${entry.accountId} (${describeRunwayMinutes(entry.runway?.minutes ?? 0)})`)
+      .join(", ");
+    parts.push(`Skipped for a short runway under the current load: ${named}.`);
+  }
+  return parts.length === 0 ? "" : ` ${parts.join(" ")}`;
+}
+
+function assessCandidates(
+  input: UnattendedInput,
+  activeView: AccountView,
+  activeSample: UsageSample,
+  activeWorst: WorstUsage,
+): Assessment {
   const { config, now } = input;
   const threshold = config.thresholdPercent;
   const activeHash = activeView.account.accountHash;
   const excluded: { accountId: AccountId; reason: string }[] = [];
   const limited: { accountId: AccountId; worst: WorstUsage; sample: UsageSample }[] = [];
   const ranking: DestinationView[] = [];
+  const activeCapacity = capacityOf(input, activeView);
+  const load = activeLoadOf(
+    activeSample,
+    input.history?.get(activeView.account.id) ?? [],
+    config,
+    now,
+    activeCapacity.profile,
+  );
   for (const view of input.views) {
     const account = view.account;
     if (account.id === activeView.account.id) continue;
@@ -594,10 +692,23 @@ function assessCandidates(input: UnattendedInput, activeView: AccountView): Asse
       if (worst.percent >= threshold) limited.push({ accountId: account.id, worst, sample });
       continue;
     }
-    ranking.push(destinationOf(account.id, account.class, sample, worst, config, now));
+    const destination = destinationOf(account.id, account.class, sample, worst, config, now);
+    const runway =
+      load === null
+        ? null
+        : estimateRunway(sample, now, load, capacityRatio(activeCapacity, capacityOf(input, view)));
+    ranking.push({ ...destination, runway });
   }
   ranking.sort(compareDestinations(config.preferClass));
-  return { ranking, excluded, limited };
+  const eligible = ranking.filter((candidate) => pickDestination([candidate], activeWorst) !== undefined);
+  const order = orderByRunway(eligible, config.minRunwayMinutes);
+  const rest = ranking.filter((candidate) => !eligible.includes(candidate));
+  return {
+    ranking: [...order.ordered, ...rest],
+    excluded,
+    limited,
+    capacity: { skipped: order.skipped, noneLasts: order.noneLasts },
+  };
 }
 
 /** Reason of the first open folder that the policy denies for the account; null = permitted in all. */
