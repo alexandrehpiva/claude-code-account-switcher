@@ -12,10 +12,12 @@ import { readJsonIfExists } from "../registry/atomic-file.js";
 import { UserFacingError } from "../registry/user-error.js";
 import { type AutoConfig, AutoConfigStore, defaultAutoConfig } from "./auto-config.js";
 import { AutoStateStore } from "./auto-state.js";
+import { describeRunwayMinutes, type RunwayEstimate } from "./capacity.js";
 import type { CommandRunner } from "./command-runner.js";
 import { labelOf } from "./messages.js";
 import { discoverOpenFolders } from "./open-folders.js";
 import { runScenario, type ScenarioName, type ScenarioRun } from "./scenarios.js";
+import type { SwapOutcomeFn, TimelineStep } from "./timeline.js";
 import {
   DestinationTier,
   decideUnattended,
@@ -185,6 +187,13 @@ function planLines(plan: ExitPlan, timeZone: string): string[] {
   ];
 }
 
+/** "; runway about 12 min under the current load (ratio 0.2, plan-prior)"; empty when there is no load estimate. */
+function runwayClause(runway: RunwayEstimate | null | undefined): string {
+  if (runway === null || runway === undefined) return "";
+  const lasts = runway.minutes === null ? "not expected to run out" : describeRunwayMinutes(runway.minutes);
+  return `; runway ${lasts} under the current load (size ratio ${round2(runway.ratio)}, ${runway.source})`;
+}
+
 function ageText(age: MeasurementAge): string {
   if (age.ageMinutes === null) return "no measurement";
   if (age.ageMinutes < MINUTES_PER_HOUR) return `${age.ageMinutes} min`;
@@ -210,7 +219,7 @@ export function formatSimulation(simulation: Simulation, timeZone: string): stri
     for (const [index, entry] of decision.ranking.entries()) {
       const expires = entry.slackExpiresAt === null ? UNKNOWN : formatInstant(entry.slackExpiresAt, timeZone);
       lines.push(
-        `  ${index + 1}. ${accountText(views, entry.accountId)} [${entry.class}]: ${TIER_LABEL[entry.tier]}; worst window ${WINDOW_LABEL[entry.worst.window]} ${Math.round(entry.worst.percent)}%; headroom ${Math.round(entry.slackPercent)}%; expires at ${expires}.`,
+        `  ${index + 1}. ${accountText(views, entry.accountId)} [${entry.class}]: ${TIER_LABEL[entry.tier]}; worst window ${WINDOW_LABEL[entry.worst.window]} ${Math.round(entry.worst.percent)}%; headroom ${Math.round(entry.slackPercent)}%; expires at ${expires}${runwayClause(entry.runway)}.`,
       );
     }
   }
@@ -235,6 +244,7 @@ export interface ScenarioSimulation {
 export async function simulateScenario(
   context: Pick<SimulationContext, "paths" | "clock">,
   name: ScenarioName,
+  outcome?: SwapOutcomeFn,
 ): Promise<ScenarioSimulation> {
   const stored = await new AutoConfigStore(context.paths.autoConfigFile).load();
   const config = stored ?? defaultAutoConfig();
@@ -242,7 +252,7 @@ export async function simulateScenario(
     version: 1,
     simulated: true,
     configFound: stored !== null,
-    run: runScenario(name, config, context.clock.now()),
+    run: runScenario(name, config, context.clock.now(), outcome),
   };
 }
 
@@ -259,6 +269,16 @@ function round2(value: number): string {
 export function formatScenario(simulation: ScenarioSimulation, timeZone: string): string[] {
   const { run } = simulation;
   const { decision, projection } = run;
+  if (run.timeline !== undefined) {
+    return [
+      "Simulation of a synthetic scenario: fictional accounts; nothing was measured, swapped or written.",
+      simulation.configFound
+        ? "Parameters: the ones from auto.json."
+        : "Parameters: the defaults (there is no auto.json).",
+      `Scenario ${run.scenario}: ${run.title}.`,
+      ...run.timeline.steps.flatMap((step) => timelineStepLines(step)),
+    ];
+  }
   const lines = [
     "Simulation of a synthetic scenario: fictional accounts; nothing was measured, swapped or written.",
     simulation.configFound
@@ -289,6 +309,31 @@ export function formatScenario(simulation: ScenarioSimulation, timeZone: string)
         ? `The swap to ${decision.to} happens on this check.`
         : `The swap to ${decision.to} happens on this check, about ${round1(lead)} min before the account would reach 100% at the pessimistic rate.`,
     );
+  }
+  return lines;
+}
+
+function stepOutcome(step: TimelineStep): string {
+  const { decision } = step;
+  if (decision.action !== "swap") return `${decision.action} (${decision.reason})`;
+  const committed = step.committed === true ? "committed" : "not committed";
+  return `swap to ${decision.to ?? "?"} (${decision.reason}), ${committed}`;
+}
+
+function timelineStepLines(step: TimelineStep): string[] {
+  const levels = Object.entries(step.percents)
+    .map(([id, percent]) => `${id} ${round1(percent)}%${id === step.activeId ? " (active)" : ""}`)
+    .join(", ");
+  const lines = [`t+${step.minute} min: ${levels}. ${stepOutcome(step)}.`, `  ${step.decision.message}`];
+  const ranking = step.decision.ranking.filter(
+    (entry) => entry.runway !== undefined && entry.runway !== null,
+  );
+  if (ranking.length > 0) {
+    const runways = ranking.map(
+      (entry) =>
+        `${entry.accountId} ${entry.runway?.minutes === null ? "not expected to run out" : describeRunwayMinutes(entry.runway?.minutes ?? 0)}`,
+    );
+    lines.push(`  Runway under the current load: ${runways.join("; ")}.`);
   }
   return lines;
 }
