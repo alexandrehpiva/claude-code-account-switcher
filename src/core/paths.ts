@@ -13,6 +13,11 @@ export interface CcaEnv {
   CCA_USER_HOME?: string;
   /** List of executable folders (read-only), used to find `wa` and `claude` when scheduling auto-swap. */
   PATH?: string;
+  /**
+   * Tests and lab runs only: makes `cca router serve` forward to this local fake Anthropic instead of the real one.
+   * Accepted only as an `http` address on a loopback host, and never passed to the launchd agent.
+   */
+  CCA_ROUTER_UPSTREAM_URL?: string;
 }
 
 export interface CcaPaths {
@@ -41,6 +46,18 @@ export interface CcaPaths {
   readonly guardLaunchAgentFile: string;
   /** Folder with the log of each self-repair (`heal-<version>.log`). */
   readonly guardHealDir: string;
+  /** Port of the local router (`cca router`). */
+  readonly routerConfigFile: string;
+  /** What `cca router status` shows: pid, port, start and last decision. */
+  readonly routerStateFile: string;
+  /** One line per router decision (JSONL, no headers, bodies or tokens). */
+  readonly routerLogFile: string;
+  /** Output of the router process under launchd (stdout/stderr). */
+  readonly routerLaunchdLogFile: string;
+  /** launchd user agent that keeps the router running. */
+  readonly routerLaunchAgentFile: string;
+  /** How settings.json was before `cca router install` (so the uninstall can restore it). */
+  readonly routerInstallStateFile: string;
   readonly journalDir: string;
   readonly backupDir: string;
   readonly labKeychainDir: string;
@@ -67,6 +84,12 @@ export function resolvePaths(env: CcaEnv = process.env as CcaEnv): CcaPaths {
     guardLogFile: join(home, "guard.log"),
     guardLaunchAgentFile: join(userHome, "Library", "LaunchAgents", "com.claude-accounts.guard.plist"),
     guardHealDir: join(home, "guard-heal"),
+    routerConfigFile: join(home, "router.json"),
+    routerStateFile: join(home, "router-state.json"),
+    routerLogFile: join(home, "router.log"),
+    routerLaunchdLogFile: join(home, "router.launchd.log"),
+    routerLaunchAgentFile: join(userHome, "Library", "LaunchAgents", "com.claude-accounts.router.plist"),
+    routerInstallStateFile: join(home, "router-install-state.json"),
     journalDir: join(home, "journal"),
     backupDir: join(home, "backups"),
     labKeychainDir: env.CCA_LAB_KEYCHAIN_DIR ?? join(home, "lab-keychain"),

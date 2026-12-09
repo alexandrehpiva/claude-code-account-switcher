@@ -44,6 +44,14 @@ const healDeferredSchema = z.strictObject({
 });
 export type HealDeferred = z.infer<typeof healDeferredSchema>;
 
+const routerCheckSchema = z.strictObject({
+  at: isoSchema,
+  ok: z.boolean(),
+  /** Short text without secrets. Informational: it never pauses the swap of Claude accounts. */
+  detail: z.string(),
+});
+export type RouterCheckState = z.infer<typeof routerCheckSchema>;
+
 export const guardStateSchema = z.strictObject({
   version: z.literal(1),
   verified: z.record(z.string(), verifiedSchema),
@@ -55,6 +63,8 @@ export const guardStateSchema = z.strictObject({
   healed: z.array(z.string()),
   /** Versions whose self-heal waited for lack of a Claude account with headroom; the attempt is only spent on launch. */
   healDeferred: z.record(z.string(), healDeferredSchema).optional(),
+  /** Last check of the local router (only exists while the router is installed). */
+  router: routerCheckSchema.nullable().optional(),
 });
 export type GuardState = z.infer<typeof guardStateSchema>;
 

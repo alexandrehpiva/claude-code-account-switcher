@@ -26,6 +26,8 @@ import { stderrTerminalWriter } from "../notify/fallback-notifier.js";
 import type { Notifier } from "../notify/notifier.js";
 import { WA_PROGRAM } from "../notify/whatsapp-notifier.js";
 import { UserFacingError } from "../registry/user-error.js";
+import { checkRouter } from "../router/router-check.js";
+import { fetchRouterHealth, type RouterProbe } from "../router/router-probe.js";
 import { stableNodePath } from "./auto-commands.js";
 import { createDefaultLauncherDeps } from "./launcher-commands.js";
 import { createSwapRuntime, type SwapCliDeps } from "./swap-commands.js";
@@ -66,6 +68,8 @@ export interface GuardCliDeps extends SwapCliDeps {
   readonly uid?: number;
   /** Path of the guard's `.plist`. */
   readonly launchAgentFile?: string;
+  /** Tests only: replaces the health probe of the local router. */
+  readonly routerProbe?: RouterProbe;
 }
 
 /** `cca guard`: checks new Claude Code versions without an LLM, pauses swapping if something broke and tries to fix itself. */
@@ -161,6 +165,7 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
           },
           { force: options.force === true },
         );
+        await recordRouterCheck(guardService, paths, stamp);
         let healMessage: string | null = null;
         const state = await guardService.store.load();
         if (options.heal && state.paused !== null && state.paused.version !== null) {
@@ -196,6 +201,24 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
         setExitCode(1);
       }
     });
+
+  /** Check of the local router: saved in guard.json and noted in the log; a failure does NOT pause swapping. */
+  async function recordRouterCheck(
+    guardService: GuardService,
+    paths: ReturnType<typeof runtime.context>["paths"],
+    log: (line: string) => void,
+  ): Promise<void> {
+    try {
+      const result = await checkRouter(paths, deps.routerProbe ?? fetchRouterHealth, clock.now());
+      if (result === null) return;
+      const latest = await guardService.store.load();
+      await guardService.store.save({ ...latest, router: result });
+      if (!result.ok)
+        log(`Warning: router problem (${result.detail}). Swapping of Claude accounts continues.`);
+    } catch {
+      // Optional: a failure here never takes the guard down.
+    }
+  }
 
   function printReport(report: CheckReport, healMessage: string | null): void {
     if (report.versions.length === 0) io.out("No Claude Code binary found; nothing to check.");
@@ -236,6 +259,11 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
       );
       for (const [version, entry] of Object.entries(state.verified)) {
         io.out(`  ${version}: ${entry.ok ? "ok" : `failed (${entry.failure ?? "?"})`} at ${entry.at}`);
+      }
+      if (state.router != null) {
+        io.out(
+          `Local router: ${state.router.ok ? "ok" : "PROBLEM"} at ${state.router.at} (${state.router.detail}). It does not pause swapping of Claude accounts.`,
+        );
       }
       if (state.healed.length > 0) io.out(`Self-heal already attempted for: ${state.healed.join(", ")}.`);
     });

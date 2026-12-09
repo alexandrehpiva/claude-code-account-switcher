@@ -11,6 +11,8 @@ import { buildHealPrompt, type DetachedLauncher, readSkillText } from "../src/gu
 import type { LabResult, LabRunner } from "../src/guard/lab-runner.js";
 import { scanBinaryForMarks } from "../src/guard/mark-scanner.js";
 import type { AccountChooser } from "../src/launcher/ports.js";
+import type { RouterProbe } from "../src/router/router-probe.js";
+import { RouterSettings } from "../src/router/router-settings.js";
 import { SourceKind } from "../src/swap/constants.js";
 import { createLab, KEYCHAIN_ACCOUNT, type Lab } from "./swap-helpers.js";
 
@@ -761,5 +763,85 @@ describe("guard: building blocks", () => {
       ["2.1.40", BinarySource.Extension],
       ["2.1.337", BinarySource.Path],
     ]);
+  });
+});
+
+describe("guard: local router (optional, never pauses swapping)", () => {
+  class StubRouterProbe implements RouterProbe {
+    up = true;
+    async health() {
+      return { up: this.up };
+    }
+  }
+
+  it("given the router installed and down, when the guard checks, then it warns, records it in guard.json and swapping is NOT paused", async () => {
+    // Given
+    const env = await setupEnv();
+    await new RouterSettings(env.lab.paths).install(20_992, env.lab.clock.now());
+    const probe = new StubRouterProbe();
+    probe.up = false;
+    // When
+    const run = await runGuard(env, ["check"], { routerProbe: probe });
+    const status = await runGuard(env, ["status"], { routerProbe: probe });
+    // Then
+    expect(run.exitCode).toBe(0);
+    expect(run.out.join("\n")).toContain("router problem");
+    const state = await readState(env);
+    expect(state.paused).toBeNull();
+    expect(state.router?.ok).toBe(false);
+    expect(status.out.join("\n")).toContain("Local router: PROBLEM");
+    expect(status.out.join("\n")).toContain("FREE");
+  });
+
+  it("given the router installed and up, when the guard checks, then the status shows ok", async () => {
+    // Given
+    const env = await setupEnv();
+    await new RouterSettings(env.lab.paths).install(20_992, env.lab.clock.now());
+    // When
+    await runGuard(env, ["check"], { routerProbe: new StubRouterProbe() });
+    const status = await runGuard(env, ["status"], { routerProbe: new StubRouterProbe() });
+    // Then
+    expect(status.out.join("\n")).toContain("Local router: ok");
+    expect(status.out.join("\n")).toContain("up on port 20992");
+  });
+
+  it("given the router up but settings.json edited after the install, when the guard checks, then the detail says it no longer points to it", async () => {
+    // Given
+    const env = await setupEnv();
+    const settings = new RouterSettings(env.lab.paths);
+    await settings.install(20_992, env.lab.clock.now());
+    const file = join(env.lab.paths.userHome, ".claude", "settings.json");
+    await writeFile(file, JSON.stringify({ env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:9999" } }));
+    // When
+    await runGuard(env, ["check"], { routerProbe: new StubRouterProbe() });
+    // Then
+    const state = await readState(env);
+    expect(state.router?.ok).toBe(true);
+    expect(state.router?.detail).toContain("no longer points to it");
+  });
+
+  it("given the router not installed, when the guard checks, then it neither asks nor records anything about it", async () => {
+    // Given
+    const env = await setupEnv();
+    const probe = new StubRouterProbe();
+    probe.up = false;
+    // When
+    const run = await runGuard(env, ["check"], { routerProbe: probe });
+    // Then
+    expect(run.out.join("\n")).not.toContain("router");
+    expect((await readState(env)).router).toBeUndefined();
+  });
+
+  it("given a broken settings.json, when the guard checks, then the router check is skipped and the guard still finishes", async () => {
+    // Given
+    const env = await setupEnv();
+    await mkdir(join(env.lab.paths.userHome, ".claude"), { recursive: true });
+    await writeFile(join(env.lab.paths.userHome, ".claude", "settings.json"), "{ broken");
+    await writeFile(env.lab.paths.routerInstallStateFile, "{ broken");
+    // When
+    const run = await runGuard(env, ["check"], { routerProbe: new StubRouterProbe() });
+    // Then
+    expect(run.exitCode).toBe(0);
+    expect((await readState(env)).router).toBeUndefined();
   });
 });
