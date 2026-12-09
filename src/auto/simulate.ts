@@ -324,7 +324,16 @@ function timelineStepLines(step: TimelineStep): string[] {
   const levels = Object.entries(step.percents)
     .map(([id, percent]) => `${id} ${round1(percent)}%${id === step.activeId ? " (active)" : ""}`)
     .join(", ");
-  const lines = [`t+${step.minute} min: ${levels}. ${stepOutcome(step)}.`, `  ${step.decision.message}`];
+  const next = step.nextCheckSeconds === undefined ? "" : ` Next check in ${step.nextCheckSeconds} s.`;
+  const lines = [
+    `t+${step.minute} min: ${levels}. ${stepOutcome(step)}.${next}`,
+    `  ${step.decision.message}`,
+  ];
+  if (step.decision.rejected.length > 0 && step.decision.action === "swap") {
+    lines.push(
+      `  Rejected: ${step.decision.rejected.map((entry) => `${entry.accountId} (${entry.reason})`).join(", ")}.`,
+    );
+  }
   const ranking = step.decision.ranking.filter(
     (entry) => entry.runway !== undefined && entry.runway !== null,
   );

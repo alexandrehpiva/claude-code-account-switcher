@@ -6,11 +6,16 @@ import { PROPOSED_POLICY } from "../policy/schema.js";
 import { SourceKind, VaultState } from "../swap/constants.js";
 import { emptyState, type SwapState } from "../swap/state-store.js";
 import type { AutoConfig } from "./auto-config.js";
+import { checkIntervalAfter } from "./check-interval.js";
 import { decideUnattended, UnattendedAction, type UnattendedDecision } from "./unattended-decision.js";
+import { CHECK_SLACK_MS } from "./unattended-run.js";
 
 const MS_PER_MINUTE = 60_000;
 const FULL_PERCENT = 100;
 const HOME = "/home/user";
+const MS_PER_SECOND = 1000;
+/** The launchd schedule ticks this often (ms); a scheduled timeline decides only on a tick. */
+export const TICK_MS = 60_000;
 
 /** A fictional account of a timeline. */
 export interface SimAccount {
@@ -41,11 +46,18 @@ export interface TimelineSpec {
   readonly lastSwapMinutesAgo: number | null;
   /** Decisions are taken at minutes 0..durationMinutes. */
   readonly durationMinutes: number;
+  /**
+   * true = decisions follow the schedule instead of every minute: after each one the next check is due
+   * `checkIntervalAfter` seconds later (a swap attempt: `checkMinSeconds`) and runs on the first launchd tick
+   * (`TICK_MS`) that finds it due. Steps then fall at fractional minutes.
+   */
+  readonly scheduled?: boolean;
   /** Swap outcomes used when the caller injects none (default: every swap commits). */
   readonly defaultOutcome?: SwapOutcomeFn;
 }
 
 export interface TimelineStep {
+  /** Minutes since minute 0; fractional in a scheduled timeline. */
   readonly minute: number;
   readonly at: string;
   /** Account holding the slot when the decision was taken. */
@@ -55,6 +67,8 @@ export interface TimelineStep {
   readonly decision: UnattendedDecision;
   /** For a swap decision: did it commit? null = no swap was decided. */
   readonly committed: boolean | null;
+  /** Seconds the schedule waits after this decision (scheduled timelines only). */
+  readonly nextCheckSeconds?: number;
 }
 
 export interface TimelineRun {
@@ -158,14 +172,27 @@ export function runTimeline(
       ? null
       : new Date(now.getTime() - spec.lastSwapMinutesAgo * MS_PER_MINUTE);
   const steps: TimelineStep[] = [];
-  for (let minute = 0; minute <= spec.durationMinutes; minute += 1) {
-    if (minute > 0) {
+  const reset = new Set<AccountId>();
+  let elapsedMs = 0;
+  let previousMs = 0;
+  while (elapsedMs / MS_PER_MINUTE <= spec.durationMinutes) {
+    const minute = elapsedMs / MS_PER_MINUTE;
+    if (elapsedMs > 0) {
       const size = sizeOf.get(activeId) ?? 1;
-      const next = Math.min(FULL_PERCENT, (percents.get(activeId) ?? 0) + spec.load(minute) / size);
-      percents.set(activeId, next);
+      const grown =
+        (percents.get(activeId) ?? 0) +
+        (spec.load(minute) / size) * ((elapsedMs - previousMs) / MS_PER_MINUTE);
+      percents.set(activeId, Math.min(FULL_PERCENT, grown));
+    }
+    // A 5 h window whose reset has passed starts over from zero.
+    for (const account of spec.accounts) {
+      if (!reset.has(account.id) && account.fiveResetMinutes <= minute) {
+        reset.add(account.id);
+        percents.set(account.id, 0);
+      }
     }
     push(minute);
-    const at = new Date(now.getTime() + minute * MS_PER_MINUTE);
+    const at = new Date(now.getTime() + elapsedMs);
     const usage = new Map<AccountId, UsageSample>(
       spec.accounts.flatMap((account) => {
         const latest = history.get(account.id)?.at(-1);
@@ -191,6 +218,8 @@ export function runTimeline(
       decision.action === UnattendedAction.Swap && decision.to !== null
         ? (outcome ?? spec.defaultOutcome ?? everySwapCommits)(decision, minute)
         : null;
+    const nextCheckSeconds =
+      committed !== null ? config.checkMinSeconds : checkIntervalAfter(decision, config, at).seconds;
     steps.push({
       minute,
       at: at.toISOString(),
@@ -198,11 +227,20 @@ export function runTimeline(
       percents: Object.fromEntries(percents),
       decision,
       committed,
+      ...(spec.scheduled === true ? { nextCheckSeconds } : {}),
     });
     if (committed === true && decision.to !== null) {
       activeId = decision.to;
       lastSwapAt = at;
     }
+    previousMs = elapsedMs;
+    elapsedMs = spec.scheduled === true ? nextTickMs(elapsedMs, nextCheckSeconds) : elapsedMs + MS_PER_MINUTE;
   }
   return { title: spec.title, now: now.toISOString(), steps };
+}
+
+/** First launchd tick that finds the check due: the tick at or after `due - CHECK_SLACK_MS`. */
+function nextTickMs(elapsedMs: number, seconds: number): number {
+  const due = elapsedMs + seconds * MS_PER_SECOND - CHECK_SLACK_MS;
+  return Math.max(elapsedMs + TICK_MS, Math.ceil(due / TICK_MS) * TICK_MS);
 }

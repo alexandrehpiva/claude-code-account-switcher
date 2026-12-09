@@ -31,6 +31,10 @@ export const ScenarioName = {
   ProExhausting: "pro-exhausting",
   /** Preferred class has plenty of headroom; the active account is at 43% and rising fast, 12 minutes after a swap. */
   Rising43: "rising-43",
+  /** Every account blocked, the first returns in about 10 minutes: the checks follow the return and the swap lands right after it. */
+  IncidentAllBlockedThenRestore: "incident-all-blocked-then-restore",
+  /** Active at 92% with agents in parallel and a reset far away; a candidate with plenty of headroom must receive the slot before the block. */
+  CandidateIgnoredBeforeBlock: "candidate-ignored-before-block",
 } as const;
 export type ScenarioName = (typeof ScenarioName)[keyof typeof ScenarioName];
 export const SCENARIO_NAMES: readonly ScenarioName[] = Object.values(ScenarioName);
@@ -158,6 +162,7 @@ function shapeOf(name: ScenarioName): Shape {
 
 const WORK_A = "work-a";
 const WORK_B = "work-b";
+const WORK_C = "work-c";
 const PERSONAL = "personal";
 const WEEK_RESET_MINUTES = 4 * 24 * 60;
 
@@ -226,6 +231,37 @@ const TIMELINE_SPECS: Readonly<Partial<Record<ScenarioName, TimelineSpec>>> = {
     load: () => 4,
     historyMinutes: 10,
     lastSwapMinutesAgo: 12,
+    durationMinutes: 0,
+  },
+  [ScenarioName.IncidentAllBlockedThenRestore]: {
+    title:
+      "Four accounts, all blocked at 100%; the first (work-b) returns in 10 min 15 s. The checks follow the return instead of a fixed 300 s, and the swap lands on the first check after it, less than a minute later",
+    accounts: [
+      simAccount(WORK_A, "work", "max", 5, 100, 25),
+      simAccount(WORK_B, "work", "max", 5, 100, 10.25),
+      simAccount(WORK_C, "work", "max", 5, 100, 40),
+      simAccount(PERSONAL, "personal", "pro", 1, 100, 60),
+    ],
+    activeId: WORK_A,
+    load: () => 0,
+    historyMinutes: 10,
+    lastSwapMinutesAgo: 40,
+    durationMinutes: 12,
+    scheduled: true,
+  },
+  [ScenarioName.CandidateIgnoredBeforeBlock]: {
+    title:
+      "Active account at 92% of the 5 h window, rising 3 points per minute with agents in parallel, its reset far away; work-b has 33% of the week and 1% of the window (plenty of headroom) and must receive the slot before the block",
+    accounts: [
+      simAccount(WORK_A, "work", "max", 5, 92, 150),
+      simAccount(WORK_B, "work", "max", 5, 1, 240, 33),
+      simAccount(WORK_C, "work", "max", 5, 100, 90),
+      simAccount(PERSONAL, "personal", "pro", 1, 60, 120),
+    ],
+    activeId: WORK_A,
+    load: () => 15,
+    historyMinutes: 10,
+    lastSwapMinutesAgo: 45,
     durationMinutes: 0,
   },
 };
