@@ -10,7 +10,10 @@
 # CCA_KEYCHAIN_BACKEND=file (fake items in plain files, never the Keychain) and a PATH that holds only a node link,
 # a fake `claude` and the system folders (there is no real `wa` or `claude`). Nothing is written to the real
 # ~/.claude-accounts, ~/.claude or launchd; the script checks it at the end by comparing a read-only listing taken
-# before and after, and it never runs install-schedule (only their --help, through the command tree).
+# before and after, and it never runs install-schedule (only their --help, through the command tree). The router
+# section starts `cca router serve` on a free loopback port against a local fake Anthropic (a node script) and runs
+# `cca router install` / `uninstall` against the temp settings.json only; `launchctl` on the isolated PATH is a
+# shim that records its arguments and does nothing, so the real launchd is never touched.
 #
 # Accounts are fictitious (work-a, work-b, personal). Registering a real account needs a browser login, so the
 # script writes the file-keychain items and ~/.claude.json files that a login would have produced and then uses the
@@ -95,6 +98,13 @@ case "$1" in
 esac
 FAKE
 chmod +x "$TMP/bin/claude"
+cat >"$TMP/bin/launchctl" <<'SHIM'
+#!/bin/sh
+# launchctl shim for the smoke test: records the arguments and does nothing. The real launchd is never reached.
+echo "$*" >>"${SMOKE_LAUNCHCTL_LOG:-/dev/null}"
+exit 0
+SHIM
+chmod +x "$TMP/bin/launchctl"
 SAFE_PATH="$TMP/bin:/usr/bin:/bin"
 
 H=""
@@ -109,7 +119,7 @@ cca_env() {
   inside_tmp "$H" || die "HOME is outside the temp folder: $H"
   inside_tmp "$H/.claude-accounts" || die "CCA_HOME is outside the temp folder"
   env -i HOME="$H" CCA_HOME="$H/.claude-accounts" CCA_USER_HOME="$H/user-home" CCA_KEYCHAIN_BACKEND=file \
-    PATH="$SAFE_PATH" TMPDIR="$TMP/tmp" LANG=C "$@"
+    PATH="$SAFE_PATH" TMPDIR="$TMP/tmp" LANG=C SMOKE_LAUNCHCTL_LOG="${SMOKE_LAUNCHCTL_LOG:-}" "$@"
 }
 cca() { cca_env "$CCA" "$@"; }
 
@@ -201,6 +211,7 @@ count_events() { # count_events <reason>
 log "0. Preflight"
 inside_tmp "$OUT" || echo "  (outputs go to $OUT, outside the temp folder)"
 check "the temp folder is not under the real home state" bash -c "[[ '$TMP' != '$REAL_HOME/.claude'* ]]"
+check "launchctl on the isolated PATH is the recording shim, not the real one" bash -c "[[ \"\$(PATH='$SAFE_PATH' command -v launchctl)\" == '$TMP/bin/launchctl' ]]"
 check "no real wa or claude on the isolated PATH" bash -c "! PATH='$SAFE_PATH' command -v wa && [[ \"\$(PATH='$SAFE_PATH' command -v claude)\" == '$TMP/bin/claude' ]]"
 echo "  temp folder: $TMP (HOME and CCA_HOME of every run live inside it; CCA_KEYCHAIN_BACKEND=file)"
 snapshot_real | sort >"$TMP/real-before.txt"
@@ -349,7 +360,154 @@ check "no run lock is left behind" test ! -e "$H/.claude-accounts/auto-run.lock"
 check "no secret reached the captured outputs" bash -c "! grep -rl 'FICT-ACCESS\\|FICT-REFRESH' '$OUT' --include='*.txt' --include='*.json' --include='*.jsonl' | grep -v 'persist-writer.log'"
 
 # ---------------------------------------------------------------------------------------------------------------
-log "8. The real state was not touched"
+log "8. Local router: passthrough, plan-limit attribution, refusals, install/uninstall (temp home, fake Anthropic)"
+command -v curl >/dev/null 2>&1 || die "curl is required for the router section"
+REAL_SETTINGS="$REAL_HOME/.claude/settings.json"
+REAL_SETTINGS_BEFORE="$( (shasum -a 256 "$REAL_SETTINGS" 2>/dev/null || echo none) | cut -d' ' -f1)"
+provision_home "$TMP/home-router"
+ROUTER_HOME="$H"
+RLOG="$H/.claude-accounts/router.log"
+export SMOKE_LAUNCHCTL_LOG="$OUT/router-launchctl-calls.txt"
+: >"$SMOKE_LAUNCHCTL_LOG"
+FAKE_PORT_FILE="$TMP/fake-port"
+FAKE_REQUESTS="$OUT/router-fake-requests.jsonl"
+FAKE_RELEASE="$TMP/fake-release"
+: >"$FAKE_REQUESTS"
+node "$ROOT/scripts/smoke-fake-anthropic.mjs" "$FAKE_PORT_FILE" "$FAKE_REQUESTS" "$FAKE_RELEASE" &
+FAKE_PID=$!
+for _ in $(seq 1 50); do [[ -s "$FAKE_PORT_FILE" ]] && break; sleep 0.1; done
+FAKE_PORT="$(cat "$FAKE_PORT_FILE")"
+check "the fake Anthropic is listening on a loopback port" test -n "$FAKE_PORT"
+ROUTER_PORT="$(node -e 'const s=require("net").createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')"
+printf '{"version":1,"port":%s}\n' "$ROUTER_PORT" >"$H/.claude-accounts/router.json"
+
+# The upstream override is only accepted on a loopback http address.
+cca_env CCA_ROUTER_UPSTREAM_URL=https://evil.example "$CCA" router serve >"$OUT/router-serve-refused.txt" 2>&1 && REFUSED_RC=0 || REFUSED_RC=$?
+check "serve refuses an upstream that is not loopback" bash -c "[[ $REFUSED_RC -ne 0 ]] && grep -q CCA_ROUTER_UPSTREAM_URL '$OUT/router-serve-refused.txt'"
+
+cca_env CCA_ROUTER_UPSTREAM_URL="http://127.0.0.1:$FAKE_PORT" "$CCA" router serve >"$OUT/router-serve.txt" 2>&1 &
+ROUTER_PID=$!
+for _ in $(seq 1 50); do curl -fs "http://127.0.0.1:$ROUTER_PORT/_cca/health" >/dev/null 2>&1 && break; sleep 0.1; done
+RBASE="http://127.0.0.1:$ROUTER_PORT"
+
+curl -s "$RBASE/_cca/health" >"$OUT/router-health.json"
+check "the health path answers with the router service name" bash -c "grep -q '\"service\":\"cca-router\"' '$OUT/router-health.json'"
+check "the router listens on loopback only" bash -c "lsof -nP -iTCP:$ROUTER_PORT -sTCP:LISTEN 2>/dev/null | grep -q '127.0.0.1:$ROUTER_PORT' || ! command -v lsof"
+
+# Passthrough: the request reaches the fake with headers and body intact, the answer comes back unchanged.
+BODY='{"model":"fictitious","messages":[{"role":"user","content":"hello"}]}'
+BODY_SHA="$(printf '%s' "$BODY" | sha256_hex)"
+curl -s -D "$OUT/router-pass-headers.txt" -o "$OUT/router-pass-body.txt" -X POST "$RBASE/v1/messages?beta=true" \
+  -H 'authorization: Bearer FICT-ACCESS-router-1' -H 'anthropic-beta: smoke-beta-1' -H 'x-smoke-custom: kept' \
+  -H 'content-type: application/json' --data-binary "$BODY"
+check "the answer comes back unchanged (status, upstream header, body)" bash -c "head -1 '$OUT/router-pass-headers.txt' | grep -q ' 200' && grep -qi '^x-fake-upstream: 1' '$OUT/router-pass-headers.txt' && grep -q '\"receivedBytes\":${#BODY}' '$OUT/router-pass-body.txt'"
+check "the fake saw the client's authorization, beta and custom headers and the exact body" bash -c "node -e '
+const l=require(\"fs\").readFileSync(process.argv[1],\"utf8\").trim().split(\"\\n\").map(JSON.parse).at(-1);
+process.exit(l.url===\"/v1/messages?beta=true\"&&l.authorization===\"Bearer FICT-ACCESS-router-1\"&&l.anthropicBeta===\"smoke-beta-1\"&&l.custom===\"kept\"&&l.bodySha256===process.argv[2]&&l.host===\"127.0.0.1:$FAKE_PORT\"?0:1)' '$FAKE_REQUESTS' '$BODY_SHA'"
+
+# SSE streams through: the first chunk arrives long before the end (the fake sends one event every 300 ms, 4 events).
+node "$ROOT/scripts/smoke-sse-client.mjs" "$ROUTER_PORT" /v1/messages >"$OUT/router-sse.txt"
+echo "  $(cat "$OUT/router-sse.txt")"
+check "the SSE response is streamed, not buffered (first chunk well before the end)" bash -c "
+read -r first total chunks < <(sed -E 's/first=([0-9]+) total=([0-9]+) chunks=([0-9]+)/\1 \2 \3/' '$OUT/router-sse.txt')
+[[ \$chunks -ge 4 && \$((total - first)) -ge 600 ]]"
+
+# A burst 429 (no plan headers) is passed through as such.
+curl -s -D "$OUT/router-burst-headers.txt" -o /dev/null -X POST "$RBASE/v1/messages" -H 'x-fake-mode: burst' --data-binary '{}'
+check "a burst 429 passes through with its retry-after" bash -c "head -1 '$OUT/router-burst-headers.txt' | grep -q ' 429' && grep -qi '^retry-after: 2' '$OUT/router-burst-headers.txt'"
+
+wait_decision() { # wait_decision <reason> <expected count>: waits for the router.log to hold that many lines with the reason
+  for _ in $(seq 1 100); do
+    [[ "$(grep -c "\"reason\":\"$1\"" "$RLOG" 2>/dev/null || true)" -ge "$2" ]] && return 0
+    sleep 0.1
+  done
+  return 1
+}
+plan_limit_request() { # plan_limit_request <mode> <out-prefix>
+  curl -s -D "$OUT/$2-headers.txt" -o "$OUT/$2-body.txt" -X POST "$RBASE/v1/messages" -H "x-fake-mode: $1" --data-binary '{}'
+}
+refresh_usage() { rm -f "$H/.claude-accounts/usage-cache.json"; cca status >/dev/null; } # re-measures every account (the meter-input files) and refills usage-cache.json
+
+# Plan limit, nobody else has headroom: the 429 is passed through intact and the reason says there was no slack.
+seed_usage work-a 100 100
+seed_usage work-b 100 100
+seed_usage personal 100 100
+refresh_usage
+plan_limit_request plan-limit router-limit-noslack
+check "the plan-limit 429 reaches the client intact (status, claim header, body)" bash -c "head -1 '$OUT/router-limit-noslack-headers.txt' | grep -q ' 429' && grep -qi '^anthropic-ratelimit-unified-representative-claim: five_hour' '$OUT/router-limit-noslack-headers.txt' && grep -q 'usage limit reached' '$OUT/router-limit-noslack-body.txt'"
+check "router.log records plan-limit-no-slack-passthrough when no account has headroom" wait_decision plan-limit-no-slack-passthrough 1
+
+# Plan limit, another account has headroom: passed through, reason says slack was available.
+seed_usage work-b 10 10
+refresh_usage
+plan_limit_request plan-limit router-limit-slack
+check "router.log records plan-limit-slack-available when another account has headroom" wait_decision plan-limit-slack-available 1
+
+# Attribution: the request leaves with work-a, the slot is swapped to work-b while it is in flight, then the 429 comes
+# back. It belongs to work-a. Wrongly charged to the now-active work-b, there would be no headroom left (work-a and
+# personal are full), and the reason would be no-slack; correctly attributed, work-b is fine: slack available.
+rm -f "$FAKE_RELEASE"
+curl -s -o "$OUT/router-attr-body.txt" -D "$OUT/router-attr-headers.txt" -X POST "$RBASE/v1/messages" -H 'x-fake-mode: hold' --data-binary '{}' &
+HOLD_PID=$!
+sleep 0.5
+check "work-a is in the slot when the request leaves" slot_holds work-a
+cca swap work-b >"$OUT/router-attr-swap.txt" 2>&1 || true
+check "the slot was swapped to work-b while the request is in flight" slot_holds work-b
+touch "$FAKE_RELEASE"
+wait "$HOLD_PID" || true
+check "the held 429 still reaches the client intact" bash -c "head -1 '$OUT/router-attr-headers.txt' | grep -q ' 429'"
+check "the 429 was charged to the account that sent it (slack available, not no-slack)" wait_decision plan-limit-slack-available 2
+check "no extra no-slack decision was recorded for the swapped account" test "$(grep -c '"reason":"plan-limit-no-slack-passthrough"' "$RLOG")" -eq 1
+
+# Refusals.
+check "a foreign Origin is refused (403)" bash -c "[[ \"\$(curl -s -o /dev/null -w '%{http_code}' -H 'Origin: https://evil.example' '$RBASE/v1/models')\" == 403 ]]"
+check "a foreign Host is refused (403)" bash -c "[[ \"\$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: evil.example' '$RBASE/v1/models')\" == 403 ]]"
+check "an absolute-form request target is refused" bash -c "[[ \"\$(curl -s -o /dev/null -w '%{http_code}' --request-target 'http://evil.example/v1/models' '$RBASE')\" == 400 ]]"
+check "the refused requests never reached the fake upstream" bash -c "! grep -q 'evil.example' '$FAKE_REQUESTS'"
+
+# router status against the running router.
+cca router status >"$OUT/router-status.txt" || true
+cca router status --json >"$OUT/router-status.json" || true
+check "router status says the router is up and shows the last decision" bash -c "grep -q 'UP on port $ROUTER_PORT' '$OUT/router-status.txt' && grep -q 'reason plan-limit' '$OUT/router-status.txt'"
+check "router status --json is valid and up" node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.exit(j.up===true&&j.installedInSettings===false?0:1)' "$OUT/router-status.json"
+
+# install / uninstall against the temp settings.json only.
+mkdir -p "$H/user-home/.claude"
+printf '{"hooks":{"Stop":[]},"env":{"FOO":"bar"}}\n' >"$H/user-home/.claude/settings.json"
+cp "$H/user-home/.claude/settings.json" "$OUT/router-settings-original.json"
+cca router install >"$OUT/router-install.txt" 2>&1
+cca router status >"$OUT/router-status-installed.txt" || true
+check "install points the temp settings.json at the router with the first-party flag, keeping the rest" node -e '
+const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
+process.exit(s.env.ANTHROPIC_BASE_URL==="http://127.0.0.1:"+process.argv[2]&&s.env._CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL==="1"&&s.env.FOO==="bar"&&Array.isArray(s.hooks.Stop)?0:1)' "$H/user-home/.claude/settings.json" "$ROUTER_PORT"
+check "install wrote the launchd plist inside the temp home" test -f "$H/user-home/Library/LaunchAgents/com.claude-accounts.router.plist"
+check "the plist carries no upstream override and no token" bash -c "! grep -qE 'CCA_ROUTER_UPSTREAM_URL|FICT-|sk-ant' '$H/user-home/Library/LaunchAgents/com.claude-accounts.router.plist'"
+check "launchctl was only ever the shim (bootstrap recorded)" grep -q 'bootstrap' "$SMOKE_LAUNCHCTL_LOG"
+check "router status reports installed and scheduled" bash -c "grep -q 'Installed in settings.json: yes' '$OUT/router-status-installed.txt' && grep -q 'launchd schedule: installed' '$OUT/router-status-installed.txt'"
+cca router uninstall >"$OUT/router-uninstall.txt" 2>&1
+check "uninstall gives the temp settings.json back (same content as before the install)" node -e '
+const fs=require("fs");const same=JSON.stringify(JSON.parse(fs.readFileSync(process.argv[1],"utf8")))===JSON.stringify(JSON.parse(fs.readFileSync(process.argv[2],"utf8")));process.exit(same?0:1)' "$OUT/router-settings-original.json" "$H/user-home/.claude/settings.json"
+check "uninstall removed the plist and recorded a bootout" bash -c "[[ ! -e '$H/user-home/Library/LaunchAgents/com.claude-accounts.router.plist' ]] && grep -q bootout '$SMOKE_LAUNCHCTL_LOG'"
+REAL_SETTINGS_AFTER="$( (shasum -a 256 "$REAL_SETTINGS" 2>/dev/null || echo none) | cut -d' ' -f1)"
+check "the real ~/.claude/settings.json is untouched" test "$REAL_SETTINGS_BEFORE" = "$REAL_SETTINGS_AFTER"
+
+# Upstream down: a clear error in Anthropic's format, recorded as upstream-error.
+kill "$FAKE_PID" 2>/dev/null || true
+wait "$FAKE_PID" 2>/dev/null || true
+curl -s -o "$OUT/router-down-body.txt" -w '%{http_code}' -X POST "$RBASE/v1/messages" --data-binary '{}' >"$OUT/router-down-status.txt"
+check "an unreachable upstream gives a clear 502 in Anthropic's error format" bash -c "[[ \"\$(cat '$OUT/router-down-status.txt')\" == 502 ]] && grep -q 'The cca router could not reach Anthropic' '$OUT/router-down-body.txt' && grep -q '\"type\":\"error\"' '$OUT/router-down-body.txt'"
+check "router.log records upstream-error" wait_decision upstream-error 1
+
+# Logs: events only, private file, no credential anywhere.
+kill "$ROUTER_PID" 2>/dev/null || true
+wait "$ROUTER_PID" 2>/dev/null || true
+cp "$RLOG" "$OUT/router.log"
+cp "$H/.claude-accounts/router-state.json" "$OUT/router-state.json"
+check "router.log holds no credential, header value or body" bash -c "! grep -qE 'FICT-ACCESS|Bearer|smoke-beta|hello' '$OUT/router.log' '$OUT/router-state.json'"
+check "router.log is private (0600) and every line is valid JSON" bash -c "[[ \"\$(stat -f %Lp '$RLOG' 2>/dev/null || stat -c %a '$RLOG')\" == 600 ]] && node -e 'require(\"fs\").readFileSync(process.argv[1],\"utf8\").trim().split(\"\\n\").forEach(l=>JSON.parse(l))' '$RLOG'"
+
+# ---------------------------------------------------------------------------------------------------------------
+log "9. The real state was not touched"
 snapshot_real | sort >"$TMP/real-after.txt"
 # Files that differ between the two snapshots. A change in a file that no isolated run of this script ever creates
 # (for example the log of an unrelated service that lives in the same folder) is reported but is not ours; a change
@@ -357,10 +515,15 @@ snapshot_real | sort >"$TMP/real-after.txt"
 comm -3 "$TMP/real-before.txt" "$TMP/real-after.txt" | sed 's/^[[:space:]]*//' | cut -f1 | sort -u >"$OUT/real-state-changed.txt"
 (cd "$TMP" && find home-*/.claude-accounts -type f | sed 's|^home-[^/]*/\.claude-accounts/||' | sort -u) >"$TMP/our-names.txt"
 CONFLICTS=0
+# Every router this script started is gone by now. One that is still running belongs to the machine's own setup
+# and keeps writing its router.log and router-state.json in the real folder.
+if pgrep -f 'router serve' >/dev/null 2>&1; then LIVE_ROUTER=1; else LIVE_ROUTER=0; fi
 while IFS= read -r changed; do
   [[ -z "$changed" ]] && continue
   relative="${changed#"$REAL_HOME"/.claude-accounts/}"
-  if grep -Fxq -- "$relative" "$TMP/our-names.txt" || [[ "$relative" == "$changed" ]]; then
+  if [[ "$LIVE_ROUTER" == 1 && ( "$relative" == router.log || "$relative" == router-state.json ) ]]; then
+    echo "  changed by a router process that is running on this machine (not started by this script): $changed"
+  elif grep -Fxq -- "$relative" "$TMP/our-names.txt" || [[ "$relative" == "$changed" ]]; then
     echo "  CHANGED, same name as a file the smoke test writes: $changed"
     CONFLICTS=$((CONFLICTS + 1))
   else
