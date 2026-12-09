@@ -1,6 +1,6 @@
 import type { AccountClass, AccountId, Reservation, UsageSample } from "../core/types.js";
 import type { AccountView } from "../integration/slot-model.js";
-import { DEFAULT_TIME_ZONE, formatInstantPt } from "../meter/time.js";
+import { DEFAULT_TIME_ZONE, formatInstant } from "../meter/time.js";
 import { blockState, effectivePercent } from "../meter/usage-math.js";
 import { checkFolderPolicy, isPermitted } from "../policy/policy-engine.js";
 import type { Policy } from "../policy/schema.js";
@@ -267,7 +267,7 @@ export function decideUnattended(input: UnattendedInput): UnattendedDecision {
       const when =
         comeback.at === null
           ? "no known comeback time"
-          : `the first one returns at ${formatInstantPt(comeback.at, zone)}`;
+          : `the first one returns at ${formatInstant(comeback.at, zone)}`;
       return {
         ...base,
         action: UnattendedAction.Wait,

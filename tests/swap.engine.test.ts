@@ -104,7 +104,7 @@ describe("swap A to B", () => {
     expect(state.accounts.a?.state).toBe(VaultState.Parked);
     expect(state.accounts.a?.vaultObsolete).toBe(false);
     expect(state.accounts.b?.vaultObsolete).toBe(true);
-    expect(await lab.keychain.exists("claude-accounts.backup." + report.journalId, KEYCHAIN_ACCOUNT)).toBe(
+    expect(await lab.keychain.exists(`claude-accounts.backup.${report.journalId}`, KEYCHAIN_ACCOUNT)).toBe(
       true,
     );
   });

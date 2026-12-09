@@ -1,5 +1,5 @@
 import type { AccountId, AccountRecord, Choice, Reservation, UsageSample } from "../core/types.js";
-import { DEFAULT_TIME_ZONE, formatInstantPt } from "../meter/time.js";
+import { DEFAULT_TIME_ZONE, formatInstant } from "../meter/time.js";
 import { blockState, headroomPercent, nextReset } from "../meter/usage-math.js";
 import { checkFolderPolicy } from "./policy-engine.js";
 import type { Policy } from "./schema.js";
@@ -49,7 +49,7 @@ export function chooseAccount(input: ChooseInput): Choice {
       excluded.push({
         accountId: account.id,
         reason: block.until
-          ? `Blocked by a usage limit until ${formatInstantPt(block.until, zone)}.`
+          ? `Blocked by a usage limit until ${formatInstant(block.until, zone)}.`
           : "Blocked by a usage limit, with no known time of return.",
       });
       continue;
@@ -57,7 +57,7 @@ export function chooseAccount(input: ChooseInput): Choice {
     const notes: string[] = [verdict.reason];
     const reservation = reservationHeldByOther(account, input);
     if (reservation) {
-      const until = formatInstantPt(reservation.expiresAt, zone);
+      const until = formatInstant(reservation.expiresAt, zone);
       if (input.urgency === Urgency.Background) {
         excluded.push({
           accountId: account.id,

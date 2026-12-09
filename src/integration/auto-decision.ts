@@ -10,7 +10,7 @@ import {
 } from "../auto/smart-swap.js";
 import { WorstWindow, worstUsage } from "../auto/unattended-decision.js";
 import type { AccountId, ClockPort, Reservation, UsageSample } from "../core/types.js";
-import { DEFAULT_TIME_ZONE, formatInstantPt } from "../meter/time.js";
+import { DEFAULT_TIME_ZONE, formatInstant } from "../meter/time.js";
 import { blockState, effectivePercent } from "../meter/usage-math.js";
 import { chooseAccount, Urgency } from "../policy/choose.js";
 import type { Policy } from "../policy/schema.js";
@@ -130,7 +130,7 @@ export function decideAuto(input: AutoInput): AutoDecision {
     };
   }
   const why = block.blocked
-    ? `is blocked${block.until ? ` until ${formatInstantPt(block.until, zone)}` : ""}`
+    ? `is blocked${block.until ? ` until ${formatInstant(block.until, zone)}` : ""}`
     : `reached ${percent}%; ${describeLeave(plan, now, zone)}`;
   const activeHash = activeView.account.accountHash;
   const heldBy = reservationHeldByOther(input, activeView, now);

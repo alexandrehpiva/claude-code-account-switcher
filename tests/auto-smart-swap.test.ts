@@ -11,7 +11,7 @@ import {
 } from "../src/auto/unattended-decision.js";
 import type { AccountClass, AccountRecord, Reservation, UsageSample } from "../src/core/types.js";
 import { buildAccountViews } from "../src/integration/slot-model.js";
-import { formatInstantPt } from "../src/meter/time.js";
+import { formatInstant } from "../src/meter/time.js";
 import { PROPOSED_POLICY } from "../src/policy/schema.js";
 import { SourceKind, VaultState } from "../src/swap/constants.js";
 import { emptyState, type SwapState } from "../src/swap/state-store.js";
@@ -26,7 +26,7 @@ const ZONE = "UTC";
 
 /** Time as the messages print it, in the test time zone. */
 function at(instant: string): string {
-  return formatInstantPt(new Date(instant), ZONE);
+  return formatInstant(new Date(instant), ZONE);
 }
 
 interface Spec {

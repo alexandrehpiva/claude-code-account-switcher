@@ -1,6 +1,6 @@
 import type { AccountId } from "../core/types.js";
 import type { AccountView } from "../integration/slot-model.js";
-import { formatInstantPt } from "../meter/time.js";
+import { formatInstant } from "../meter/time.js";
 import { type UnattendedDecision, type WorstUsage, WorstWindow } from "./unattended-decision.js";
 
 /** Account label for the user. An email never goes out: a label containing "@" falls back to the id. */
@@ -51,7 +51,7 @@ export function noCandidateText(
   const when =
     decision.comebackAt === null
       ? "I do not know when any of them comes back."
-      : `The first to come back is ${labelOf(views, decision.comebackAccountId ?? "?")}, at ${formatInstantPt(decision.comebackAt, timeZone)}.`;
+      : `The first to come back is ${labelOf(views, decision.comebackAccountId ?? "?")}, at ${formatInstant(decision.comebackAt, timeZone)}.`;
   return `No Claude Code account has headroom: ${labels} are above ${thresholdPercent}% or blocked. ${when} Staying on ${active} until then.`;
 }
 

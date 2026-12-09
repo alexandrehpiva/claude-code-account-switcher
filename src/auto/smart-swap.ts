@@ -1,7 +1,7 @@
 // Pure smart-swap functions (see docs/SMART-SWAP.md): exit plan, projection, tier and destination
 // order, and the English sentences. No disk, no clock of its own.
 import type { AccountClass, AccountId, UsageSample } from "../core/types.js";
-import { formatInstantPt } from "../meter/time.js";
+import { formatInstant } from "../meter/time.js";
 import { effectivePercent } from "../meter/usage-math.js";
 import type { AutoConfig } from "./auto-config.js";
 import {
@@ -311,7 +311,7 @@ function windowLabel(window: ExitPlan["limitingWindow"]): string {
 function describeReset(plan: ExitPlan, now: Date, zone: string): string {
   const label = windowLabel(plan.limitingWindow);
   if (plan.resetAt === null) return `reset of the ${label} unknown`;
-  const when = formatInstantPt(plan.resetAt, zone);
+  const when = formatInstant(plan.resetAt, zone);
   if (!plan.nearReset) return `reset of the ${label} far away (${when})`;
   return `reset of the ${label} in ${describeDuration(plan.resetAt.getTime() - now.getTime())} (${when})`;
 }
@@ -349,7 +349,7 @@ export function describeDestination(
     return `${lead} ${destination.accountId}: headroom of ${slack}%, no known expiry time`;
   }
   const left = describeDuration(destination.slackExpiresAt.getTime() - now.getTime());
-  return `${lead} ${destination.accountId}: headroom of ${slack}% that expires in ${left} (${formatInstantPt(destination.slackExpiresAt, zone)})`;
+  return `${lead} ${destination.accountId}: headroom of ${slack}% that expires in ${left} (${formatInstant(destination.slackExpiresAt, zone)})`;
 }
 
 /** "account X has 6% leftover in the week, which resets in 6 h (<time>): will spend the leftover before it expires". */
@@ -364,6 +364,6 @@ export function describeHarvest(
   const when =
     reset === null
       ? "which resets soon"
-      : `which resets in ${describeDuration(reset.getTime() - now.getTime())} (${formatInstantPt(reset, zone)})`;
+      : `which resets in ${describeDuration(reset.getTime() - now.getTime())} (${formatInstant(reset, zone)})`;
   return `account ${destination.accountId} has ${Math.round(weekSlack)}% leftover in the week, ${when}: will spend the leftover before it expires and then go back to ${originId}`;
 }

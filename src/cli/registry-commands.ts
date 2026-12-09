@@ -18,7 +18,7 @@ import {
 } from "../integration/slot-model.js";
 import { createDefaultMeter } from "../meter/default-meter.js";
 import { realProcessRunner } from "../meter/process-runner.js";
-import { DEFAULT_TIME_ZONE, formatInstantPt } from "../meter/time.js";
+import { DEFAULT_TIME_ZONE, formatInstant } from "../meter/time.js";
 import type { UsageMeter } from "../meter/usage-meter.js";
 import type { ProcessRunner } from "../meter/usage-source.js";
 import { URGENCIES, Urgency } from "../policy/choose.js";
@@ -420,7 +420,7 @@ class RegistryApp {
       ttlMs: minutes * MS_PER_MINUTE,
     });
     this.context.write(
-      `Account ${accountId} reserved by ${reservation.holder} until ${formatInstantPt(reservation.expiresAt, this.context.timeZone)}.`,
+      `Account ${accountId} reserved by ${reservation.holder} until ${formatInstant(reservation.expiresAt, this.context.timeZone)}.`,
     );
   }
 

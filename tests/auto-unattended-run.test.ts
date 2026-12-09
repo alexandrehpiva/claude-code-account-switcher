@@ -21,7 +21,7 @@ import {
   UsageHistoryStore,
 } from "../src/auto/usage-history.js";
 import type { UsageSample } from "../src/core/types.js";
-import { formatInstantPt } from "../src/meter/time.js";
+import { formatInstant } from "../src/meter/time.js";
 import { UsageCache } from "../src/meter/usage-cache.js";
 import { SwapOutcome } from "../src/swap/constants.js";
 import { SwapStateStore, swapStatePath } from "../src/swap/state-store.js";
@@ -575,11 +575,11 @@ describe("cca auto simulate", () => {
     // Then
     expect(text).toContain("Action: keep. Reason: stay-near-reset.");
     expect(text).toContain(
-      `the window holding the active account is week; resets at ${formatInstantPt(WEEK_RESET, "UTC")} (near)`,
+      `the window holding the active account is week; resets at ${formatInstant(WEEK_RESET, "UTC")} (near)`,
     );
     expect(text).toContain("Leaves at 98%. Projection: 93% at the horizon.");
     expect(text).toContain("1. b [work]: harvest");
-    expect(text).toContain(`headroom 60%; expires at ${formatInstantPt(WEEK_RESET, "UTC")}`);
+    expect(text).toContain(`headroom 60%; expires at ${formatInstant(WEEK_RESET, "UTC")}`);
     expect(text).toContain("Excluded: c. no measurement");
     expect(text).toContain("a 2 h 5 min; b no measurement");
   });

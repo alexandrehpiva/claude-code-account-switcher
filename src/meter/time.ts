@@ -50,7 +50,7 @@ export function wallClockToDate(wall: WallClock, timeZone: string): Date {
 }
 
 /** `2026-12-08 14:30` in the given time zone. */
-export function formatInstantPt(value: Date | string, timeZone: string = DEFAULT_TIME_ZONE): string {
+export function formatInstant(value: Date | string, timeZone: string = DEFAULT_TIME_ZONE): string {
   const wall = wallClockOf(typeof value === "string" ? new Date(value) : value, timeZone);
   const two = (n: number): string => String(n).padStart(2, "0");
   return `${wall.year}-${two(wall.month)}-${two(wall.day)} ${two(wall.hour)}:${two(wall.minute)}`;

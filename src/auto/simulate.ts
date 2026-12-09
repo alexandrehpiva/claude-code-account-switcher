@@ -5,7 +5,7 @@ import type { AccountId, ClockPort, Reservation, UsageSample } from "../core/typ
 import { AccountSource } from "../integration/account-source.js";
 import type { AccountView } from "../integration/slot-model.js";
 import { isAnthropicMeasurable } from "../integration/slot-model.js";
-import { formatInstantPt } from "../meter/time.js";
+import { formatInstant } from "../meter/time.js";
 import { UsageCache } from "../meter/usage-cache.js";
 import { PolicyStore } from "../policy/policy-store.js";
 import { readJsonIfExists } from "../registry/atomic-file.js";
@@ -173,7 +173,7 @@ function accountText(views: readonly AccountView[], accountId: AccountId): strin
 }
 
 function planLines(plan: ExitPlan, timeZone: string): string[] {
-  const reset = plan.resetAt === null ? UNKNOWN : formatInstantPt(plan.resetAt, timeZone);
+  const reset = plan.resetAt === null ? UNKNOWN : formatInstant(plan.resetAt, timeZone);
   const projection =
     plan.projectedPercent === null
       ? "no history to project from"
@@ -207,8 +207,7 @@ export function formatSimulation(simulation: Simulation, timeZone: string): stri
   } else {
     lines.push("Destination ranking (in order of preference):");
     for (const [index, entry] of decision.ranking.entries()) {
-      const expires =
-        entry.slackExpiresAt === null ? UNKNOWN : formatInstantPt(entry.slackExpiresAt, timeZone);
+      const expires = entry.slackExpiresAt === null ? UNKNOWN : formatInstant(entry.slackExpiresAt, timeZone);
       lines.push(
         `  ${index + 1}. ${accountText(views, entry.accountId)} [${entry.class}]: ${TIER_LABEL[entry.tier]}; worst window ${WINDOW_LABEL[entry.worst.window]} ${Math.round(entry.worst.percent)}%; headroom ${Math.round(entry.slackPercent)}%; expires at ${expires}.`,
       );

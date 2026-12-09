@@ -1,6 +1,6 @@
 import type { AccountClass, AccountId, AccountRecord, Reservation, UsageSample } from "../core/types.js";
 import { type AccountView, SlotRole, type SlotSummary, type VaultInfo } from "../integration/slot-model.js";
-import { DEFAULT_TIME_ZONE, formatInstantPt } from "../meter/time.js";
+import { DEFAULT_TIME_ZONE, formatInstant } from "../meter/time.js";
 import { blockState, effectivePercent, headroomPercent } from "../meter/usage-math.js";
 import { MeterOrigin, type MeterReading } from "../meter/usage-meter.js";
 import { groupDuplicates } from "./duplicates.js";
@@ -161,7 +161,7 @@ export function renderStatusHuman(report: StatusReport, timeZone: string = DEFAU
     if (where !== null) lines.push(`  ${where}`);
     if (account.reservation) {
       lines.push(
-        `  Reserved by ${account.reservation.holder} until ${formatInstantPt(account.reservation.expiresAt, timeZone)}.`,
+        `  Reserved by ${account.reservation.holder} until ${formatInstant(account.reservation.expiresAt, timeZone)}.`,
       );
     }
     for (const failure of account.failures) lines.push(`  Source failed (${failure}).`);
@@ -187,7 +187,7 @@ function describeUsage(account: StatusAccount, now: Date, timeZone: string): str
     if (effective === null) return null;
     const comes =
       resetsAt !== null && Date.parse(resetsAt) > now.getTime()
-        ? `, resets ${formatInstantPt(resetsAt, timeZone)}`
+        ? `, resets ${formatInstant(resetsAt, timeZone)}`
         : "";
     return `${name}: ${Math.round(effective)}% used${comes}`;
   };
@@ -198,7 +198,7 @@ function describeUsage(account: StatusAccount, now: Date, timeZone: string): str
   const head =
     account.state === AccountState.Blocked
       ? usage.blockedUntil
-        ? `Blocked until ${formatInstantPt(usage.blockedUntil, timeZone)}.`
+        ? `Blocked until ${formatInstant(usage.blockedUntil, timeZone)}.`
         : "Blocked, with no known time of return."
       : usage.headroomPercent !== null
         ? `Headroom: ${Math.round(usage.headroomPercent)}%.`
