@@ -14,22 +14,22 @@ The script is idempotent: running it again re-applies the same settings. Merge t
 
 ## What it configures
 
-| Setting | Value | Why |
-| ------- | ----- | --- |
-| `develop` branch | created from the default branch if missing | Integration branch; `main` stays stable |
-| Pull request required on `main` and `develop` | yes, 1 approving review | No direct pushes; every change is reviewed |
-| Dismiss stale reviews | yes | A new push needs a new look |
-| Required status checks | `lint`, `typecheck`, `test (macos-latest)`, `build`, `gitleaks`, `audit`, `commitlint` (branch must be up to date) | Same job names as `.github/workflows/ci.yml` |
-| Conversation resolution | required | Review comments are not left open |
-| Linear history | required | Pairs with squash merging |
-| Force pushes and branch deletion | blocked | History cannot be rewritten or lost |
-| Enforce for administrators | off | Lets a maintainer unblock an emergency; use sparingly |
-| Merge methods | squash only | One Conventional Commit per pull request |
-| Delete branch on merge | on | Keeps the branch list clean |
-| Fork pull request workflows | require approval for first-time contributors | Fork pull requests are welcome; a maintainer checks the first run before it uses runner time |
-| Dependabot alerts | enabled | Vulnerable dependencies are reported |
-| Secret scanning and push protection | enabled | Pushes containing known secret patterns are blocked |
-| Private vulnerability reporting | enabled | Matches `SECURITY.md` |
+| Setting                                       | Value                                                                                                              | Why                                                                                          |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| `develop` branch                              | created from the default branch if missing                                                                         | Integration branch; `main` stays stable                                                      |
+| Pull request required on `main` and `develop` | yes, 1 approving review                                                                                            | No direct pushes; every change is reviewed                                                   |
+| Dismiss stale reviews                         | yes                                                                                                                | A new push needs a new look                                                                  |
+| Required status checks                        | `lint`, `typecheck`, `test (macos-latest)`, `build`, `gitleaks`, `audit`, `commitlint` (branch must be up to date) | Same job names as `.github/workflows/ci.yml`                                                 |
+| Conversation resolution                       | required                                                                                                           | Review comments are not left open                                                            |
+| Linear history                                | required                                                                                                           | Pairs with squash merging                                                                    |
+| Force pushes and branch deletion              | blocked                                                                                                            | History cannot be rewritten or lost                                                          |
+| Enforce for administrators                    | off                                                                                                                | Lets a maintainer unblock an emergency; use sparingly                                        |
+| Merge methods                                 | squash only                                                                                                        | One Conventional Commit per pull request                                                     |
+| Delete branch on merge                        | on                                                                                                                 | Keeps the branch list clean                                                                  |
+| Fork pull request workflows                   | require approval for first-time contributors                                                                       | Fork pull requests are welcome; a maintainer checks the first run before it uses runner time |
+| Dependabot alerts                             | enabled                                                                                                            | Vulnerable dependencies are reported                                                         |
+| Secret scanning and push protection           | enabled                                                                                                            | Pushes containing known secret patterns are blocked                                          |
+| Private vulnerability reporting               | enabled                                                                                                            | Matches `SECURITY.md`                                                                        |
 
 The `test (ubuntu-latest)` job is informational and is not a required check.
 

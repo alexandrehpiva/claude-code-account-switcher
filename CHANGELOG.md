@@ -20,4 +20,3 @@ Initial public release.
 - Smart swap algorithm: picks the account with the best headroom by comparing the measured windows.
 - Version guard: checks new Claude Code versions before you rely on them.
 - Notifications through the WhatsApp Agent Assistant when it is installed; everything works without it.
-
