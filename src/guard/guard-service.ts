@@ -9,7 +9,7 @@ import { pauseText } from "./messages.js";
 export interface GuardServiceDeps {
   readonly paths: CcaPaths;
   readonly clock: ClockPort;
-  /** null = sem destino de aviso (auto.json sem `notify`). */
+  /** null = no notification target (auto.json without `notify`). */
   readonly notifier: Notifier | null;
   readonly log: (line: string) => void;
 }
@@ -18,11 +18,11 @@ export interface PauseRequest {
   readonly version: string | null;
   readonly reason: PauseReason;
   readonly detail: string;
-  /** true = o aviso diz que o vigia vai tentar se corrigir sozinho. */
+  /** true = the notification says the guard will try to fix itself. */
   readonly willHeal: boolean;
 }
 
-/** Pausa, religação e aviso do vigia. Compartilhado pelo `cca guard` e pelo ciclo da troca automática. */
+/** Pause, resume and notification of the guard. Shared by `cca guard` and the auto-swap cycle. */
 export class GuardService {
   readonly store: GuardStateStore;
 
@@ -42,7 +42,7 @@ export class GuardService {
     });
   }
 
-  /** Grava a pausa e avisa no WhatsApp UMA vez por (versão, motivo). Devolve se o aviso saiu agora. */
+  /** Records the pause and notifies ONCE per (version, reason). Returns whether the notification went out now. */
   async pause(request: PauseRequest): Promise<boolean> {
     const state = await this.store.load();
     const now = this.deps.clock.now().toISOString();
@@ -57,7 +57,7 @@ export class GuardService {
       claudeVersion: request.version,
       message: request.detail,
     });
-    this.deps.log(`vigia: troca automática pausada (${request.reason}).`);
+    this.deps.log(`guard: auto-swap paused (${request.reason}).`);
     const key = notifyKey(request.version, request.reason);
     if (state.notified.includes(key)) return false;
     const sent = await this.notify(pauseText(request.version, request.reason, request.willHeal));
@@ -68,7 +68,7 @@ export class GuardService {
     return sent;
   }
 
-  /** Pausa pedida pelo ciclo da troca automática (slot incoerente). A versão é a última que o vigia viu. */
+  /** Pause requested by the auto-swap cycle (incoherent slot). The version is the last one the guard saw. */
   async pauseForIncoherentSlot(detail: string): Promise<boolean> {
     const state = await this.store.load();
     const seen = state.lastCheck?.versions ?? [];
@@ -80,15 +80,15 @@ export class GuardService {
     });
   }
 
-  /** Religa só se o último check passou. Limpa o aviso dado, para uma nova quebra avisar de novo. */
+  /** Resumes only if the last check passed. Clears the notice given, so a new breakage notifies again. */
   async resume(): Promise<{ ok: boolean; message: string }> {
     const state = await this.store.load();
-    if (state.paused === null) return { ok: true, message: "A troca automática não estava pausada." };
+    if (state.paused === null) return { ok: true, message: "Auto-swap was not paused." };
     if (state.lastCheck === null || !state.lastCheck.ok) {
       return {
         ok: false,
         message:
-          "O último check do vigia não passou (ou não existe); não religo. Rode: cca guard check --force",
+          "The last guard check did not pass (or does not exist); not resuming. Run: cca guard check --force",
       };
     }
     const cleared = notifyKey(state.paused.version, state.paused.reason);
@@ -102,18 +102,18 @@ export class GuardService {
       action: "resumed",
       reason: state.paused.reason,
       claudeVersion: state.paused.version,
-      message: "troca automática religada pelo vigia depois de um check que passou",
+      message: "auto-swap resumed by the guard after a check that passed",
     });
-    return { ok: true, message: "Troca automática religada: o último check passou." };
+    return { ok: true, message: "Auto-swap resumed: the last check passed." };
   }
 
-  /** Envia o aviso pelo `notify.command` do auto.json. Falha nunca lança; vira evento com texto fixo. */
+  /** Sends the notification through `notify.command` of auto.json. A failure never throws; it becomes an event with fixed text. */
   async notify(text: string): Promise<boolean> {
     if (this.deps.notifier === null) {
       await this.record({
         type: GuardEventType.Notify,
         action: "skipped",
-        message: "sem destino de aviso configurado",
+        message: "no notification target configured",
       });
       return false;
     }
@@ -125,9 +125,9 @@ export class GuardService {
       await this.record({
         type: GuardEventType.Notify,
         action: "failed",
-        message: "falha ao enviar o aviso do vigia",
+        message: "failed to send the guard notification",
       });
-      this.deps.log("Falha ao enviar o aviso do vigia.");
+      this.deps.log("Failed to send the guard notification.");
       return false;
     }
   }

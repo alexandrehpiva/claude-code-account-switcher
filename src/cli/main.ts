@@ -7,7 +7,7 @@ import { registerRegistryCommands } from "./registry-commands.js";
 import { registerSwapCommands } from "./swap-commands.js";
 
 const program = new Command("cca").description(
-  "Contas do Claude Code: registro, uso, launcher e troca a quente.",
+  "Claude Code accounts: registry, usage, launcher and hot swap.",
 );
 registerRegistryCommands(program);
 registerLauncherCommands(program);

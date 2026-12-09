@@ -1,18 +1,18 @@
 /**
- * Laboratório 2: processo `claude` VIVO relendo a credencial depois da troca do slot fictício.
+ * Lab 2: a LIVE `claude` process re-reading the credential after the fictional slot is swapped.
  *
- * Uso: pnpm tsx docs/lab/swap/lab-live-process.ts
- * Binário sob teste: variável CCA_LAB_CLAUDE_BIN (padrão: o `claude` do PATH). O vigia (`cca guard check`) usa isto.
- * Veredito: a linha final "TROCA VISTA PELO PROCESSO VIVO: true|false" e o código de saída.
+ * Usage: pnpm tsx docs/lab/swap/lab-live-process.ts
+ * Binary under test: environment variable CCA_LAB_CLAUDE_BIN (default: `claude` on the PATH). The guard (`cca guard check`) uses it.
+ * Verdict: the final line "SWAP SEEN BY LIVE PROCESS: true|false" and the exit code.
  *
- * Sem rede real: o `claude` aponta (ANTHROPIC_BASE_URL) para um servidor local em 127.0.0.1 que só registra QUAL
- * conta fictícia (por rótulo, nunca o token) apareceu no cabeçalho Authorization e responde com uma mensagem
- * mínima. CLAUDE_CONFIG_DIR e HOME são pastas temporárias; credenciais fictícias em `.credentials.json`.
- * Nada toca ~/.claude, ~/.claude.json, ~/.claude-accounts, ~/.claude-accounts nem o Keychain.
+ * No real network: `claude` points (ANTHROPIC_BASE_URL) to a local server on 127.0.0.1 that only records WHICH
+ * fictional account (by label, never the token) showed up in the Authorization header and answers with a
+ * minimal message. CLAUDE_CONFIG_DIR and HOME are temporary folders; fictional credentials in `.credentials.json`.
+ * Nothing touches ~/.claude, ~/.claude.json, ~/.claude-accounts or the Keychain.
  *
- * Roteiro: sobe um processo vivo (stream-json), manda a mensagem 1 (conta A), troca o slot para B, manda a
- * mensagem 2 logo em seguida e outra depois de passar o TTL de 30 s, e registra qual conta o servidor viu em
- * cada requisição, além de se o mesmo `.jsonl` de sessão continuou crescendo.
+ * Script: starts a live process (stream-json), sends message 1 (account A), swaps the slot to B, sends
+ * message 2 right after and another one after the 30 s TTL has passed, and records which account the server saw
+ * on each request, plus whether the same session `.jsonl` kept growing.
  */
 import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
@@ -33,8 +33,8 @@ const TURN_TIMEOUT_MS = 90_000;
 function credential(tag: string, plan: string): string {
   return JSON.stringify({
     claudeAiOauth: {
-      accessToken: `FICT-ACESSO-${tag}-1`,
-      refreshToken: `FICT-RENOVACAO-${tag}-1`,
+      accessToken: `FICT-ACCESS-${tag}-1`,
+      refreshToken: `FICT-REFRESH-${tag}-1`,
       expiresAt: 4102444800000,
       scopes: ["user:inference"],
       subscriptionType: plan,
@@ -45,11 +45,11 @@ function credential(tag: string, plan: string): string {
 function oauthAccount(tag: string, org: string): Record<string, unknown> {
   return {
     accountUuid: `0000aaaa-0000-4000-8000-${tag.padEnd(12, "0")}`,
-    emailAddress: `ficticio-${tag}@example.invalid`,
+    emailAddress: `fictional-${tag}@example.invalid`,
     organizationUuid: `0000bbbb-0000-4000-8000-${tag.padEnd(12, "0")}`,
     organizationName: org,
     organizationType: "claude_team",
-    displayName: `Ficticio ${tag}`,
+    displayName: `Fictional ${tag}`,
   };
 }
 
@@ -59,7 +59,7 @@ async function main(): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), "cca-lab-live-"));
   const configDir = join(root, "slot");
   const fakeHome = join(root, "home");
-  const workDir = join(root, "trabalho");
+  const workDir = join(root, "work");
   for (const dir of [configDir, fakeHome, workDir]) {
     await mkdir(dir, { recursive: true });
   }
@@ -69,9 +69,9 @@ async function main(): Promise<void> {
     const header = String(request.headers.authorization ?? "");
     const apiKey = String(request.headers["x-api-key"] ?? "");
     const presented = header.length > 0 ? header : apiKey;
-    let account = "sem-credencial";
+    let account = "no-credential";
     for (const tag of ["a", "b"]) {
-      if (presented.includes(`FICT-ACESSO-${tag}-`)) {
+      if (presented.includes(`FICT-ACCESS-${tag}-`)) {
         account = tag;
       }
     }
@@ -153,7 +153,7 @@ async function main(): Promise<void> {
     const swapper = new HotSwapper({
       paths,
       keychain,
-      keychainAccount: "usuario-lab",
+      keychainAccount: "lab-user",
       clock: systemClock,
       slotClaudeJson: join(configDir, ".claude.json"),
       recentWriteWindowMs: 0,
@@ -161,17 +161,17 @@ async function main(): Promise<void> {
     await writeFile(join(configDir, ".credentials.json"), credential("a", "pro"), { mode: 0o600 });
     await writeFile(
       join(configDir, ".claude.json"),
-      `${JSON.stringify({ oauthAccount: oauthAccount("a", "Org Ficticia A"), hasCompletedOnboarding: true }, null, 2)}\n`,
+      `${JSON.stringify({ oauthAccount: oauthAccount("a", "Fictional Org A"), hasCompletedOnboarding: true }, null, 2)}\n`,
     );
     await swapper.vault.import("a", { kind: "slot" }, null);
-    const folderB = join(root, "pasta-b");
+    const folderB = join(root, "folder-b");
     await mkdir(folderB, { recursive: true });
     await writeFile(join(folderB, ".credentials.json"), credential("b", "max"));
     await writeFile(
       join(folderB, ".claude.json"),
-      JSON.stringify({ oauthAccount: oauthAccount("b", "Org Ficticia B") }),
+      JSON.stringify({ oauthAccount: oauthAccount("b", "Fictional Org B") }),
     );
-    // Laboratório: a pasta fictícia some no fim, então um dono compartilhado é aceito de propósito.
+    // Lab: the fictional folder disappears at the end, so a shared owner is accepted on purpose.
     await swapper.vault.import("b", { kind: "folder", path: folderB }, null, { allowSharedOwner: true });
 
     const child = spawn(
@@ -212,22 +212,22 @@ async function main(): Promise<void> {
 
     const sendTurn = async (label: string, expectedResults: number): Promise<void> => {
       child.stdin.write(
-        `${JSON.stringify({ type: "user", message: { role: "user", content: `mensagem ${label}` } })}\n`,
+        `${JSON.stringify({ type: "user", message: { role: "user", content: `message ${label}` } })}\n`,
       );
       const deadline = Date.now() + TURN_TIMEOUT_MS;
       while (results < expectedResults && Date.now() < deadline) {
         await sleep(250);
       }
-      console.log(`turno ${label}: resultados vistos=${results}/${expectedResults}`);
+      console.log(`turn ${label}: results seen=${results}/${expectedResults}`);
     };
 
-    await sendTurn("1 (antes da troca)", 1);
+    await sendTurn("1 (before the swap)", 1);
     const beforeSwap = seen.length;
     const report = await swapper.swap("b");
-    console.log(`troca A->B: ${report.outcome}`);
-    await sendTurn("2 (logo depois da troca)", 2);
+    console.log(`swap A->B: ${report.outcome}`);
+    await sendTurn("2 (right after the swap)", 2);
     await sleep(TTL_WAIT_MS);
-    await sendTurn("3 (depois de 35 s)", 3);
+    await sendTurn("3 (after 35 s)", 3);
     child.stdin.end();
     await sleep(1_000);
     child.kill("SIGTERM");
@@ -243,19 +243,17 @@ async function main(): Promise<void> {
       messagesAfter.length > 0 &&
       messagesAfter.every((entry) => entry.account === "b");
 
-    console.log("requisições vistas pelo servidor local (segundo, método, caminho, conta):");
+    console.log("requests seen by the local server (second, method, path, account):");
     for (const entry of seen) {
-      console.log(`  t+${entry.at}s ${entry.method} ${entry.path} conta=${entry.account}`);
+      console.log(`  t+${entry.at}s ${entry.method} ${entry.path} account=${entry.account}`);
     }
     const sessions = await collectJsonl(join(configDir, "projects"));
-    console.log(`arquivos .jsonl de sessão: ${sessions.length}`);
+    console.log(`session .jsonl files: ${sessions.length}`);
     for (const session of sessions) {
-      console.log(`  ${session.name}: ${session.lines} linhas`);
+      console.log(`  ${session.name}: ${session.lines} lines`);
     }
-    console.log(
-      `stderr do claude (primeiros 400 caracteres): ${stderr.slice(0, 400).replaceAll(root, "<lab>")}`,
-    );
-    console.log(`stdout do claude: ${stdout.length} caracteres`);
+    console.log(`claude stderr (first 400 characters): ${stderr.slice(0, 400).replaceAll(root, "<lab>")}`);
+    console.log(`claude stdout: ${stdout.length} characters`);
     console.log(`${LAB_LIVE_VERDICT_PREFIX}${liveSwapSeen}`);
     process.exitCode = liveSwapSeen ? 0 : 1;
   } finally {

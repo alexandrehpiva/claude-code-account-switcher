@@ -1,4 +1,4 @@
-import { mkdir, open, readFile } from "node:fs/promises";
+import { mkdir, open, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { CommandRunner } from "../auto/command-runner.js";
 import type { CcaPaths } from "../core/paths.js";
@@ -14,7 +14,7 @@ import {
 import type { GuardService } from "./guard-service.js";
 import type { GuardPause } from "./guard-state.js";
 
-/** Lança um processo em segundo plano, solto do pai, com a saída num arquivo. Nos testes, um fake. */
+/** Launches a background process detached from its parent, with output going to a file. A fake in tests. */
 export interface DetachedLauncher {
   launch(request: {
     readonly command: string;
@@ -48,17 +48,17 @@ export interface HealDeps {
   readonly paths: CcaPaths;
   readonly clock: ClockPort;
   readonly service: GuardService;
-  /** Roda `git` (worktree). Nos testes, um fake. */
+  /** Runs `git` (worktree). A fake in tests. */
   readonly commands: CommandRunner;
   readonly launcher: DetachedLauncher;
-  /** Mesma escolha de conta do `cca run --auto`: sem conta com folga, a sessão nasceria e morreria na hora. */
+  /** Same account choice as `cca run --auto`: without an account with headroom, the session would be born and die at once. */
   readonly chooser: AccountChooser;
-  /** Repositório do cca (onde está a `main` e o `dist/`). */
+  /** The cca repository (where `main` and `dist/` live). */
   readonly repoRoot: string;
-  /** Pasta que recebe o worktree da correção. */
+  /** Folder that receives the fix worktree. */
   readonly worktreeRoot: string;
   readonly nodePath: string;
-  /** `dist/cli/main.js` do repositório principal (o launcher `cca run` e o `guard check`). */
+  /** `dist/cli/main.js` of the main repository (the `cca run` launcher and `guard check`). */
   readonly mainScript: string;
   readonly log: (line: string) => void;
 }
@@ -68,20 +68,26 @@ export interface HealResult {
   readonly message: string;
 }
 
-const SKILL_FILES: readonly (readonly string[])[] = [
-  [".claude", "skills", "claude-accounts", "SKILL.md"],
-  [".claude", "skills", "claude-accounts", "references", "self-heal.md"],
-  [".claude", "skills", "claude-accounts", "references", "claude-internals.md"],
-  [".claude", "skills", "claude-accounts", "references", "diagnose.md"],
-];
+const SKILL_ENTRY: readonly string[] = ["skills", "claude-accounts", "SKILL.md"];
+const SKILL_REFERENCES_DIR: readonly string[] = ["skills", "claude-accounts", "references"];
 
-async function readSkillText(repoRoot: string): Promise<string> {
+/** Reads the `claude-accounts` skill shipped in the repository: `SKILL.md` first, then `references/*.md` in name order. */
+export async function readSkillText(repoRoot: string): Promise<string> {
+  const files = [join(repoRoot, ...SKILL_ENTRY)];
+  try {
+    const references = (await readdir(join(repoRoot, ...SKILL_REFERENCES_DIR)))
+      .filter((name) => name.endsWith(".md"))
+      .sort();
+    files.push(...references.map((name) => join(repoRoot, ...SKILL_REFERENCES_DIR, name)));
+  } catch {
+    // no references folder: the prompt continues with SKILL.md only
+  }
   const parts: string[] = [];
-  for (const segments of SKILL_FILES) {
+  for (const file of files) {
     try {
-      parts.push(await readFile(join(repoRoot, ...segments), "utf8"));
+      parts.push(await readFile(file, "utf8"));
     } catch {
-      // arquivo da skill ausente: o prompt segue só com as regras fixas
+      // missing skill file: the prompt continues with the fixed rules only
     }
   }
   return parts.join("\n\n---\n\n");
@@ -98,68 +104,69 @@ export interface HealPromptInput {
   readonly skillText: string;
 }
 
-/** Prompt da sessão de autocorreção, em português. Sem segredo: versão, motivo, diagnóstico dos checks e a skill. */
+/** Prompt of the self-heal session, in English. No secrets: version, reason, check diagnostics and the skill. */
 export function buildHealPrompt(input: HealPromptInput): string {
   const cca = `${input.nodePath} ${input.mainScript}`;
-  return `Você é o autocorretor do vigia do cca (claude-accounts). O Claude Code ${input.version} mudou algo de que a troca de conta depende e o vigia pausou a troca automática.
+  return `You are the self-healer of the cca guard (Claude Code Account Switcher). Claude Code ${input.version} changed something that account swapping depends on, and the guard paused auto-swap.
 
-MOTIVO DA PAUSA: ${input.pause.reason}
-DIAGNÓSTICO DO CHECK (saída do vigia):
+REASON FOR THE PAUSE: ${input.pause.reason}
+CHECK DIAGNOSTIC (guard output):
 ${input.pause.detail}
 
-DADOS
-- Repositório principal (main, com dist/): ${input.repoRoot}
-- Seu worktree (você já está nele): ${input.worktree}, na branch ${input.branch}
-- cca do repositório principal: ${cca}
+DATA
+- Main repository (main branch, with dist/): ${input.repoRoot}
+- Your worktree (you are already in it): ${input.worktree}, on branch ${input.branch}
+- cca from the main repository: ${cca}
 
-O QUE FAZER (nesta ordem)
-1. Leia a skill abaixo (funcionamento interno, invariantes, diagnóstico, roteiro). Descubra o que mudou no binário ${input.version} (strings, marcas, comportamento nos laboratórios de docs/lab/swap).
-2. Corrija o código do cca no seu worktree para voltar a bater com o Claude Code ${input.version} (marcas em src/guard/constants.ts, formato de item do Keychain em src/keychain, regravação em src/swap), sem remover recurso existente e respeitando as regras duras de docs/SPEC.md.
-3. No worktree: "pnpm install --frozen-lockfile --prefer-offline" (o worktree nasce sem node_modules), faça a correção, rode "pnpm check" até ficar verde, depois "pnpm build" e "${input.nodePath} ${input.worktree}/dist/cli/main.js guard check --force --no-heal" contra o binário novo até passar. Faça commit na branch.
-4. Se tudo passou: faça o merge da branch ${input.branch} na main do repositório principal (git -C ${input.repoRoot} merge --no-ff ${input.branch}), rode "pnpm -C ${input.repoRoot} build", depois "${cca} guard check --force --no-heal" e "${cca} guard resume", e envie o resumo do que mudou com "${cca} guard notify --text '<resumo curto em português>'".
-5. Se NÃO conseguiu: não faça merge, deixe pausado e envie o diagnóstico (o que mudou, o que tentou, o que falta) com "${cca} guard notify --text '<diagnóstico curto em português>'".
+WHAT TO DO (in this order)
+1. Read the skill below (internals, invariants, diagnostics, playbook). Find out what changed in the ${input.version} binary (strings, marks, behaviour in the labs under docs/lab/swap).
+2. Fix the cca code in your worktree so it matches Claude Code ${input.version} again (marks in src/guard/constants.ts, Keychain item format in src/keychain, rewrite logic in src/swap), without removing any existing feature and respecting the hard rules in the repository docs.
+3. In the worktree: run "pnpm install --frozen-lockfile --prefer-offline" (the worktree starts without node_modules), make the fix, run "pnpm check" until it is green, then "pnpm build" and "${input.nodePath} ${input.worktree}/dist/cli/main.js guard check --force --no-heal" against the new binary until it passes. Commit on the branch.
+4. If everything passed: merge branch ${input.branch} into main of the main repository (git -C ${input.repoRoot} merge --no-ff ${input.branch}), run "pnpm -C ${input.repoRoot} build", then "${cca} guard check --force --no-heal" and "${cca} guard resume", and send a summary of what changed with "${cca} guard notify --text '<short summary in English>'".
+5. If you could NOT fix it: do not merge, leave it paused and send the diagnosis (what changed, what you tried, what is missing) with "${cca} guard notify --text '<short diagnosis in English>'".
 
-LIMITES (valem sempre)
-- NUNCA rode troca real (cca swap, cca auto --apply), login, nem toque Keychain real, ~/.claude.json, ~/.claude ou ~/.claude-accounts reais fora do que o próprio cca já faz nos comandos acima. Laboratórios usam contas fictícias.
-- NUNCA faça push, nunca mexa em outros repositórios, nunca peça segredo, nunca registre segredo em log, commit ou texto.
-- Commits convencionais em português, terminando com a linha: Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
-- Código em inglês, textos em português. Sem regex nem lista de palavras para interpretar linguagem natural.
-- Ferramentas liberadas para você: ${HEAL_ALLOWED_TOOLS.join(", ")}. Negadas: ${HEAL_DENIED_TOOLS.join(", ")}. Nada além disso.
+LIMITS (always apply)
+- NEVER run a real swap (cca swap, cca auto --apply), a login, or touch the real Keychain, ~/.claude.json, ~/.claude or ~/.claude-accounts beyond what cca itself does in the commands above. Labs use fictional accounts.
+- NEVER push, never touch other repositories, never ask for a secret, never write a secret to a log, commit or text.
+- Conventional Commits in English, ending with the line: Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+- Code and text in English. No regex or word lists to interpret natural language.
+- Tools allowed for you: ${HEAL_ALLOWED_TOOLS.join(", ")}. Denied: ${HEAL_DENIED_TOOLS.join(", ")}. Nothing else.
 
 SKILL claude-accounts
-${input.skillText === "" ? "(skill não encontrada no repositório; siga só as regras acima e docs/SPEC.md)" : input.skillText}
+${input.skillText === "" ? "(skill not found in the repository; follow only the rules above and the repository docs)" : input.skillText}
 `;
 }
 
 /**
- * Autocorreção: só com a troca pausada e só uma vez por versão. A versão é marcada ANTES de lançar (uma falha ao
- * lançar não vira laço de tentativas). Cria o worktree `guard/fix-<versão>` e dispara, em segundo plano, uma sessão
- * headless do Claude pelo launcher (`cca run --auto`), na conta com folga. Nunca roda troca real nem faz push.
+ * Self-heal: only while swapping is paused and only once per version. The version is marked BEFORE launching (a
+ * launch failure does not turn into a retry loop). Creates the `guard/fix-<version>` worktree and starts, in the
+ * background, a headless Claude session through the launcher (`cca run --auto`), on the account with headroom.
+ * It never runs a real swap and never pushes.
  */
 export async function healOnce(deps: HealDeps): Promise<HealResult> {
   const { service } = deps;
   const state = await service.store.load();
   if (state.paused === null) {
-    return { started: false, message: "A troca não está pausada; a autocorreção só roda pausada." };
+    return { started: false, message: "Swapping is not paused; self-heal only runs while paused." };
   }
   const pause = state.paused;
   if (pause.version === null) {
     return {
       started: false,
-      message: "A pausa não tem versão do Claude Code ligada; rode cca guard check --force antes.",
+      message: "The pause has no Claude Code version attached; run cca guard check --force first.",
     };
   }
   const version = pause.version;
   if (state.healed.includes(version)) {
     return {
       started: false,
-      message: `Já tentei a autocorreção para o Claude Code ${version}; não tento de novo (uma vez por versão).`,
+      message: `Self-heal was already attempted for Claude Code ${version}; not trying again (once per version).`,
     };
   }
   const branch = `${HEAL_BRANCH_PREFIX}${version}`;
   const worktree = join(deps.worktreeRoot, `guard-fix-${version}`);
 
-  // Sem conta Claude com folga a sessão não abre: espera, sem gastar a tentativa da versão (no máximo 1 consulta por hora).
+  // Without a Claude account with headroom the session cannot open: wait, without spending the version's attempt (at most 1 lookup per hour).
   const deferred = state.healDeferred?.[version];
   if (
     deferred !== undefined &&
@@ -167,7 +174,7 @@ export async function healOnce(deps: HealDeps): Promise<HealResult> {
   ) {
     return {
       started: false,
-      message: `Autocorreção do Claude Code ${version} aguarda conta com folga; nova consulta depois de 1 hora da última (${deferred.at}).`,
+      message: `Self-heal for Claude Code ${version} is waiting for an account with headroom; next lookup 1 hour after the last one (${deferred.at}).`,
     };
   }
   const choice = await deps.chooser.choose(worktree, "background");
@@ -184,11 +191,11 @@ export async function healOnce(deps: HealDeps): Promise<HealResult> {
       action: "deferred",
       reason: pause.reason,
       claudeVersion: version,
-      message: "autocorreção adiada: nenhuma conta Claude com folga agora; tento de novo em até 1 hora",
+      message: "self-heal deferred: no Claude account with headroom right now; will try again within 1 hour",
     });
     return {
       started: false,
-      message: `Nenhuma conta Claude com folga agora; a autocorreção do ${version} fica para a próxima consulta (a tentativa não foi gasta).`,
+      message: `No Claude account with headroom right now; self-heal for ${version} is left for the next lookup (the attempt was not spent).`,
     };
   }
   const { [version]: _cleared, ...stillDeferred } = state.healDeferred ?? {};
@@ -201,12 +208,12 @@ export async function healOnce(deps: HealDeps): Promise<HealResult> {
       action: "failed",
       reason: pause.reason,
       claudeVersion: version,
-      message: "não consegui criar o worktree da autocorreção",
+      message: "could not create the self-heal worktree",
     });
     await service.notify(
-      `Vigia do cca: não consegui nem começar a autocorreção para o Claude Code ${version} (o worktree não abriu). A troca segue pausada; veja: cca guard status.`,
+      `cca guard: could not even start self-heal for Claude Code ${version} (the worktree did not open). Swapping stays paused; see: cca guard status.`,
     );
-    return { started: false, message: "Não consegui criar o worktree da autocorreção." };
+    return { started: false, message: "Could not create the self-heal worktree." };
   }
 
   const prompt = buildHealPrompt({
@@ -246,8 +253,8 @@ export async function healOnce(deps: HealDeps): Promise<HealResult> {
     action: "started",
     reason: pause.reason,
     claudeVersion: version,
-    message: `autocorreção iniciada em segundo plano (branch ${branch}${pid === null ? "" : `, pid ${pid}`}); log em ${logFile}`,
+    message: `self-heal started in the background (branch ${branch}${pid === null ? "" : `, pid ${pid}`}); log at ${logFile}`,
   });
-  deps.log(`vigia: autocorreção iniciada para o Claude Code ${version} (log: ${logFile}).`);
-  return { started: true, message: `Autocorreção iniciada em segundo plano para o Claude Code ${version}.` };
+  deps.log(`guard: self-heal started for Claude Code ${version} (log: ${logFile}).`);
+  return { started: true, message: `Self-heal started in the background for Claude Code ${version}.` };
 }

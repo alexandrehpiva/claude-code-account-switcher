@@ -5,9 +5,9 @@ import type { KeychainWithModificationTime } from "../../../src/keychain/port.js
 const FILE_NAME = ".credentials.json";
 
 /**
- * Adaptador SÓ DE LABORATÓRIO: o slot fictício vive em `<pasta>/.credentials.json` (o plano B em arquivo do
- * Claude Code, E09/E14), que é onde o `claude` real, sem Keychain, procura a credencial. Os demais itens (cofre
- * próprio e backups) vão para o cofre de arquivo de laboratório informado.
+ * LAB-ONLY adapter: the fictional slot lives in `<folder>/.credentials.json` (Claude Code's file-based fallback),
+ * which is where the real `claude`, without a Keychain, looks for the credential. The remaining items (own vault
+ * and backups) go to the given lab file vault.
  */
 export class DotCredentialsKeychain implements KeychainWithModificationTime {
   constructor(

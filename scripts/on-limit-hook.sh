@@ -1,8 +1,8 @@
 #!/bin/zsh
-# Hook StopFailure do Claude Code: quando uma resposta falha (ex.: limite de uso), dispara na hora uma rodada da
-# troca automática com medição nova, em segundo plano, sem segurar o Claude Code. A regra da troca é a mesma do
-# agendamento (só troca se a conta ativa passou do limiar ou está bloqueada); se não houver motivo, não faz nada.
-cat >/dev/null # descarta o JSON do evento: o cca mede por conta própria
+# Claude Code StopFailure hook: when a response fails (e.g. usage limit), immediately starts a run of auto-swap
+# with a fresh measurement, in the background, without holding Claude Code up. The swap rule is the same as the
+# scheduled one (it only swaps if the active account is past the threshold or blocked); with no reason, it does nothing.
+cat >/dev/null # discards the event JSON: cca measures on its own
 dir="${0:A:h:h}"
 log="${CCA_HOME:-$HOME/.claude-accounts}/auto.log"
 node_bin="${CCA_NODE:-$(command -v node)}"

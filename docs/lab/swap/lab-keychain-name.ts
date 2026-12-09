@@ -1,10 +1,10 @@
 /**
- * Laboratório 3: o nome do item do Keychain que o binário consulta é o que o cca grava?
+ * Lab 3: is the Keychain item name the binary queries the one cca writes?
  *
- * Uso: pnpm tsx docs/lab/swap/lab-keychain-name.ts   (binário por CCA_LAB_CLAUDE_BIN, padrão: `claude` do PATH)
- * Veredito: a linha final "NOME DO ITEM DO KEYCHAIN: true|false" e o código de saída.
+ * Usage: pnpm tsx docs/lab/swap/lab-keychain-name.ts   (binary via CCA_LAB_CLAUDE_BIN, default: `claude` on the PATH)
+ * Verdict: the final line "KEYCHAIN ITEM NAME: true|false" and the exit code.
  *
- * `security` de mentira no PATH, HOME e CLAUDE_CONFIG_DIR temporários, sem login e sem rede. Não toca o Keychain real.
+ * Fake `security` on the PATH, temporary HOME and CLAUDE_CONFIG_DIR, no login and no network. Never touches the real Keychain.
  */
 
 import { probeKeychainServiceNames } from "../../../src/guard/keychain-name-probe.js";
@@ -12,8 +12,8 @@ import { LAB_KEYCHAIN_NAME_VERDICT_PREFIX, labClaudeBinary } from "../../../src/
 
 async function main(): Promise<void> {
   const result = await probeKeychainServiceNames(labClaudeBinary(process.env));
-  console.log(`nome esperado pelo cca: ${result.expected}`);
-  console.log(`nomes consultados pelo binário: ${result.observed.join(" | ") || "(nenhum)"}`);
+  console.log(`name expected by cca: ${result.expected}`);
+  console.log(`names queried by the binary: ${result.observed.join(" | ") || "(none)"}`);
   console.log(`${LAB_KEYCHAIN_NAME_VERDICT_PREFIX}${result.ok}`);
   process.exitCode = result.ok ? 0 : 1;
 }

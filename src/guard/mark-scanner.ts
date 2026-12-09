@@ -9,8 +9,8 @@ export interface ScanResult {
 }
 
 /**
- * Procura marcas literais nos bytes do arquivo, em blocos (o binário passa de 400 MB; nunca vai inteiro para a
- * memória). Entre blocos sobra a maior marca menos um byte, para achar marca cortada na fronteira. Para ao achar todas.
+ * Searches for literal marks in the file's bytes, in chunks (the binary exceeds 400 MB; it never goes whole into
+ * memory). Between chunks the longest mark minus one byte is carried over, to find a mark cut at the boundary. Stops once all are found.
  */
 export async function scanBinaryForMarks(file: string, marks: readonly StaticMark[]): Promise<ScanResult> {
   const needles = marks.map((mark) => ({ mark, bytes: Buffer.from(mark.literal, "utf8") }));

@@ -7,14 +7,14 @@ import { type GuardCliDeps, registerGuardCommands } from "../src/cli/guard-comma
 import { discoverBinaries, parseClaudeVersionOutput, parseExtensionFolder } from "../src/guard/binaries.js";
 import { BinarySource, STATIC_MARKS, type StaticMark } from "../src/guard/constants.js";
 import { guardStateSchema } from "../src/guard/guard-state.js";
-import { buildHealPrompt, type DetachedLauncher } from "../src/guard/heal.js";
+import { buildHealPrompt, type DetachedLauncher, readSkillText } from "../src/guard/heal.js";
 import type { LabResult, LabRunner } from "../src/guard/lab-runner.js";
 import { scanBinaryForMarks } from "../src/guard/mark-scanner.js";
 import type { AccountChooser } from "../src/launcher/ports.js";
 import { SourceKind } from "../src/swap/constants.js";
 import { createLab, KEYCHAIN_ACCOUNT, type Lab } from "./swap-helpers.js";
 
-const WA_NUMBER = "5500000000000";
+const NOTIFY_TARGET = "+55 11 90000-0000";
 const PATH_CLAUDE = "/fake/bin/claude";
 const PATH_VERSION = "2.1.332";
 const EXT_VERSION = "2.1.337";
@@ -29,18 +29,18 @@ class FakeCommands implements CommandRunner {
   readonly calls: Call[] = [];
   pathVersionOutput = `${PATH_VERSION} (Claude Code)`;
   failGit = false;
-  failWa = false;
+  failNotify = false;
 
   async run(command: string, args: readonly string[], input?: string): Promise<string> {
     this.calls.push({ command, args, input });
     if (command === PATH_CLAUDE) return this.pathVersionOutput;
-    if (command === "git" && this.failGit) throw new CommandError("falhou", "");
-    if (command === "wa" && this.failWa) throw new CommandError("falhou", "");
+    if (command === "git" && this.failGit) throw new CommandError("failed", "");
+    if (command === "notify" && this.failNotify) throw new CommandError("failed", "");
     return "";
   }
 
   get messages(): string[] {
-    return this.calls.filter((call) => call.command === "wa").map((call) => call.input ?? "");
+    return this.calls.filter((call) => call.command === "notify").map((call) => call.input ?? "");
   }
 
   of(command: string): Call[] {
@@ -54,11 +54,11 @@ class FakeLab implements LabRunner {
   async run(binary: { version: string }): Promise<LabResult> {
     this.seen.push(binary.version);
     return this.ok
-      ? { ok: true, steps: [{ script: "lab-auth-status.ts", ok: true, tail: "TODAS COERENTES: true" }] }
+      ? { ok: true, steps: [{ script: "lab-auth-status.ts", ok: true, tail: "ALL COHERENT: true" }] }
       : {
           ok: false,
           steps: [
-            { script: "lab-auth-status.ts", ok: false, tail: "rodada 1 -> b: committed; coerente=false" },
+            { script: "lab-auth-status.ts", ok: false, tail: "round 1 -> b: committed; coherent=false" },
           ],
         };
   }
@@ -70,9 +70,9 @@ class FakeChooser implements AccountChooser {
   async choose() {
     this.calls += 1;
     return {
-      accountId: this.available ? "conta-com-folga" : null,
+      accountId: this.available ? "account-with-headroom" : null,
       ranking: [],
-      excluded: this.available ? [] : [{ accountId: "conta-a", reason: "limite de uso" }],
+      excluded: this.available ? [] : [{ accountId: "account-a", reason: "usage limit" }],
     };
   }
 }
@@ -94,7 +94,7 @@ interface Env {
   readonly scanned: string[];
   readonly extensionsDir: string;
   readonly mainScript: string;
-  /** Escreve um binário fictício com todas as marcas, menos as omitidas. */
+  /** Writes a fictional binary with all the marks, except the omitted ones. */
   writeBinary(file: string, omit?: readonly string[]): Promise<void>;
 }
 
@@ -105,7 +105,7 @@ afterEach(async () => {
 
 function binaryBytes(omit: readonly string[]): Buffer {
   const kept = STATIC_MARKS.filter((mark) => !omit.includes(mark.id)).map((mark) => mark.literal);
-  return Buffer.from(`cabecalho\n${kept.join("\n--\n")}\nrodape\n`, "utf8");
+  return Buffer.from(`header\n${kept.join("\n--\n")}\nfooter\n`, "utf8");
 }
 
 async function setupEnv(options: { extension?: boolean } = {}): Promise<Env> {
@@ -137,9 +137,9 @@ async function setupEnv(options: { extension?: boolean } = {}): Promise<Env> {
     ...(await import("../src/auto/auto-config.js")).defaultAutoConfig(),
     enabled: true,
     unattended: true,
-    authorizedBy: "teste",
+    authorizedBy: "test",
     authorizedAt: lab.clock.now().toISOString(),
-    notify: { command: ["wa", "send", "text", WA_NUMBER, "-"] },
+    notify: { command: ["notify", "send", "text", NOTIFY_TARGET, "-"] },
   });
   return env;
 }
@@ -178,7 +178,7 @@ async function runGuard(env: Env, args: string[], extra: Partial<GuardCliDeps> =
     commandRunner: env.commands,
     extensionsDir: env.extensionsDir,
     resolveExecutable: async (name) =>
-      name === "claude" ? PATH_CLAUDE : name === "wa" ? "/fake/bin/wa" : null,
+      name === "claude" ? PATH_CLAUDE : name === "notify" ? "/fake/bin/notify" : null,
     fileExists: async (file) =>
       file === env.mainScript ||
       (await readFile(file).then(
@@ -216,9 +216,9 @@ async function readEvents(env: Env): Promise<Record<string, unknown>[]> {
     .map((line) => JSON.parse(line) as Record<string, unknown>);
 }
 
-describe("vigia: cca guard check", () => {
-  it("dado versões já verificadas com sucesso, quando roda de novo, então sai rápido sem ler o binário nem rodar o laboratório", async () => {
-    // Given: primeira rodada verifica as duas versões
+describe("guard: cca guard check", () => {
+  it("given versions already verified successfully, when it runs again, then it returns quickly without reading the binary or running the lab", async () => {
+    // Given: the first run verifies both versions
     const env = await setupEnv();
     expect((await runGuard(env, ["check"])).exitCode).toBe(0);
     expect(env.fakeLab.seen.sort()).toEqual([PATH_VERSION, EXT_VERSION]);
@@ -230,10 +230,10 @@ describe("vigia: cca guard check", () => {
     expect(run.exitCode).toBe(0);
     expect(env.fakeLab.seen).toEqual([]);
     expect(env.scanned).toEqual([]);
-    expect(run.out.join("\n")).toContain("já verificada antes");
+    expect(run.out.join("\n")).toContain("verified before");
   });
 
-  it("dado uma versão nova com marcas e laboratório ok, quando roda, então vira verificada em guard.json e vai para o events.jsonl", async () => {
+  it("given a new version with marks and lab ok, when it runs, then it is recorded as verified in guard.json and goes to events.jsonl", async () => {
     // Given
     const env = await setupEnv({ extension: false });
     // When
@@ -254,8 +254,8 @@ describe("vigia: cca guard check", () => {
     expect(env.commands.messages).toEqual([]);
   });
 
-  it("dado uma marca ausente no binário novo, quando roda várias vezes, então pausa, não roda o laboratório e avisa uma vez só", async () => {
-    // Given: versão da extensão sem a trava de renovação
+  it("given a mark missing from the new binary, when it runs several times, then it pauses, does not run the lab and notifies only once", async () => {
+    // Given: extension version without the refresh lock
     const env = await setupEnv();
     await env.writeBinary(extensionBinary(env, EXT_VERSION), ["oauth-refresh-lock"]);
     // When
@@ -271,10 +271,10 @@ describe("vigia: cca guard check", () => {
     expect(env.fakeLab.seen.includes(EXT_VERSION)).toBe(false);
     expect(env.commands.messages).toHaveLength(1);
     expect(env.commands.messages[0]).toContain(`Claude Code ${EXT_VERSION}`);
-    expect(env.commands.messages[0]).toContain("Pausei a troca automática");
+    expect(env.commands.messages[0]).toContain("I paused auto-swap");
   });
 
-  it("dado o laboratório falhando com o binário novo, quando roda, então pausa por lab-failed e avisa", async () => {
+  it("given the lab failing with the new binary, when it runs, then it pauses with lab-failed and notifies", async () => {
     // Given
     const env = await setupEnv({ extension: false });
     env.fakeLab.ok = false;
@@ -284,21 +284,21 @@ describe("vigia: cca guard check", () => {
     expect(run.exitCode).toBe(1);
     const state = await readState(env);
     expect(state.paused).toMatchObject({ version: PATH_VERSION, reason: "lab-failed" });
-    expect(state.paused?.detail).toContain("coerente=false");
+    expect(state.paused?.detail).toContain("coherent=false");
     expect(env.commands.messages).toHaveLength(1);
   });
 
-  it("dado a troca pausada, quando roda resume, então só religa se o último check passou", async () => {
-    // Given: pausada por laboratório falho
+  it("given swapping paused, when resume runs, then it only resumes if the last check passed", async () => {
+    // Given: paused by a failing lab
     const env = await setupEnv({ extension: false });
     env.fakeLab.ok = false;
     await runGuard(env, ["check", "--no-heal"]);
-    // When: resume com o último check falho
+    // When: resume with the last check failed
     const refused = await runGuard(env, ["resume"]);
     // Then
     expect(refused.exitCode).toBe(1);
     expect((await readState(env)).paused).not.toBeNull();
-    // When: o laboratório volta a passar, refaz o check e religa
+    // When: the lab passes again, the check is redone and it resumes
     env.fakeLab.ok = true;
     expect((await runGuard(env, ["check", "--force", "--no-heal"])).exitCode).toBe(0);
     const resumed = await runGuard(env, ["resume"]);
@@ -310,26 +310,26 @@ describe("vigia: cca guard check", () => {
     expect((await readEvents(env)).some((event) => event.type === "guard.resume")).toBe(true);
   });
 
-  it("dado nenhuma pausa, quando roda resume, então diz que não estava pausada", async () => {
+  it("given no pause, when resume runs, then it says it was not paused", async () => {
     const env = await setupEnv({ extension: false });
     const run = await runGuard(env, ["resume"]);
     expect(run.exitCode).toBe(0);
-    expect(run.out.join("\n")).toContain("não estava pausada");
+    expect(run.out.join("\n")).toContain("was not paused");
   });
 
-  it("dado status, quando pausada, então mostra versão, motivo e o último check", async () => {
+  it("given status, when paused, then it shows the version, the reason and the last check", async () => {
     const env = await setupEnv({ extension: false });
     env.fakeLab.ok = false;
     await runGuard(env, ["check", "--no-heal"]);
     const run = await runGuard(env, ["status"]);
     const text = run.out.join("\n");
-    expect(text).toContain("PAUSADA");
+    expect(text).toContain("PAUSED");
     expect(text).toContain("lab-failed");
-    expect(text).toContain("NÃO passou");
+    expect(text).toContain("did NOT pass");
   });
 });
 
-describe("vigia: autocorreção (heal)", () => {
+describe("guard: self-heal", () => {
   async function pausedEnv(): Promise<Env> {
     const env = await setupEnv({ extension: false });
     env.fakeLab.ok = false;
@@ -337,7 +337,7 @@ describe("vigia: autocorreção (heal)", () => {
     return env;
   }
 
-  it("dado a troca livre, quando roda heal, então recusa e não lança nada", async () => {
+  it("given swapping free, when heal runs, then it refuses and launches nothing", async () => {
     const env = await setupEnv({ extension: false });
     const run = await runGuard(env, ["heal"]);
     expect(run.exitCode).toBe(1);
@@ -345,7 +345,7 @@ describe("vigia: autocorreção (heal)", () => {
     expect(env.commands.of("git")).toEqual([]);
   });
 
-  it("dado pausada, quando roda heal duas vezes, então lança uma sessão só, pelo launcher, com branch, worktree e ferramentas mínimas", async () => {
+  it("given paused, when heal runs twice, then it launches a single session, through the launcher, with branch, worktree and minimal tools", async () => {
     // Given
     const env = await pausedEnv();
     // When
@@ -392,13 +392,13 @@ describe("vigia: autocorreção (heal)", () => {
     const prompt = args[10 + 1] ?? "";
     expect(prompt).toContain(PATH_VERSION);
     expect(prompt).toContain("lab-failed");
-    expect(prompt).toContain("coerente=false");
+    expect(prompt).toContain("coherent=false");
     expect(prompt).toContain("guard/fix-");
-    expect(prompt).toContain("NUNCA faça push");
+    expect(prompt).toContain("NEVER push");
     expect((await readState(env)).healed).toEqual([PATH_VERSION]);
   });
 
-  it("dado nenhuma conta com folga, quando roda heal, então adia sem gastar a tentativa, guarda o motivo e não lança nada", async () => {
+  it("given no account with headroom, when heal runs, then it defers without spending the attempt, records the reason and launches nothing", async () => {
     // Given
     const env = await pausedEnv();
     env.chooser.available = false;
@@ -414,20 +414,20 @@ describe("vigia: autocorreção (heal)", () => {
     expect((await readEvents(env)).some((event) => event.action === "deferred")).toBe(true);
   });
 
-  it("dado a espera por conta, quando roda heal de novo antes de 1 hora, então nem consulta contas; depois de 1 hora com folga, lança e gasta a tentativa", async () => {
+  it("given the wait for an account, when heal runs again before 1 hour, then it does not even look up accounts; after 1 hour with headroom, it launches and spends the attempt", async () => {
     // Given
     const env = await pausedEnv();
     env.chooser.available = false;
     await runGuard(env, ["heal"]);
     const callsAfterFirst = env.chooser.calls;
     env.chooser.available = true;
-    // When / Then (cedo demais: não consulta)
+    // When / Then (too early: no lookup)
     env.lab.clock.advance(59 * 60_000);
     const early = await runGuard(env, ["heal"]);
     expect(early.exitCode).toBe(1);
     expect(env.chooser.calls).toBe(callsAfterFirst);
     expect(env.launcher.launched).toEqual([]);
-    // When / Then (1 hora depois, com folga)
+    // When / Then (1 hour later, with headroom)
     env.lab.clock.advance(2 * 60_000);
     const later = await runGuard(env, ["heal"]);
     expect(later.exitCode).toBe(0);
@@ -435,13 +435,13 @@ describe("vigia: autocorreção (heal)", () => {
     const state = await readState(env);
     expect(state.healed).toEqual([PATH_VERSION]);
     expect(state.healDeferred?.[PATH_VERSION]).toBeUndefined();
-    // E uma vez gasta, não tenta de novo
+    // And once spent, it does not try again
     env.lab.clock.advance(5 * 60 * 60_000);
     expect((await runGuard(env, ["heal"])).exitCode).toBe(1);
     expect(env.launcher.launched).toHaveLength(1);
   });
 
-  it("dado check que pausa por versão nova, quando roda sem --no-heal, então dispara a autocorreção uma vez só por versão", async () => {
+  it("given a check that pauses for a new version, when it runs without --no-heal, then it starts self-heal only once per version", async () => {
     // Given
     const env = await setupEnv({ extension: false });
     env.fakeLab.ok = false;
@@ -451,17 +451,17 @@ describe("vigia: autocorreção (heal)", () => {
     await runGuard(env, ["check"]);
     // Then
     expect(env.launcher.launched).toHaveLength(1);
-    expect(env.commands.messages[0]).toContain("Vou tentar corrigir sozinho");
+    expect(env.commands.messages[0]).toContain("I will try to fix it on my own");
   });
 
-  it("dado check com --no-heal, quando pausa, então não dispara a autocorreção", async () => {
+  it("given a check with --no-heal, when it pauses, then it does not start self-heal", async () => {
     const env = await setupEnv({ extension: false });
     env.fakeLab.ok = false;
     await runGuard(env, ["check", "--no-heal"]);
     expect(env.launcher.launched).toEqual([]);
   });
 
-  it("dado o worktree que não abre, quando roda heal, então avisa, não lança e não tenta de novo", async () => {
+  it("given a worktree that does not open, when heal runs, then it notifies, does not launch and does not try again", async () => {
     const env = await pausedEnv();
     env.commands.failGit = true;
     const first = await runGuard(env, ["heal"]);
@@ -469,18 +469,18 @@ describe("vigia: autocorreção (heal)", () => {
     expect(first.exitCode).toBe(1);
     expect(second.exitCode).toBe(1);
     expect(env.launcher.launched).toEqual([]);
-    expect(env.commands.messages.at(-1)).toContain("não consegui nem começar a autocorreção");
+    expect(env.commands.messages.at(-1)).toContain("could not even start self-heal");
     expect(env.commands.of("git")).toHaveLength(1);
   });
 
-  it("dado o prompt, quando monta, então traz motivo, diagnóstico, limites e a skill", () => {
+  it("given the prompt, when it is built, then it carries the reason, the diagnostic, the limits and the skill", () => {
     const prompt = buildHealPrompt({
       version: "9.9.9",
       pause: {
-        at: "2026-12-08T00:00:00.000Z",
+        at: "2030-01-01T00:00:00.000Z",
         version: "9.9.9",
         reason: "mark-missing",
-        detail: "marcas ausentes: x",
+        detail: "missing marks: x",
       },
       repoRoot: "/r",
       worktree: "/w",
@@ -489,20 +489,36 @@ describe("vigia: autocorreção (heal)", () => {
       nodePath: "/n",
       skillText: "TEXTO-DA-SKILL",
     });
-    for (const piece of [
-      "mark-missing",
-      "marcas ausentes: x",
-      "TEXTO-DA-SKILL",
-      "troca real",
-      "pnpm check",
-    ]) {
+    for (const piece of ["mark-missing", "missing marks: x", "TEXTO-DA-SKILL", "real swap", "pnpm check"]) {
       expect(prompt).toContain(piece);
     }
   });
 });
 
-describe("vigia: agendamento no launchd (fakes)", () => {
-  it("dado install-schedule, quando roda, então grava o plist com WatchPaths, StartInterval 3600, RunAtLoad e carrega com bootstrap", async () => {
+describe("guard: self-heal skill text", () => {
+  it("given the skill shipped in skills/claude-accounts, when it is read, then SKILL.md comes first and the references follow in name order", async () => {
+    // Given
+    const env = await setupEnv({ extension: false });
+    const repo = join(env.lab.root, "repo");
+    await mkdir(join(repo, "skills", "claude-accounts", "references"), { recursive: true });
+    await writeFile(join(repo, "skills", "claude-accounts", "SKILL.md"), "SKILL-ENTRY");
+    await writeFile(join(repo, "skills", "claude-accounts", "references", "b-second.md"), "REFERENCE-B");
+    await writeFile(join(repo, "skills", "claude-accounts", "references", "a-first.md"), "REFERENCE-A");
+    await writeFile(join(repo, "skills", "claude-accounts", "references", "notes.txt"), "IGNORED");
+    // When
+    const text = await readSkillText(repo);
+    // Then
+    expect(text).toBe("SKILL-ENTRY\n\n---\n\nREFERENCE-A\n\n---\n\nREFERENCE-B");
+  });
+
+  it("given a repository without the skill, when it is read, then the text is empty and the prompt says so", async () => {
+    const env = await setupEnv({ extension: false });
+    expect(await readSkillText(join(env.lab.root, "repo"))).toBe("");
+  });
+});
+
+describe("guard: launchd scheduling (fakes)", () => {
+  it("given install-schedule, when it runs, then it writes the plist with WatchPaths, StartInterval 3600, RunAtLoad and loads it with bootstrap", async () => {
     // Given
     const env = await setupEnv();
     const plistFile = join(env.lab.root, "LaunchAgents", "com.claude-accounts.guard.plist");
@@ -525,7 +541,7 @@ describe("vigia: agendamento no launchd (fakes)", () => {
     expect(launchctl).toEqual(["bootout", "bootstrap"]);
   });
 
-  it("dado uninstall-schedule, quando roda, então descarrega e remove o plist", async () => {
+  it("given uninstall-schedule, when it runs, then it unloads and removes the plist", async () => {
     const env = await setupEnv();
     const plistFile = join(env.lab.root, "LaunchAgents", "com.claude-accounts.guard.plist");
     await runGuard(env, ["install-schedule"], { launchAgentFile: plistFile });
@@ -540,12 +556,12 @@ describe("vigia: agendamento no launchd (fakes)", () => {
   });
 });
 
-describe("vigia: nenhum segredo nos registros", () => {
-  it("dado cofre e slot com contas fictícias, quando o vigia checa, pausa, avisa e autocorrige, então guard.json, eventos, avisos, saída e log do launcher não têm segredo", async () => {
-    // Given: contas fictícias reais no cofre de arquivo e no slot
+describe("guard: no secrets in the records", () => {
+  it("given a vault and slot with fictional accounts, when the guard checks, pauses, notifies and self-heals, then guard.json, events, notifications, output and the launcher log have no secret", async () => {
+    // Given: fictional accounts in the file vault and in the slot
     const env = await setupEnv();
     const fiction = env.lab.accounts.a;
-    if (fiction === undefined) throw new Error("conta fictícia a ausente");
+    if (fiction === undefined) throw new Error("fictional account a is missing");
     await env.lab.seedSlot(fiction, 1);
     await env.lab.swapper().vault.import("a", { kind: SourceKind.Slot }, null);
     await env.writeBinary(extensionBinary(env, EXT_VERSION), ["storage-write-lock"]);
@@ -568,28 +584,28 @@ describe("vigia: nenhum segredo nos registros", () => {
   });
 });
 
-describe("vigia: peças", () => {
-  it("dado um arquivo com a marca cortada na fronteira de dois blocos, quando varre, então acha", async () => {
+describe("guard: building blocks", () => {
+  it("given a file with a mark cut at the boundary of two chunks, when it scans, then it finds it", async () => {
     const env = await setupEnv({ extension: false });
-    const mark: StaticMark = { id: "x", literal: "MARCA-NA-FRONTEIRA", reason: "teste" };
+    const mark: StaticMark = { id: "x", literal: "MARK-AT-BOUNDARY", reason: "test" };
     const chunk = 8 * 1024 * 1024;
     const bytes = Buffer.alloc(chunk + 64, 0x41);
     Buffer.from(mark.literal).copy(bytes, chunk - 5);
-    const file = join(env.lab.root, "grande.bin");
+    const file = join(env.lab.root, "large.bin");
     await writeFile(file, bytes);
-    const result = await scanBinaryForMarks(file, [mark, { id: "y", literal: "AUSENTE", reason: "teste" }]);
+    const result = await scanBinaryForMarks(file, [mark, { id: "y", literal: "ABSENT", reason: "test" }]);
     expect(result.found.map((entry) => entry.id)).toEqual(["x"]);
     expect(result.missing.map((entry) => entry.id)).toEqual(["y"]);
   });
 
-  it("dado saída de versão e nome de pasta, quando interpreta, então devolve a versão ou null", () => {
+  it("given a version output and a folder name, when parsed, then it returns the version or null", () => {
     expect(parseClaudeVersionOutput("2.1.332 (Claude Code)\n")).toBe("2.1.332");
-    expect(parseClaudeVersionOutput("erro qualquer")).toBeNull();
+    expect(parseClaudeVersionOutput("any error")).toBeNull();
     expect(parseExtensionFolder("anthropic.claude-code-2.1.337-darwin-arm64")).toBe("2.1.337");
-    expect(parseExtensionFolder("outra.extensao-1.0.0")).toBeNull();
+    expect(parseExtensionFolder("other.extension-1.0.0")).toBeNull();
   });
 
-  it("dado a mesma versão no PATH e na extensão, quando descobre, então conta uma vez, a do PATH, em ordem crescente", async () => {
+  it("given the same version on the PATH and in the extension, when it discovers, then it counts once, the PATH one, in ascending order", async () => {
     const found = await discoverBinaries({
       commands: { run: async () => "2.1.337 (Claude Code)" },
       resolveExecutable: async () => "/p/claude",
@@ -598,7 +614,7 @@ describe("vigia: peças", () => {
       listDirectory: async () => [
         "anthropic.claude-code-2.1.337-darwin-arm64",
         "anthropic.claude-code-2.1.40-darwin-arm64",
-        "lixo",
+        "junk",
       ],
       resolvePath: async (file) => file,
     });

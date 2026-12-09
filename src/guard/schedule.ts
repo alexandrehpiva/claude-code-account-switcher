@@ -11,12 +11,12 @@ export interface GuardPlistInput {
   readonly logFile: string;
   readonly pathDirs: readonly string[];
   readonly extraEnv: Readonly<Record<string, string>>;
-  /** Binário do `claude` do PATH (resolvido) e pasta das extensões do VS Code: mudou, roda. */
+  /** Resolved `claude` binary on the PATH and the VS Code extensions folder: when one changes, it runs. */
   readonly watchPaths: readonly string[];
   readonly intervalSeconds: number;
 }
 
-/** Texto do `.plist` do vigia: WatchPaths + StartInterval + RunAtLoad. Só caminhos e números: nenhum segredo. */
+/** Text of the guard's `.plist`: WatchPaths + StartInterval + RunAtLoad. Only paths and numbers: no secrets. */
 export function buildGuardPlist(input: GuardPlistInput): string {
   const environment = { PATH: input.pathDirs.join(":"), ...input.extraEnv };
   const environmentXml = Object.entries(environment)
@@ -60,7 +60,7 @@ ${environmentXml}
 export interface GuardScheduleContext extends ScheduleContext {
   /** `~/.vscode/extensions`. */
   readonly extensionsDir: string;
-  /** Resolve link simbólico (o `claude` do PATH costuma ser um link para `versions/<v>`). */
+  /** Resolves a symbolic link (the `claude` on the PATH is usually a link to `versions/<v>`). */
   readonly resolvePath: (file: string) => Promise<string>;
 }
 
@@ -75,18 +75,21 @@ export async function installGuardSchedule(
 ): Promise<GuardScheduleResult> {
   const messages: string[] = [];
   if (!(await context.fileExists(context.mainScript))) {
-    return { ok: false, messages: [`Não achei ${context.mainScript}; rode "pnpm build" antes de agendar.`] };
+    return {
+      ok: false,
+      messages: [`Could not find ${context.mainScript}; run "pnpm build" before scheduling.`],
+    };
   }
   const watchPaths: string[] = [];
   const pathDirs: string[] = [];
   const claudeOnPath = await context.resolveExecutable(options.claudeProgram);
   if (claudeOnPath === null) {
     messages.push(
-      `Aviso: não achei "${options.claudeProgram}" no PATH; o vigia só vigiaria a pasta das extensões.`,
+      `Warning: could not find "${options.claudeProgram}" on the PATH; the guard would only watch the extensions folder.`,
     );
   } else {
     const resolved = await context.resolvePath(claudeOnPath).catch(() => claudeOnPath);
-    // A pasta das versões muda quando uma versão nova é instalada; o binário antigo em si não muda.
+    // The versions folder changes when a new version is installed; the old binary itself does not change.
     watchPaths.push(...new Set([dirname(resolved), resolved, claudeOnPath]));
     pathDirs.push(dirname(claudeOnPath));
   }
@@ -94,7 +97,9 @@ export async function installGuardSchedule(
   if (options.notifyProgram !== null) {
     const notify = await context.resolveExecutable(options.notifyProgram);
     if (notify === null) {
-      messages.push(`Aviso: não achei "${options.notifyProgram}" no PATH; o vigia precisa dele para avisar.`);
+      messages.push(
+        `Warning: could not find "${options.notifyProgram}" on the PATH; the guard needs it to send notifications.`,
+      );
     } else {
       pathDirs.push(dirname(notify));
     }
@@ -123,12 +128,12 @@ export async function installGuardSchedule(
       ok: false,
       messages: [
         ...messages,
-        `Gravei ${context.plistFile}, mas o launchctl recusou carregar. Tente: launchctl bootstrap ${domain} ${context.plistFile}`,
+        `Wrote ${context.plistFile}, but launchctl refused to load it. Try: launchctl bootstrap ${domain} ${context.plistFile}`,
       ],
     };
   }
   messages.push(
-    `Vigia agendado: roda "guard check" ao entrar no Mac, a cada ${GUARD_INTERVAL_SECONDS} s e quando mudar ${watchPaths.join(" ou ")}. Log em ${context.logFile}.`,
+    `Guard scheduled: runs "guard check" at login, every ${GUARD_INTERVAL_SECONDS} s and when ${watchPaths.join(" or ")} changes. Log at ${context.logFile}.`,
   );
   return { ok: true, messages };
 }
@@ -141,13 +146,13 @@ export async function uninstallGuardSchedule(context: GuardScheduleContext): Pro
     await context.commands.run("launchctl", ["bootout", `${domain}/${GUARD_LAUNCH_AGENT_LABEL}`]);
   } catch {
     unloaded = false;
-    messages.push("O launchctl não tinha o vigia carregado (ou recusou descarregar).");
+    messages.push("launchctl did not have the guard loaded (or refused to unload it).");
   }
   const existed = await context.fileExists(context.plistFile);
   await rm(context.plistFile, { force: true });
   messages.push(
-    existed ? `Removi ${context.plistFile}.` : `Não havia ${context.plistFile}; nada a remover.`,
-    unloaded ? "Vigia descarregado." : `Confira com: launchctl print ${domain}/${GUARD_LAUNCH_AGENT_LABEL}`,
+    existed ? `Removed ${context.plistFile}.` : `${context.plistFile} did not exist; nothing to remove.`,
+    unloaded ? "Guard unloaded." : `Check with: launchctl print ${domain}/${GUARD_LAUNCH_AGENT_LABEL}`,
   );
   return { ok: true, messages };
 }

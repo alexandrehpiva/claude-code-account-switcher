@@ -13,13 +13,13 @@ import type { LabRunner } from "./lab-runner.js";
 import type { ScanResult } from "./mark-scanner.js";
 
 export const VersionStatus = {
-  /** Já tinha sido verificada com sucesso: saiu rápido, sem ler o binário nem rodar o laboratório. */
+  /** Already verified successfully: returned quickly, without reading the binary or running the lab. */
   VerifiedBefore: "verified-before",
-  /** Verificada agora (marcas e laboratório ok). */
+  /** Verified now (marks and lab ok). */
   Verified: "verified",
-  /** Falhou agora. */
+  /** Failed now. */
   Failed: "failed",
-  /** Já tinha falhado antes e continua instalada: não repete o laboratório sem `--force`. */
+  /** Failed before and is still installed: the lab is not repeated without `--force`. */
   FailedBefore: "failed-before",
 } as const;
 export type VersionStatus = (typeof VersionStatus)[keyof typeof VersionStatus];
@@ -35,7 +35,7 @@ export interface VersionReport {
 export interface CheckReport {
   readonly ok: boolean;
   readonly versions: readonly VersionReport[];
-  /** Versão que acabou de falhar e pausou a troca (a mais nova entre as que falharam agora). */
+  /** Version that just failed and paused the swap (the newest among those that failed now). */
   readonly newlyFailedVersion: string | null;
   readonly noticeSent: boolean | null;
 }
@@ -47,12 +47,12 @@ export interface CheckDeps {
   readonly scan: (file: string, marks: readonly StaticMark[]) => Promise<ScanResult>;
   readonly lab: LabRunner;
   readonly log: (line: string) => void;
-  /** true = o aviso de pausa promete a autocorreção. */
+  /** true = the pause notification promises self-heal. */
   readonly willHeal: boolean;
 }
 
 export interface CheckOptions {
-  /** Refaz todas as versões, inclusive as já verificadas. */
+  /** Redoes all versions, including the ones already verified. */
   readonly force?: boolean;
 }
 
@@ -68,11 +68,11 @@ async function verify(
   try {
     scan = await deps.scan(binary.path, STATIC_MARKS);
   } catch {
-    return { failure: CheckFailure.Unreadable, diagnostic: "não consegui ler o binário" };
+    return { failure: CheckFailure.Unreadable, diagnostic: "could not read the binary" };
   }
   if (scan.missing.length > 0) {
     const names = scan.missing.map((mark) => `${mark.id} (${mark.literal}): ${mark.reason}`).join("; ");
-    return { failure: CheckFailure.MarkMissing, diagnostic: cut(`marcas ausentes: ${names}`) };
+    return { failure: CheckFailure.MarkMissing, diagnostic: cut(`missing marks: ${names}`) };
   }
   const lab = await deps.lab.run(binary);
   if (!lab.ok) {
@@ -84,9 +84,9 @@ async function verify(
 }
 
 /**
- * Checagem do vigia, sem LLM. Versão já verificada com sucesso sai rápido. Versão nova: marcas literais nos bytes
- * do binário e, só se todas existirem, o laboratório com contas fictícias. Resultado em guard.json e events.jsonl;
- * falha pausa a troca automática e avisa uma vez por versão/motivo.
+ * Guard check, no LLM. A version already verified successfully returns quickly. A new version: literal marks in the
+ * binary's bytes and, only if all of them exist, the lab with fictional accounts. Result goes to guard.json and
+ * events.jsonl; a failure pauses auto-swap and notifies once per version/reason.
  */
 export async function runGuardCheck(deps: CheckDeps, options: CheckOptions = {}): Promise<CheckReport> {
   const { service, clock } = deps;
@@ -107,7 +107,7 @@ export async function runGuardCheck(deps: CheckDeps, options: CheckOptions = {})
       });
       continue;
     }
-    deps.log(`vigia: verificando o Claude Code ${binary.version} (${binary.source})...`);
+    deps.log(`guard: checking Claude Code ${binary.version} (${binary.source})...`);
     const result = await verify(binary, deps);
     verified[binary.version] = {
       at: clock.now().toISOString(),
@@ -142,7 +142,7 @@ export async function runGuardCheck(deps: CheckDeps, options: CheckOptions = {})
     action: ok ? "ok" : "failed",
     reason: worst?.failure ?? null,
     claudeVersion: worst?.version ?? binaries.at(-1)?.version ?? null,
-    message: `vigia: ${reports.map((report) => `${report.version}=${report.status}`).join(", ") || "nenhum binário do Claude Code encontrado"}`,
+    message: `guard: ${reports.map((report) => `${report.version}=${report.status}`).join(", ") || "no Claude Code binary found"}`,
   });
 
   let noticeSent: boolean | null = null;
@@ -150,7 +150,7 @@ export async function runGuardCheck(deps: CheckDeps, options: CheckOptions = {})
     noticeSent = await service.pause({
       version: worst.version,
       reason: worst.failure,
-      detail: worst.diagnostic ?? "falha sem diagnóstico",
+      detail: worst.diagnostic ?? "failure without a diagnostic",
       willHeal: deps.willHeal,
     });
   }

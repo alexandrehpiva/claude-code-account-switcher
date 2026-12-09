@@ -3,28 +3,28 @@ import { PauseReason } from "./constants.js";
 function reasonText(reason: PauseReason): string {
   switch (reason) {
     case PauseReason.MarkMissing:
-      return "um detalhe interno de que a troca depende sumiu do programa";
+      return "an internal detail the swap depends on is gone from the program";
     case PauseReason.LabFailed:
-      return "o teste de laboratório da troca falhou com esse programa";
+      return "the swap lab test failed with this program";
     case PauseReason.Unreadable:
-      return "não consegui ler o programa para conferir";
+      return "I could not read the program to check it";
     case PauseReason.IncoherentSlot:
-      return "o slot ficou com credencial e identidade que não combinam";
+      return "the default slot ended up with a credential and an identity that do not match";
   }
 }
 
-/** Aviso curto de pausa (WhatsApp). Sem segredo: só versão e motivo em palavras. */
+/** Short pause notification. No secrets: only the version and the reason in words. */
 export function pauseText(version: string | null, reason: PauseReason, willHeal: boolean): string {
-  const subject = version === null ? "o Claude Code" : `o Claude Code ${version}`;
+  const subject = version === null ? "Claude Code" : `Claude Code ${version}`;
   const follow = willHeal
-    ? "Vou tentar corrigir sozinho e aviso quando terminar."
-    : "Para ver o motivo: cca guard status.";
+    ? "I will try to fix it on my own and let you know when it is done."
+    : "To see the reason: cca guard status.";
   if (reason === PauseReason.IncoherentSlot) {
-    return `Vigia do cca: a troca automática recusou trocar porque ${reasonText(reason)} (${subject}). Pausei a troca automática; as contas ficam como estão. ${follow}`;
+    return `cca guard: auto-swap refused to swap because ${reasonText(reason)} (${subject}). I paused auto-swap; accounts stay as they are. ${follow}`;
   }
-  return `Vigia do cca: ${subject} mudou e ${reasonText(reason)}. Pausei a troca automática; as contas ficam como estão. ${follow}`;
+  return `cca guard: ${subject} changed and ${reasonText(reason)}. I paused auto-swap; accounts stay as they are. ${follow}`;
 }
 
 export function pausedBySentinelText(version: string | null, reason: PauseReason): string {
-  return `pausado pelo vigia (${reason}${version === null ? "" : `, Claude Code ${version}`}): não troco até o vigia religar; veja: cca guard status`;
+  return `paused by the guard (${reason}${version === null ? "" : `, Claude Code ${version}`}): not swapping until the guard resumes; see: cca guard status`;
 }

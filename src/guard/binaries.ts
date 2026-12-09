@@ -4,7 +4,7 @@ import type { CommandRunner } from "../auto/command-runner.js";
 import { BinarySource, EXTENSION_BINARY_PARTS, EXTENSION_FOLDER_PREFIX } from "./constants.js";
 
 export interface ClaudeBinary {
-  /** Caminho já resolvido (sem link simbólico). */
+  /** Resolved path (no symbolic link). */
   readonly path: string;
   readonly version: string;
   readonly source: BinarySource;
@@ -12,31 +12,31 @@ export interface ClaudeBinary {
 
 export interface BinaryDiscoveryDeps {
   readonly commands: CommandRunner;
-  /** Acha um programa pelo nome no PATH; null = não achou. */
+  /** Finds a program by name on the PATH; null = not found. */
   readonly resolveExecutable: (name: string) => Promise<string | null>;
-  /** `~/.vscode/extensions` (injetável). */
+  /** `~/.vscode/extensions` (injectable). */
   readonly extensionsDir: string;
   readonly fileExists: (file: string) => Promise<boolean>;
-  /** Padrão: `readdir`. Pasta ausente = lista vazia. */
+  /** Default: `readdir`. Missing folder = empty list. */
   readonly listDirectory?: (directory: string) => Promise<readonly string[]>;
-  /** Padrão: `realpath`. */
+  /** Default: `realpath`. */
   readonly resolvePath?: (file: string) => Promise<string>;
 }
 
 const VERSION_CHARS = "0123456789.";
 
-/** Versão = texto de dígitos e pontos com ao menos um ponto. Saída estruturada do programa, não linguagem natural. */
+/** Version = text of digits and dots with at least one dot. Structured program output, not natural language. */
 export function isVersionToken(token: string): boolean {
   return token.includes(".") && [...token].every((character) => VERSION_CHARS.includes(character));
 }
 
-/** `claude --version` imprime `2.1.332 (Claude Code)`: a versão é a primeira palavra. */
+/** `claude --version` imprime `2.1.332 (Claude Code)`: the version is the first word. */
 export function parseClaudeVersionOutput(output: string): string | null {
   const first = output.trim().split(" ")[0] ?? "";
   return isVersionToken(first) ? first : null;
 }
 
-/** Pasta da extensão: `anthropic.claude-code-<versão>-<plataforma>`. */
+/** Extension folder: `anthropic.claude-code-<version>-<platform>`. */
 export function parseExtensionFolder(name: string): string | null {
   if (!name.startsWith(EXTENSION_FOLDER_PREFIX)) return null;
   const rest = name.slice(EXTENSION_FOLDER_PREFIX.length);
@@ -44,7 +44,7 @@ export function parseExtensionFolder(name: string): string | null {
   return isVersionToken(version) ? version : null;
 }
 
-/** Ordena versões numericamente (2.1.337 > 2.1.40). */
+/** Orders versions numerically (2.1.337 > 2.1.40). */
 export function compareVersions(a: string, b: string): number {
   const left = a.split(".").map(Number);
   const right = b.split(".").map(Number);
@@ -56,8 +56,8 @@ export function compareVersions(a: string, b: string): number {
 }
 
 /**
- * Descobre os binários do Claude Code: o `claude` do PATH (versão por `claude --version`, SEM rede e SEM LLM) e
- * os da extensão do VS Code (versão pelo nome da pasta). Duas fontes com a mesma versão contam uma vez (a do PATH).
+ * Discovers the Claude Code binaries: the `claude` on the PATH (version from `claude --version`, NO network and NO LLM)
+ * and the ones from the VS Code extension (version from the folder name). Two sources with the same version count once (the PATH one).
  */
 export async function discoverBinaries(deps: BinaryDiscoveryDeps): Promise<readonly ClaudeBinary[]> {
   const found: ClaudeBinary[] = [];
@@ -70,7 +70,7 @@ export async function discoverBinaries(deps: BinaryDiscoveryDeps): Promise<reado
         found.push({ path: await resolvePath(onPath), version, source: BinarySource.Path });
       }
     } catch {
-      // claude do PATH não respondeu: fica só a extensão
+      // the PATH claude did not answer: only the extension is left
     }
   }
   let folders: readonly string[] = [];

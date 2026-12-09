@@ -1,12 +1,12 @@
 /**
- * Laboratório 1: troca a quente do slot FICTÍCIO e leitura por `claude auth status` (processo novo a cada leitura).
+ * Lab 1: hot swap of the FICTIONAL slot, read back with `claude auth status` (a new process on every read).
  *
- * Uso: pnpm tsx docs/lab/swap/lab-auth-status.ts
- * Binário sob teste: variável CCA_LAB_CLAUDE_BIN (padrão: o `claude` do PATH). O vigia (`cca guard check`) usa isto.
+ * Usage: pnpm tsx docs/lab/swap/lab-auth-status.ts
+ * Binary under test: environment variable CCA_LAB_CLAUDE_BIN (default: `claude` on the PATH). The guard (`cca guard check`) uses it.
  *
- * Segurança: o `claude` roda com CLAUDE_CONFIG_DIR e HOME em pasta temporária criada aqui, credenciais fictícias
- * em `.credentials.json`, sem Keychain real e sem rede. Nada toca ~/.claude, ~/.claude.json, ~/.claude-accounts,
- * ~/.claude-accounts nem o Keychain. Só `claude auth status` (que não chama a API).
+ * Safety: `claude` runs with CLAUDE_CONFIG_DIR and HOME in a temporary folder created here, fictional credentials
+ * in `.credentials.json`, no real Keychain and no network. Nothing touches ~/.claude, ~/.claude.json,
+ * ~/.claude-accounts or the Keychain. Only `claude auth status` (which does not call the API).
  */
 import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -20,7 +20,7 @@ import { SLOT_SERVICE } from "../../../src/swap/constants.js";
 import { HotSwapper } from "../../../src/swap/swapper.js";
 import { DotCredentialsKeychain } from "./dot-credentials-keychain.js";
 
-const KEYCHAIN_ACCOUNT = "usuario-lab";
+const KEYCHAIN_ACCOUNT = "lab-user";
 
 interface LabAccount {
   readonly tag: string;
@@ -37,17 +37,17 @@ function labAccount(tag: string, plan: string, org: string): LabAccount {
     org,
     oauthAccount: {
       accountUuid: `0000aaaa-0000-4000-8000-${tag.padEnd(12, "0")}`,
-      emailAddress: `ficticio-${tag}@example.invalid`,
+      emailAddress: `fictional-${tag}@example.invalid`,
       organizationUuid: `0000bbbb-0000-4000-8000-${tag.padEnd(12, "0")}`,
       organizationName: org,
       organizationType: "claude_team",
-      displayName: `Ficticio ${tag}`,
+      displayName: `Fictional ${tag}`,
     },
     credential: (generation) =>
       JSON.stringify({
         claudeAiOauth: {
-          accessToken: `FICT-ACESSO-${tag}-${generation}`,
-          refreshToken: `FICT-RENOVACAO-${tag}-${generation}`,
+          accessToken: `FICT-ACCESS-${tag}-${generation}`,
+          refreshToken: `FICT-REFRESH-${tag}-${generation}`,
           expiresAt: 4102444800000,
           scopes: ["user:inference"],
           subscriptionType: plan,
@@ -126,22 +126,22 @@ async function main(): Promise<void> {
       slotClaudeJson: join(configDir, ".claude.json"),
       recentWriteWindowMs: 0,
     });
-    const a = labAccount("a", "pro", "Org Ficticia A");
-    const b = labAccount("b", "max", "Org Ficticia B");
+    const a = labAccount("a", "pro", "Fictional Org A");
+    const b = labAccount("b", "max", "Fictional Org B");
 
-    // Slot com a conta A; resto do .claude.json com chaves próprias do CLI (caches) para provar que sobrevivem.
+    // Slot with account A; the rest of .claude.json holds the CLI's own keys (caches) to prove they survive.
     await writeFile(join(configDir, ".credentials.json"), a.credential(1), { mode: 0o600 });
     await writeFile(
       join(configDir, ".claude.json"),
       `${JSON.stringify({ oauthAccount: a.oauthAccount, numStartups: 7, cachedFeatureFlags: { x: true } }, null, 2)}\n`,
     );
     await swapper.vault.import("a", { kind: "slot" }, null);
-    // B: pasta de origem separada com credencial fictícia.
-    const folderB = join(root, "pasta-b");
+    // B: separate source folder with a fictional credential.
+    const folderB = join(root, "folder-b");
     await mkdir(folderB, { recursive: true });
     await writeFile(join(folderB, ".credentials.json"), b.credential(1));
     await writeFile(join(folderB, ".claude.json"), JSON.stringify({ oauthAccount: b.oauthAccount }));
-    // Laboratório: a pasta fictícia some no fim, então um dono compartilhado é aceito de propósito.
+    // Lab: the fictional folder disappears at the end, so a shared owner is accepted on purpose.
     await swapper.vault.import("b", { kind: "folder", path: folderB }, null, { allowSharedOwner: true });
 
     const summarize = (status: Record<string, unknown>): string =>
@@ -155,7 +155,7 @@ async function main(): Promise<void> {
         stderr: status.stderr,
       });
 
-    console.log("antes (esperado conta A, plano pro):", summarize(await authStatus(env)));
+    console.log("before (expected account A, plan pro):", summarize(await authStatus(env)));
     let allCoherent = true;
     for (let round = 1; round <= 5; round += 1) {
       for (const target of [b, a]) {
@@ -167,11 +167,11 @@ async function main(): Promise<void> {
           status.orgName === target.org &&
           status.subscriptionType === target.plan;
         allCoherent = allCoherent && coherent;
-        console.log(`rodada ${round} -> ${target.tag}: ${report.outcome}; coerente=${coherent}`);
+        console.log(`round ${round} -> ${target.tag}: ${report.outcome}; coherent=${coherent}`);
       }
     }
-    console.log("depois das 10 trocas (esperado conta A):", summarize(await authStatus(env)));
-    console.log(`TODAS COERENTES: ${allCoherent}`);
+    console.log("after the 10 swaps (expected account A):", summarize(await authStatus(env)));
+    console.log(`ALL COHERENT: ${allCoherent}`);
     process.exitCode = allCoherent ? 0 : 1;
   } finally {
     await rm(root, { recursive: true, force: true });

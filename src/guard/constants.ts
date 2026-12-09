@@ -1,79 +1,80 @@
-/** Marca literal de programa procurada nos bytes do binário do Claude Code, com o motivo de a troca depender dela. */
+/** Literal program mark searched for in the bytes of the Claude Code binary, with the reason the swap depends on it. */
 export interface StaticMark {
-  /** Identificador estável (inglês) para eventos e relatórios. */
+  /** Stable identifier for events and reports. */
   readonly id: string;
-  /** Texto exato procurado nos bytes. Nunca linguagem natural interpretada: é o literal que o programa carrega. */
+  /** Exact text searched for in the bytes. Never interpreted natural language: it is the literal the program carries. */
   readonly literal: string;
-  /** Por que a troca depende disto (português; vai para o aviso e para o prompt da autocorreção). */
+  /** Why the swap depends on this (goes into the notification and the self-heal prompt). */
   readonly reason: string;
 }
 
 /**
- * Marcas fixadas em 08/12/2026 depois de conferir cada uma nos bytes do `claude` 2.1.332 (PATH) e do 2.1.339.
+ * Marks verified against the bytes of the `claude` binary (checked on versions 2.1.332 and 2.1.339).
  *
- * Retiradas: `Claude Code-credentials` e o sufixo `"-credentials"`. O Claude Code monta o nome do item em tempo de
- * execução (`Claude Code` + sufixo + hash da pasta) e, a partir do 2.1.339, o sufixo deixou de existir como literal
- * (o texto fica fundido na cauda de outras strings). Quem confere o nome agora é o laboratório `lab-keychain-name`,
- * que roda o binário e vê o nome que ele realmente consulta (provado igual no 2.1.332 e no 2.1.339).
+ * Not included: `Claude Code-credentials` and the `"-credentials"` suffix. Claude Code builds the item name at
+ * runtime (`Claude Code` + suffix + folder hash) and, from 2.1.339 on, the suffix no longer exists as a literal
+ * (the text is merged into the tail of other strings). The name is now checked by the `lab-keychain-name` lab,
+ * which runs the binary and sees the name it actually queries (shown to be the same on 2.1.332 and 2.1.339).
  */
 export const STATIC_MARKS: readonly StaticMark[] = [
   {
     id: "find-generic-password",
     literal: "find-generic-password",
-    reason: "o Claude Code lê a credencial pelo comando security find-generic-password",
+    reason: "Claude Code reads the credential with the security find-generic-password command",
   },
   {
     id: "add-generic-password",
     literal: 'add-generic-password -U -a "',
-    reason: "o Claude Code grava a credencial por security -i com este comando; o cca grava no mesmo formato",
+    reason:
+      "Claude Code writes the credential through security -i with this command; cca writes in the same format",
   },
   {
     id: "argv-overflow-message",
     literal: "exceed the security -i stdin limit; using argv",
-    reason: "caminho de transbordo: credencial grande vai por argv em vez de stdin",
+    reason: "overflow path: a large credential goes through argv instead of stdin",
   },
   {
     id: "storage-write-lock",
     literal: ".storage-write",
-    reason: "trava de escrita do armazenamento seguro; a troca precisa não pisar nela",
+    reason: "write lock of the secure storage; the swap must not step on it",
   },
   {
     id: "oauth-refresh-lock",
     literal: ".oauth_refresh.lock",
-    reason: "trava da renovação do token; a troca recusa escrever durante uma renovação",
+    reason: "token refresh lock; the swap refuses to write during a refresh",
   },
   {
     id: "oauth-account-key",
     literal: "oauthAccount",
-    reason: "chave do .claude.json com a identidade da conta; a troca regrava só essa chave",
+    reason: "key of .claude.json holding the account identity; the swap rewrites only this key",
   },
   {
     id: "config-dir-env",
     literal: "CLAUDE_CONFIG_DIR",
-    reason: "variável que separa a pasta de cada conta (launcher e laboratórios)",
+    reason: "variable that separates each account's folder (launcher and labs)",
   },
   {
     id: "keychain-overflow",
     literal: "keychainOverflow",
-    reason: "marca do formato de transbordo do Keychain (partes -overflow-a/b) que o cca recusa mexer",
+    reason: "mark of the Keychain overflow format (-overflow-a/b parts) that cca refuses to touch",
   },
 ];
 
-/** Resultado da verificação de uma versão. */
+/** Outcome of checking a version. */
 export const CheckFailure = {
-  /** Alguma marca estática sumiu do binário. */
+  /** A static mark disappeared from the binary. */
   MarkMissing: "mark-missing",
-  /** O laboratório com o binário novo não fechou coerente. */
+  /** The lab run with the new binary did not come out coherent. */
   LabFailed: "lab-failed",
-  /** Não deu para ler o binário. */
+  /** The binary could not be read. */
   Unreadable: "unreadable",
 } as const;
 export type CheckFailure = (typeof CheckFailure)[keyof typeof CheckFailure];
 
-/** Motivo de uma pausa (as falhas do check, mais o que o ciclo da troca automática vê). */
+/** Reason for a pause (the check failures, plus what the auto-swap cycle sees). */
 export const PauseReason = {
   ...CheckFailure,
-  /** O slot tem credencial sem identidade (ou o contrário): o que o Claude Code grava não bate com o esperado. */
+  /** The slot has a credential without an identity (or the reverse): what Claude Code writes does not match what is expected. */
   IncoherentSlot: "incoherent-slot",
 } as const;
 export type PauseReason = (typeof PauseReason)[keyof typeof PauseReason];
@@ -96,10 +97,10 @@ export const EXTENSION_FOLDER_PREFIX = "anthropic.claude-code-";
 export const EXTENSION_BINARY_PARTS: readonly string[] = ["resources", "native-binary", "claude"];
 export const HEAL_BRANCH_PREFIX = "guard/fix-";
 export const MAX_DIAGNOSTIC_CHARS = 1500;
-/** Espera mínima entre duas consultas por conta com folga para a autocorreção (a consulta mede o uso ao vivo). */
+/** Minimum wait between two lookups for an account with headroom for self-heal (the lookup measures live usage). */
 export const HEAL_RETRY_INTERVAL_MS = 60 * 60_000;
 
-/** Ferramentas da sessão de autocorreção: o mínimo para ler, editar e rodar git/pnpm/node. Sem WebFetch, sem Agent. */
+/** Tools of the self-heal session: the minimum to read, edit and run git/pnpm/node. No WebFetch, no Agent. */
 export const HEAL_ALLOWED_TOOLS: readonly string[] = [
   "Read",
   "Edit",
@@ -113,5 +114,5 @@ export const HEAL_ALLOWED_TOOLS: readonly string[] = [
   "Bash(ls:*)",
 ];
 
-/** Negadas explicitamente na sessão de autocorreção (nunca faz push nem publica). */
+/** Explicitly denied in the self-heal session (it never pushes or publishes). */
 export const HEAL_DENIED_TOOLS: readonly string[] = ["Bash(git push:*)", "Bash(pnpm publish:*)"];

@@ -30,40 +30,40 @@ import { createSwapRuntime, type SwapCliDeps } from "./swap-commands.js";
 const JSON_INDENT = 2;
 
 const NO_CHOOSER_MESSAGE =
-  "A escolha automática de conta não está ligada; a autocorreção não consegue checar contas com folga.";
+  "Automatic account choice is not enabled; self-heal cannot check for accounts with headroom.";
 
 export interface GuardCliDeps extends SwapCliDeps {
-  /** Programas externos (`claude --version`, `git`, `launchctl`, aviso). Padrão: os reais; testes injetam um fake. */
+  /** External programs (`claude --version`, `git`, `launchctl`, notification). Default: the real ones; tests inject a fake. */
   readonly commandRunner?: CommandRunner;
-  /** Só testes: troca o envio do aviso. Padrão: `notify.command` do auto.json. */
+  /** Tests only: replaces notification sending. Default: `notify.command` of auto.json. */
   readonly notifier?: Notifier;
   /** `~/.vscode/extensions`. */
   readonly extensionsDir?: string;
-  /** Acha `claude`/`wa` no PATH. Padrão: procura no PATH. */
+  /** Finds `claude` and the notify program on the PATH. Default: searches the PATH. */
   readonly resolveExecutable?: (name: string) => Promise<string | null>;
   readonly fileExists?: (file: string) => Promise<boolean>;
   readonly listDirectory?: (directory: string) => Promise<readonly string[]>;
   readonly resolvePath?: (file: string) => Promise<string>;
-  /** Só testes: troca a leitura dos bytes do binário. */
+  /** Tests only: replaces reading the binary's bytes. */
   readonly scan?: (file: string, marks: typeof STATIC_MARKS) => Promise<ScanResult>;
-  /** Só testes: troca o laboratório (contas fictícias + `claude` real). */
+  /** Tests only: replaces the lab (fictional accounts + real `claude`). */
   readonly lab?: LabRunner;
-  /** Só testes: troca a escolha de conta com folga da autocorreção. Padrão: a do `cca run --auto`. */
+  /** Tests only: replaces the choice of an account with headroom for self-heal. Default: the one from `cca run --auto`. */
   readonly chooser?: AccountChooser;
-  /** Só testes: troca o lançamento em segundo plano da autocorreção. */
+  /** Tests only: replaces the background launch of self-heal. */
   readonly launcher?: DetachedLauncher;
-  /** Repositório do cca. Padrão: o que contém este arquivo (dist/ ou src/). */
+  /** The cca repository. Default: the one containing this file (dist/ or src/). */
   readonly repoRoot?: string;
-  /** Pasta do worktree da autocorreção. Padrão: `<repo>/../claude-accounts-wt`. */
+  /** Folder of the self-heal worktree. Default: `<repo>/../claude-accounts-wt`. */
   readonly worktreeRoot?: string;
   readonly mainScript?: string;
   readonly nodePath?: string;
   readonly uid?: number;
-  /** Caminho do `.plist` do vigia. */
+  /** Path of the guard's `.plist`. */
   readonly launchAgentFile?: string;
 }
 
-/** `cca guard`: vigia que checa o Claude Code novo sem LLM, pausa a troca se algo quebrou e tenta se corrigir. */
+/** `cca guard`: checks new Claude Code versions without an LLM, pauses swapping if something broke and tries to fix itself. */
 export function registerGuardCommands(program: Command, deps: GuardCliDeps = {}): void {
   const runtime = createSwapRuntime(deps);
   const { io, setExitCode } = runtime;
@@ -107,17 +107,17 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
   const guard = program
     .command("guard")
     .description(
-      "Vigia do Claude Code: confere versão nova sem LLM, pausa a troca se algo quebrou, tenta se corrigir.",
+      "Claude Code guard: checks new versions without an LLM, pauses swapping if something broke, tries to fix itself.",
     );
 
   guard
     .command("check")
     .description(
-      "Confere os binários do Claude Code (PATH e extensão do VS Code), sem LLM. Versão já verificada sai rápido.",
+      "Checks the Claude Code binaries (PATH and VS Code extension), without an LLM. An already verified version returns quickly.",
     )
-    .option("--force", "refaz a verificação de todas as versões, inclusive as já verificadas")
-    .option("--no-heal", "não dispara a autocorreção depois de pausar")
-    .option("--json", "saída estável em JSON")
+    .option("--force", "redo the check of all versions, including the ones already verified")
+    .option("--no-heal", "do not start self-heal after pausing")
+    .option("--json", "stable JSON output")
     .action(async (options: { force?: boolean; heal: boolean; json?: boolean }) => {
       try {
         const { guard: guardService, paths } = await service();
@@ -181,21 +181,19 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
         }
         setExitCode(report.ok ? 0 : 1);
       } catch (error) {
-        io.err(
-          error instanceof UserFacingError ? error.message : "o vigia não conseguiu terminar a checagem",
-        );
+        io.err(error instanceof UserFacingError ? error.message : "the guard could not finish the check");
         setExitCode(1);
       }
     });
 
   function printReport(report: CheckReport, healMessage: string | null): void {
-    if (report.versions.length === 0) io.out("Nenhum binário do Claude Code encontrado; nada a conferir.");
+    if (report.versions.length === 0) io.out("No Claude Code binary found; nothing to check.");
     for (const item of report.versions) {
       const label: Record<string, string> = {
-        [VersionStatus.VerifiedBefore]: "já verificada antes",
-        [VersionStatus.Verified]: "verificada agora: ok",
-        [VersionStatus.Failed]: `FALHOU agora (${item.failure ?? "?"})`,
-        [VersionStatus.FailedBefore]: `já tinha falhado (${item.failure ?? "?"}); use --force para refazer`,
+        [VersionStatus.VerifiedBefore]: "verified before",
+        [VersionStatus.Verified]: "verified now: ok",
+        [VersionStatus.Failed]: `FAILED now (${item.failure ?? "?"})`,
+        [VersionStatus.FailedBefore]: `failed before (${item.failure ?? "?"}); use --force to redo`,
       };
       io.out(`Claude Code ${item.version} (${item.source}): ${label[item.status] ?? item.status}`);
       if (item.status === VersionStatus.Failed && item.diagnostic !== null) io.out(`  ${item.diagnostic}`);
@@ -205,8 +203,8 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
 
   guard
     .command("status")
-    .description("Mostra versões verificadas, se a troca está pausada e por quê.")
-    .option("--json", "saída estável em JSON")
+    .description("Shows the verified versions, whether swapping is paused and why.")
+    .option("--json", "stable JSON output")
     .action(async (options: { json?: boolean }) => {
       const { guard: guardService } = await service();
       const state = await guardService.store.load();
@@ -216,24 +214,24 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
       }
       io.out(
         state.paused === null
-          ? "Troca automática: LIVRE (o vigia não pausou)."
-          : `Troca automática: PAUSADA pelo vigia desde ${state.paused.at} (${state.paused.reason}${state.paused.version === null ? "" : `, Claude Code ${state.paused.version}`}).`,
+          ? "Auto-swap: FREE (the guard has not paused it)."
+          : `Auto-swap: PAUSED by the guard since ${state.paused.at} (${state.paused.reason}${state.paused.version === null ? "" : `, Claude Code ${state.paused.version}`}).`,
       );
       if (state.paused !== null) io.out(`  ${state.paused.detail}`);
       io.out(
         state.lastCheck === null
-          ? "Último check: nunca rodou."
-          : `Último check: ${state.lastCheck.at}, ${state.lastCheck.ok ? "passou" : "NÃO passou"} (${state.lastCheck.versions.join(", ") || "sem binários"}).`,
+          ? "Last check: never ran."
+          : `Last check: ${state.lastCheck.at}, ${state.lastCheck.ok ? "passed" : "did NOT pass"} (${state.lastCheck.versions.join(", ") || "no binaries"}).`,
       );
       for (const [version, entry] of Object.entries(state.verified)) {
-        io.out(`  ${version}: ${entry.ok ? "ok" : `falhou (${entry.failure ?? "?"})`} em ${entry.at}`);
+        io.out(`  ${version}: ${entry.ok ? "ok" : `failed (${entry.failure ?? "?"})`} at ${entry.at}`);
       }
-      if (state.healed.length > 0) io.out(`Autocorreção já tentada para: ${state.healed.join(", ")}.`);
+      if (state.healed.length > 0) io.out(`Self-heal already attempted for: ${state.healed.join(", ")}.`);
     });
 
   guard
     .command("resume")
-    .description("Religa a troca automática pausada, só se o último check passou.")
+    .description("Resumes paused auto-swap, only if the last check passed.")
     .action(async () => {
       const { guard: guardService } = await service();
       const result = await guardService.resume();
@@ -243,7 +241,7 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
 
   guard
     .command("heal")
-    .description("Dispara em segundo plano a sessão de autocorreção (só pausado, uma vez por versão).")
+    .description("Starts the self-heal session in the background (only while paused, once per version).")
     .action(async () => {
       const { guard: guardService, paths } = await service();
       const result = await healOnce({
@@ -265,8 +263,10 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
 
   guard
     .command("notify")
-    .description("Envia um aviso curto pelo notify.command do auto.json (usado pela sessão de autocorreção).")
-    .requiredOption("--text <texto>", "texto do aviso, em português, sem segredo")
+    .description(
+      "Sends a short notification through notify.command of auto.json (used by the self-heal session).",
+    )
+    .requiredOption("--text <text>", "notification text, in English, without secrets")
     .action(async (options: { text: string }) => {
       const { guard: guardService } = await service();
       const sent = await guardService.notify(options.text);
@@ -286,7 +286,7 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
       if (value !== undefined) extraEnv[key] = value;
     }
     const uid = deps.uid ?? process.getuid?.();
-    if (uid === undefined) throw new UserFacingError("não consegui descobrir o seu uid para o launchctl");
+    if (uid === undefined) throw new UserFacingError("could not determine your uid for launchctl");
     return {
       commands,
       plistFile: deps.launchAgentFile ?? paths.guardLaunchAgentFile,
@@ -305,7 +305,7 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
   guard
     .command("install-schedule")
     .description(
-      "Agenda o vigia no launchd: ao entrar no Mac, de hora em hora e quando o binário do claude ou a pasta de extensões do VS Code mudar.",
+      "Schedules the guard in launchd: at login, every hour and when the claude binary or the VS Code extensions folder changes.",
     )
     .action(async () => {
       try {
@@ -318,20 +318,20 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
         for (const message of result.messages) (result.ok ? io.out : io.err)(message);
         setExitCode(result.ok ? 0 : 1);
       } catch (error) {
-        io.err(error instanceof UserFacingError ? error.message : "não consegui agendar o vigia");
+        io.err(error instanceof UserFacingError ? error.message : "could not schedule the guard");
         setExitCode(1);
       }
     });
 
   guard
     .command("uninstall-schedule")
-    .description("Descarrega e remove o agendamento do vigia.")
+    .description("Unloads and removes the guard schedule.")
     .action(async () => {
       try {
         const result = await uninstallGuardSchedule(await scheduleContext());
         for (const message of result.messages) io.out(message);
       } catch (error) {
-        io.err(error instanceof UserFacingError ? error.message : "não consegui desagendar o vigia");
+        io.err(error instanceof UserFacingError ? error.message : "could not unschedule the guard");
         setExitCode(1);
       }
     });

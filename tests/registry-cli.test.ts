@@ -21,14 +21,14 @@ class FakeRunner implements ProcessRunner {
   constructor(private readonly output: string | null) {}
   async run(request: ProcessRequest): Promise<string> {
     this.requests.push(request);
-    if (this.output === null) throw new Error(`falha com ${PLANTED_VALUES[3]} no texto`);
+    if (this.output === null) throw new Error(`failure with ${PLANTED_VALUES[3]} in the text`);
     return this.output;
   }
 }
 
 const USAGE_OUTPUT = [
-  "Current session: 40% used · resets Dec 7 at 6:00pm (America/Sao_Paulo)",
-  "Current week (all models): 20% used · resets Dec 12 at 9:30am (America/Sao_Paulo)",
+  "Current session: 40% used · resets Dec 7 at 6:00pm (UTC)",
+  "Current week (all models): 20% used · resets Dec 12 at 9:30am (UTC)",
 ].join("\n");
 
 async function allFiles(dir: string): Promise<string[]> {
@@ -36,7 +36,7 @@ async function allFiles(dir: string): Promise<string[]> {
   return entries.filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name));
 }
 
-describe("cli: comandos de registro, medidor e política", () => {
+describe("cli: registry, meter and policy commands", () => {
   let box: Sandbox;
   let clock: FakeClock;
   let output: string[];
@@ -48,10 +48,10 @@ describe("cli: comandos de registro, medidor e política", () => {
     output = [];
     errors = [];
     await writeClaudeJson(box.folder("claude-1"), OAUTH_A);
-    await writeClaudeJson(box.folder("claude-3"), OAUTH_A); // mesma conta real da claude-1
+    await writeClaudeJson(box.folder("claude-3"), OAUTH_A); // same real account as claude-1
     await writeClaudeJson(box.folder("claude-2"), OAUTH_B);
     await writeClaudeJson(box.folder("claude-4"), OAUTH_C);
-    await writeClaudeJson(box.folder("sem-login"), null);
+    await writeClaudeJson(box.folder("no-login"), null);
   });
   afterEach(async () => {
     await box.cleanup();
@@ -70,7 +70,7 @@ describe("cli: comandos de registro, medidor e política", () => {
       runner,
       write: (text) => output.push(text),
       claudeCommand: "claude",
-      timeZone: "America/Sao_Paulo",
+      timeZone: "UTC",
       limitGuardDir: join(box.userHome, ".claude", "limit-guard"),
     });
     try {
@@ -90,27 +90,27 @@ describe("cli: comandos de registro, medidor e política", () => {
     box.folder("claude-2"),
     box.folder("claude-3"),
     box.folder("claude-4"),
-    box.folder("sem-login"),
+    box.folder("no-login"),
   ];
   const text = () => output.join("\n");
 
-  it("dado pasta sem login, quando roda discover sem --save, então mostra 'sem login' e não grava nada", async () => {
+  it("given a folder with no login, when discover runs without --save, then it shows 'not logged in' and saves nothing", async () => {
     // When
-    const code = await run(["discover", "--folder", box.folder("sem-login")]);
+    const code = await run(["discover", "--folder", box.folder("no-login")]);
 
     // Then
     expect(code).toBe(0);
-    expect(text()).toContain("sem login");
+    expect(text()).toContain("not logged in");
     expect(await allFiles(box.home)).toEqual([]);
   });
 
-  it("dado quatro pastas e duas da mesma conta, quando roda discover --save, então registra 4 e avisa a duplicada", async () => {
+  it("given four folders and two of the same account, when discover --save runs, then it registers 4 and warns about the duplicate", async () => {
     // When
     const code = await run([...discoverArgs(), "--save"]);
 
     // Then
     expect(code).toBe(0);
-    expect(text()).toContain("Atenção: há pastas com a mesma conta real");
+    expect(text()).toContain("Warning: some folders hold the same real account");
     const registry = JSON.parse(await readFile(box.paths.registryFile, "utf8"));
     expect(registry.accounts.map((account: { id: string }) => account.id)).toEqual([
       "claude-1",
@@ -121,7 +121,7 @@ describe("cli: comandos de registro, medidor e política", () => {
     expect(registry.duplicateGroups[0].accountIds).toEqual(["claude-1", "claude-3"]);
   });
 
-  it("dado registro, quando roda status --live, então agrupa duplicadas, mede uma vez por conta real e mostra folga", async () => {
+  it("given a registry, when status --live runs, then it groups duplicates, measures once per real account and shows headroom", async () => {
     // Given
     await run([...discoverArgs(), "--save"]);
     output.length = 0;
@@ -132,13 +132,13 @@ describe("cli: comandos de registro, medidor e política", () => {
 
     // Then
     expect(code).toBe(0);
-    expect(runner.requests).toHaveLength(3); // claude-1 e claude-3 são a mesma conta real
-    expect(text()).toContain("Contas do Claude Code: 4 (3 contas reais)");
-    expect(text()).toContain("Folga de 60%");
-    expect(text()).toContain("claude-1, claude-3 são a mesma conta real");
+    expect(runner.requests).toHaveLength(3); // claude-1 and claude-3 are the same real account
+    expect(text()).toContain("Claude Code accounts: 4 (3 real accounts)");
+    expect(text()).toContain("Headroom: 60%");
+    expect(text()).toContain("claude-1, claude-3 are the same real account");
   });
 
-  it("dado status sem --live, quando não há cache nem arquivo, então nunca roda o claude e diz como medir", async () => {
+  it("given status without --live, when there is no cache or file, then it never runs claude and says how to measure", async () => {
     // Given
     await run([...discoverArgs(), "--save"]);
     output.length = 0;
@@ -150,11 +150,11 @@ describe("cli: comandos de registro, medidor e política", () => {
     // Then
     expect(code).toBe(0);
     expect(runner.requests).toHaveLength(0);
-    expect(text()).toContain("Uso não medido agora.");
+    expect(text()).toContain("Usage not measured right now.");
     expect(text()).toContain("cca status --live");
   });
 
-  it("dado fonte que falha, quando roda status --live, então o status sai com código 0 e marca não medido", async () => {
+  it("given a source that fails, when status --live runs, then status exits with code 0 and marks not measured", async () => {
     // Given
     await run([...discoverArgs(), "--save"]);
     output.length = 0;
@@ -169,7 +169,7 @@ describe("cli: comandos de registro, medidor e política", () => {
     expect(report.accounts.every((account: { state: string }) => account.state === "unmeasured")).toBe(true);
   });
 
-  it("dado usos medidos, quando roda choose, então escolhe a de maior folga e explica as exclusões", async () => {
+  it("given measured usage, when choose runs, then it picks the one with the most headroom and explains the exclusions", async () => {
     // Given
     await run([...discoverArgs(), "--save"]);
     await mkdir(join(box.home, "meter-input"), { recursive: true });
@@ -194,11 +194,11 @@ describe("cli: comandos de registro, medidor e política", () => {
     const excluded = Object.fromEntries(
       choice.excluded.map((entry: { accountId: string; reason: string }) => [entry.accountId, entry.reason]),
     );
-    expect(excluded["claude-4"]).toContain("Não pode");
-    expect(excluded["claude-3"]).toContain("mesma conta real");
+    expect(excluded["claude-4"]).toContain("Not allowed");
+    expect(excluded["claude-3"]).toContain("same real account");
   });
 
-  it("dado reserva, quando segundo plano escolhe, então pula a reservada; depois de liberar, volta", async () => {
+  it("given a reservation, when background choice runs, then it skips the reserved account; after releasing, it comes back", async () => {
     // Given
     await run([...discoverArgs(), "--save"]);
     await mkdir(join(box.home, "meter-input"), { recursive: true });
@@ -228,19 +228,19 @@ describe("cli: comandos de registro, medidor e política", () => {
     expect(after.accountId).toBe("claude-2");
   });
 
-  it("dado conta desconhecida, quando reserva, então erro em português e código 1", async () => {
+  it("given an unknown account, when it reserves, then an English error and exit code 1", async () => {
     // Given
     await run([...discoverArgs(), "--save"]);
 
     // When
-    const code = await run(["reserve", "nao-existe"]);
+    const code = await run(["reserve", "does-not-exist"]);
 
     // Then
     expect(code).toBe(1);
-    expect(errors.join("")).toContain('Não conheço a conta "nao-existe"');
+    expect(errors.join("")).toContain('Unknown account "does-not-exist"');
   });
 
-  it("dado política proposta, quando roda policy show e check, então diz que é proposta e decide por pasta", async () => {
+  it("given a proposed policy, when policy show and check run, then it says it is a proposal and decides per folder", async () => {
     // Given
     await run([...discoverArgs(), "--save"]);
     output.length = 0;
@@ -252,11 +252,11 @@ describe("cli: comandos de registro, medidor e política", () => {
     await run(["policy", "check", join(box.userHome, "work", "x"), "claude-4"]);
 
     // Then
-    expect(shown).toContain("PROPOSTA");
-    expect(text()).toContain("Não pode");
+    expect(shown).toContain("PROPOSED");
+    expect(text()).toContain("Not allowed");
   });
 
-  it("dado fixtures com UUID, e-mail completo e tokens plantados, quando roda todos os comandos, então nenhuma saída nem arquivo contém esses valores", async () => {
+  it("given fixtures with a UUID, a full email and planted tokens, when all commands run, then no output or file contains those values", async () => {
     // Given / When
     await run([...discoverArgs(), "--save"]);
     await run([...discoverArgs(), "--json"]);
@@ -266,7 +266,7 @@ describe("cli: comandos de registro, medidor e política", () => {
     await run(["status", "--live", "--json"]);
     await run(["choose", join(box.userHome, "work", "x")]);
     await run(["choose", join(box.userHome, "work", "x"), "--json"]);
-    await run(["reserve", "claude-1", "--reason", "teste"]);
+    await run(["reserve", "claude-1", "--reason", "test"]);
     await run(["policy", "show", "--json"]);
     await run(["status", "--live"], new FakeRunner(null));
 

@@ -16,7 +16,7 @@ const TAIL_LINES = 10;
 export interface LabStepResult {
   readonly script: string;
   readonly ok: boolean;
-  /** Fim da saída do laboratório (contas fictícias; nunca segredo), limitado. */
+  /** Tail of the lab output (fictional accounts; never a secret), bounded. */
   readonly tail: string;
 }
 
@@ -25,7 +25,7 @@ export interface LabResult {
   readonly steps: readonly LabStepResult[];
 }
 
-/** Porta do laboratório: roda os testes com contas fictícias contra um binário. Nos testes, um fake. */
+/** Lab port: runs the tests with fictional accounts against a binary. A fake in tests. */
 export interface LabRunner {
   run(binary: ClaudeBinary): Promise<LabResult>;
 }
@@ -44,12 +44,12 @@ export function tailOf(output: string): string {
 export interface ScriptLabRunnerConfig {
   readonly repoRoot: string;
   readonly nodePath: string;
-  /** Só o que o laboratório precisa; o binário sob teste entra por `CCA_LAB_CLAUDE_BIN`. */
+  /** Only what the lab needs; the binary under test comes in through `CCA_LAB_CLAUDE_BIN`. */
   readonly baseEnv: Readonly<Record<string, string | undefined>>;
   readonly timeoutMs?: number;
 }
 
-/** Roda `docs/lab/swap/*.ts` com o `tsx` do repositório. Os três em paralelo (pastas e portas próprias). */
+/** Runs `docs/lab/swap/*.ts` with the repository's `tsx`. All three in parallel (own folders and ports). */
 export class ScriptLabRunner implements LabRunner {
   constructor(private readonly config: ScriptLabRunnerConfig) {}
 
@@ -60,7 +60,7 @@ export class ScriptLabRunner implements LabRunner {
     } catch {
       return {
         ok: false,
-        steps: [{ script: "tsx", ok: false, tail: "tsx não encontrado; rode pnpm install no repositório" }],
+        steps: [{ script: "tsx", ok: false, tail: "tsx not found; run pnpm install in the repository" }],
       };
     }
     const steps = await Promise.all(
@@ -100,14 +100,14 @@ export class ScriptLabRunner implements LabRunner {
       };
       const timer = setTimeout(() => {
         child.kill("SIGKILL");
-        finish(false, "o laboratório demorou demais e foi interrompido");
+        finish(false, "the lab took too long and was interrupted");
       }, this.config.timeoutMs ?? LAB_TIMEOUT_MS);
       const collect = (chunk: Buffer): void => {
         output += chunk.toString("utf8");
       };
       child.stdout.on("data", collect);
       child.stderr.on("data", collect);
-      child.on("error", () => finish(false, "o laboratório não pôde ser executado"));
+      child.on("error", () => finish(false, "the lab could not be run"));
       child.on("close", (code) => finish(code === 0 && output.includes(verdict)));
     });
   }

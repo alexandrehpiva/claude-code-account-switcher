@@ -10,15 +10,15 @@ const MAX_PROBE_ATTEMPTS = 6;
 const ARGUMENT_SEPARATOR = "--cca-argv-end--";
 
 export interface KeychainNameProbeResult {
-  /** true = o binário consultou exatamente o nome do item que o cca grava para a pasta do laboratório. */
+  /** true = the binary queried exactly the item name that cca writes for the lab folder. */
   readonly ok: boolean;
-  /** Nome que o cca usaria (`Claude Code-credentials-<8 hex do SHA-256 da pasta>`). */
+  /** Name cca would use (`Claude Code-credentials-<8 hex of the folder's SHA-256>`). */
   readonly expected: string;
-  /** Nomes de serviço que o binário pediu ao `security`, na ordem. Só nomes de item, nunca segredo. */
+  /** Service names the binary asked `security` for, in order. Item names only, never a secret. */
   readonly observed: readonly string[];
 }
 
-/** Lê o registro do `security` de mentira (um argumento por linha, `--cca-argv-end--` entre chamadas). */
+/** Reads the log of the fake `security` (one argument per line, `--cca-argv-end--` between calls). */
 export function serviceNamesFromArgvLog(log: string): string[] {
   const names: string[] = [];
   let args: string[] = [];
@@ -36,10 +36,10 @@ export function serviceNamesFromArgvLog(log: string): string[] {
 }
 
 /**
- * O Claude Code monta o nome do item do Keychain em tempo de execução, então não dá para ler o nome nos bytes do
- * binário (no 2.1.339 o sufixo `-credentials` nem existe mais como literal). Aqui o binário roda de verdade, sem
- * login, com um `security` de mentira no PATH que só registra os argumentos e responde "item não existe". Nada toca
- * o Keychain real, a rede nem as pastas reais: HOME e CLAUDE_CONFIG_DIR são temporários.
+ * Claude Code builds the Keychain item name at runtime, so the name cannot be read from the binary's bytes
+ * (in 2.1.339 the `-credentials` suffix no longer even exists as a literal). Here the binary really runs, without
+ * a login, with a fake `security` on the PATH that only records the arguments and answers "item does not exist".
+ * Nothing touches the real Keychain, the network or the real folders: HOME and CLAUDE_CONFIG_DIR are temporary.
  */
 export async function probeKeychainServiceNames(
   binaryPath: string,
@@ -69,8 +69,8 @@ export async function probeKeychainServiceNames(
     };
     const expected = folderCredentialService(SLOT_SERVICE, configDir);
     let log = "";
-    // O Claude Code sai logo ao ver "não logado" e pode encerrar antes da segunda consulta ao Keychain (corrida
-    // observada no 2.1.339: às vezes só o nome legado, às vezes só o atual). Repete até ver o nome esperado.
+    // Claude Code exits right after seeing "not logged in" and may quit before the second Keychain lookup (a race
+    // observed in 2.1.339: sometimes only the legacy name, sometimes only the current one). Retry until the expected name shows up.
     for (let attempt = 0; attempt < MAX_PROBE_ATTEMPTS; attempt++) {
       await new Promise<void>((resolve) => {
         const child = spawn(binaryPath, ["-p", "hi"], { env, stdio: ["ignore", "ignore", "ignore"] });
@@ -84,7 +84,7 @@ export async function probeKeychainServiceNames(
       try {
         log = await readFile(logFile, "utf8");
       } catch {
-        // o binário nunca chamou o security nesta tentativa
+        // the binary never called security in this attempt
       }
       if (serviceNamesFromArgvLog(log).includes(expected)) break;
     }

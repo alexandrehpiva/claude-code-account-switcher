@@ -1,21 +1,21 @@
 /**
- * Contrato entre o vigia (`cca guard check`) e os dois laboratórios de `docs/lab/swap/`: o binário sob teste vem
- * por variável de ambiente e o veredito sai em uma linha fixa (marca de programa, não linguagem natural) mais o
- * código de saída. Os laboratórios usam contas fictícias e servidor local: nada de conta real nem de LLM.
+ * Contract between the guard (`cca guard check`) and the labs in `docs/lab/swap/`: the binary under test comes
+ * through an environment variable and the verdict is printed as one fixed line (a program marker, not natural
+ * language) plus the exit code. The labs use fictional accounts and a local server: no real account, no LLM.
  */
 
-/** Caminho do binário do `claude` que o laboratório deve executar. Ausente = o `claude` do PATH. */
+/** Path of the `claude` binary the lab must run. Absent = the `claude` on the PATH. */
 export const LAB_CLAUDE_BIN_ENV = "CCA_LAB_CLAUDE_BIN";
 
-/** Linha final do laboratório 1 (`claude auth status` coerente depois de cada troca). */
-export const LAB_AUTH_VERDICT_OK = "TODAS COERENTES: true";
+/** Final line of lab 1 (`claude auth status` coherent after each swap). */
+export const LAB_AUTH_VERDICT_OK = "ALL COHERENT: true";
 
-/** Linha final do laboratório 2 (processo vivo relê a credencial trocada). */
-export const LAB_LIVE_VERDICT_PREFIX = "TROCA VISTA PELO PROCESSO VIVO: ";
+/** Final line of lab 2 (a live process re-reads the swapped credential). */
+export const LAB_LIVE_VERDICT_PREFIX = "SWAP SEEN BY LIVE PROCESS: ";
 export const LAB_LIVE_VERDICT_OK = `${LAB_LIVE_VERDICT_PREFIX}true`;
 
-/** Linha final do laboratório 3 (o binário consulta o nome de item do Keychain que o cca grava). */
-export const LAB_KEYCHAIN_NAME_VERDICT_PREFIX = "NOME DO ITEM DO KEYCHAIN: ";
+/** Final line of lab 3 (the binary queries the Keychain item name that cca writes). */
+export const LAB_KEYCHAIN_NAME_VERDICT_PREFIX = "KEYCHAIN ITEM NAME: ";
 export const LAB_KEYCHAIN_NAME_VERDICT_OK = `${LAB_KEYCHAIN_NAME_VERDICT_PREFIX}true`;
 
 export function labClaudeBinary(env: Readonly<Record<string, string | undefined>>): string {
