@@ -236,7 +236,7 @@ describe("operational safety", () => {
     // Given
     const lab = await labAB();
     const guarded = lab.swapper({ recentWriteWindowMs: 10_000 });
-    lab.clock.advance(60_000);
+    lab.clock.set(new Date(Date.now() + 60_000)); // a clock at or after the real file times, as in production
     expect((await guarded.swap("b")).outcome).toBe(SwapOutcome.Committed);
     const now = lab.clock.now();
     await utimes(lab.slotJson, new Date(now.getTime() - 1_000), new Date(now.getTime() - 1_000));

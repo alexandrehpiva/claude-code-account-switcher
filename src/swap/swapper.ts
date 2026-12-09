@@ -26,6 +26,7 @@ import {
   decodeBackupEnvelope,
   encodeBackupEnvelope,
   looksLikeClaudeCredential,
+  refreshTokenOf,
   type VaultEnvelope,
 } from "./envelope.js";
 import {
@@ -844,6 +845,12 @@ export class HotSwapper {
       current === target?.credential ||
       !looksLikeClaudeCredential(current)
     ) {
+      return;
+    }
+    // The incoming account's own refresh token (a damaged copy of the credential written by cca) is not an
+    // outgoing token: only a refresh token that is not the incoming account's can belong to the outgoing one.
+    const incomingRefresh = target === undefined ? undefined : refreshTokenOf(target.credential);
+    if (incomingRefresh !== undefined && refreshTokenOf(current) === incomingRefresh) {
       return;
     }
     context.redactor.add(collectSecrets(current, undefined));

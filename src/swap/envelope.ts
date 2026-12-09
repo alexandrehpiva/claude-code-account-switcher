@@ -60,3 +60,17 @@ export function looksLikeClaudeCredential(credential: string): boolean {
     return false;
   }
 }
+
+/** The refresh token of a Claude Code credential, or undefined when the credential does not have the expected shape. */
+export function refreshTokenOf(credential: string): string | undefined {
+  try {
+    const parsed: unknown = JSON.parse(credential);
+    if (isRecord(parsed) && isRecord(parsed.claudeAiOauth)) {
+      const token = parsed.claudeAiOauth.refreshToken;
+      return typeof token === "string" ? token : undefined;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
