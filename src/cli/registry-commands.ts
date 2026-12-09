@@ -136,7 +136,7 @@ export function registerRegistryCommands(
     .addOption(
       new Option("--holder <holder>", "who is reserving")
         .choices(RESERVATION_HOLDERS)
-        .default(ReservationHolder.OwnerSession),
+        .default(ReservationHolder.User),
     )
     .option("--reason <reason>", "reason for the reservation", "")
     .option("--minutes <n>", "duration in minutes", String(DEFAULT_RESERVATION_MINUTES))

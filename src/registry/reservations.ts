@@ -5,16 +5,28 @@ import { UserFacingError } from "./user-error.js";
 
 /** Known holders of a reservation (see `Reservation.holder`). */
 export const ReservationHolder = {
-  OwnerSession: "owner-session",
-  Assistant: "assistant",
+  /** Your own interactive session. */
+  User: "user",
+  /** An automated agent turn. */
+  Agent: "agent",
   Launcher: "launcher",
 } as const;
 export type ReservationHolder = (typeof ReservationHolder)[keyof typeof ReservationHolder];
 export const RESERVATION_HOLDERS: readonly ReservationHolder[] = Object.values(ReservationHolder);
 
+/** Holder names stored by earlier versions, mapped to the current ones when a file is loaded. */
+const LEGACY_HOLDERS: Readonly<Record<string, string>> = {
+  "owner-session": ReservationHolder.User,
+  assistant: ReservationHolder.Agent,
+};
+
+export function normalizeHolder(holder: string): string {
+  return LEGACY_HOLDERS[holder] ?? holder;
+}
+
 const reservationSchema = z.strictObject({
   accountId: z.string().min(1),
-  holder: z.string().min(1),
+  holder: z.string().min(1).transform(normalizeHolder),
   reason: z.string(),
   expiresAt: z.iso.datetime({ offset: true }),
 });

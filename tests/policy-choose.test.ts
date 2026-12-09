@@ -124,7 +124,7 @@ describe("policy: account choice", () => {
     // Given
     const reservation: Reservation = {
       accountId: "a",
-      holder: "owner-session",
+      holder: "user",
       reason: "owner session",
       expiresAt: SOON,
     };
@@ -138,14 +138,14 @@ describe("policy: account choice", () => {
 
     // Then
     expect(choice.accountId).toBe("b");
-    expect(choice.excluded[0]?.reason).toContain("Reserved by owner-session");
+    expect(choice.excluded[0]?.reason).toContain("Reserved by user");
   });
 
   it("given a reservation by another holder, when it is urgent, then it uses the account but warns", () => {
     // Given
     const reservation: Reservation = {
       accountId: "a",
-      holder: "assistant",
+      holder: "agent",
       reason: "turn",
       expiresAt: SOON,
     };
@@ -160,12 +160,12 @@ describe("policy: account choice", () => {
 
     // Then
     expect(choice.accountId).toBe("a");
-    expect(choice.ranking[0]?.notes.join(" ")).toContain("Notice: reserved by assistant");
+    expect(choice.ranking[0]?.notes.join(" ")).toContain("Notice: reserved by agent");
   });
 
   it("given a reservation by the same holder or an expired one, when it chooses, then it does not count against", () => {
     // Given
-    const own: Reservation = { accountId: "a", holder: "assistant", reason: "", expiresAt: SOON };
+    const own: Reservation = { accountId: "a", holder: "agent", reason: "", expiresAt: SOON };
     const expired: Reservation = { accountId: "b", holder: "launcher", reason: "", expiresAt: PAST };
 
     // When
@@ -173,7 +173,7 @@ describe("policy: account choice", () => {
       accounts: [a, b],
       samples: [usage("a", 0), usage("b", 0)],
       reservations: [own, expired],
-      holder: "assistant",
+      holder: "agent",
     });
 
     // Then
@@ -184,7 +184,7 @@ describe("policy: account choice", () => {
   it("given a reservation on a duplicated account, when it chooses, then it applies to the other folder of the same real account", () => {
     // Given
     const twin = makeAccount({ id: "a-copy", accountHash: "aaaaaa" });
-    const reservation: Reservation = { accountId: "a", holder: "assistant", reason: "", expiresAt: SOON };
+    const reservation: Reservation = { accountId: "a", holder: "agent", reason: "", expiresAt: SOON };
 
     // When
     const choice = choose({

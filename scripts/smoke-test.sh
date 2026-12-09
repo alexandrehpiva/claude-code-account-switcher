@@ -248,8 +248,8 @@ check "status --json is valid JSON" node -e 'JSON.parse(require("fs").readFileSy
 cca policy init >"$OUT/policy-init.txt"
 cca policy show >"$OUT/policy-show.txt"
 cca choose "$H/project" >"$OUT/choose.txt"
-cca reserve work-b --holder assistant --reason smoke --minutes 5 >"$OUT/reserve.txt"
-cca release work-b --holder assistant >"$OUT/release.txt"
+cca reserve work-b --holder agent --reason smoke --minutes 5 >"$OUT/reserve.txt"
+cca release work-b --holder agent >"$OUT/release.txt"
 # Vault accounts have no config folder of their own: `env` explains how to use them instead of printing lines.
 cca env work-b >"$OUT/env.txt" 2>&1 || true
 check "env explains that a vault account is used through a swap" grep -q 'cca swap work-b' "$OUT/env.txt"
