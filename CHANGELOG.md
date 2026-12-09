@@ -4,11 +4,20 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-09
+
+This release answers an incident in which every account ran out of window in turn, the monitor looked at the clock only every five minutes while it waited, the open sessions that had stopped were never told about the new account, and nobody could say who had triggered a swap.
 
 ### Added
 
 - `cca limit-hit [--json] [--session <id>]`: for a client that got a limit error (for example an assistant running `claude -p`). Same cycle as `cca auto --apply --unattended --limit-hit`, a new `client` origin, and a stable one-line answer (`action`, `swapped`, `from`, `to`, `activeAccountId`, `firstReturnAt`) with exit codes 0, 1 and 2. `cca status --json` gains `slot.changedAt`.
+- While every account is blocked, the next check now lands just after the first account returns (its return time plus 5 seconds, kept within `checkMinSeconds` and `checkMaxSeconds`) instead of a fixed 300 seconds. A return further away is approached in steps of `checkMaxSeconds`, so the monitor never goes quiet and swaps on the first check after the restore.
+- A heartbeat for the schedule: every scheduled tick writes `lastTickAt`; a silence longer than the larger of 10 minutes and 3 times `checkMaxSeconds` produces an `auto.gap` event and a `gap:` line in `auto.log`. New `cca auto status` shows the last tick, the next check and the last measurement, and warns when the monitor is silent.
+- Decisions carry `rejected` (`accountId` and a stable `reason` such as `blocked-until <ISO>`, `not-measured`, `vault-obsolete`, `five-hour-window-above-threshold`, `projected-short-runway`), stored in the `auto.decision` event; the wait and no-lighter messages say why each account was passed over.
+- Runway under an unknown load: when the active account shows no rising load (stopped at the ceiling, blocked or idle), a destination is judged by its own burn profile, then the active account's profile, then a conservative floor (`unknownLoadPercentPerMinute`, default 1 point per minute, 0 turns it off) that applies while sessions are open. Messages and `cca auto simulate` name the source of the estimate instead of promising hours. `cca auto enable --unknown-load-pp-min`.
+- Every `auto.decision`, `auto.swap` and `auto.notify` event, every swap journal and every `auto.log` line records its `origin` (`scheduled`, `limit-hook`, `manual-auto`, `manual-swap`, `client`, `external`); `cca swap-log` shows it.
+- Waking stopped sessions: the `StopFailure` hook now records which sessions stopped (id, folder, the claude pid, the active account; never conversation content) through `cca wake record`. New `cca wake list | run | clear` and a `wake` block in `auto.json` (`mode` off, notify or resume, `prompt`, `maxSessions`) notify, or for sessions whose process is gone resume with `claude --resume`, after a committed swap or when the active account has headroom again. Sessions still open are only notified, because a second process on the same conversation would corrupt it. Each run writes a `wake.run` event; a failed wake never undoes a swap.
+- New simulate scenarios `incident-all-blocked-then-restore`, `candidate-ignored-before-block` and `pro-burst-after-swap`; scheduled timelines follow the check interval on launchd ticks.
 - Optional local router (`cca router install | status | start | stop | uninstall | serve`): an always-on loopback forwarder to Anthropic that passes requests and streamed responses through untouched, attributes a plan-limit `429` to the account that sent the request and records the decision in `router.log`, with install and uninstall of `ANTHROPIC_BASE_URL` in `settings.json` and a launchd agent. The guard reports its health without ever pausing swapping.
 
 - Smart swap exit plan: a usage projection (short, long and burst rates times a safety factor), an absolute ceiling (97%) and a near-reset rule, so an account leaves before it hits its limit instead of after.
@@ -22,6 +31,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- A parked account with no fresh reading (the usage command cannot reach it and its cache entry expired) is judged by its latest history reading, up to 6 hours old, instead of being ignored as "not measured": an account whose window has reset becomes a candidate on the first check after the reset, and a candidate with plenty of headroom is no longer skipped because its cache entry expired.
 - A swap no longer loops until the account reaches 100% when many Claude Code processes keep rewriting the default login: the previous 10 second recent-write refusal with four attempts could be refused every time.
 - `cca auto config` no longer claims the WhatsApp assistant was detected when it is not installed.
 
