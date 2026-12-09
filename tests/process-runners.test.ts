@@ -1,9 +1,13 @@
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandError, realCommandRunner } from "../src/auto/command-runner.js";
-import { nodeProcessRunner } from "../src/keychain/process-runner.js";
+import {
+  createNodeProcessRunner,
+  nodeProcessRunner,
+  ProcessTimeoutError,
+} from "../src/keychain/process-runner.js";
 import { LauncherError } from "../src/launcher/errors.js";
 import { NodeProcessRunner } from "../src/launcher/node-process-runner.js";
 import { realProcessRunner } from "../src/meter/process-runner.js";
@@ -46,6 +50,40 @@ describe("process runners (real child processes, harmless commands)", () => {
 
     it("given a missing executable, when running, then the spawn error rejects", async () => {
       await expect(nodeProcessRunner.run(join(dir, "does-not-exist"), [])).rejects.toBeDefined();
+    });
+
+    it("given a child that hangs, when the timeout passes, then it is killed and the step fails with a clear error", async () => {
+      // Given a child that prints its pid and never exits on its own
+      const runner = createNodeProcessRunner(150);
+      const started = Date.now();
+      // When
+      const failure = runner.run(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+        input: "secret-on-stdin",
+      });
+      // Then
+      await expect(failure).rejects.toBeInstanceOf(ProcessTimeoutError);
+      await expect(failure).rejects.toThrow(/node did not finish within 0.15 s and was killed/);
+      await expect(failure).rejects.not.toThrow(/secret-on-stdin/);
+      expect(Date.now() - started).toBeLessThan(5000);
+    });
+
+    it("given a hung child and a per-call timeout, when it expires, then the child process is really gone", async () => {
+      // Given a child that records its pid and hangs
+      const pidFile = join(dir, "child.pid");
+      const runner = createNodeProcessRunner(60_000);
+      const script = `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000)`;
+      // When
+      await expect(runner.run(process.execPath, ["-e", script], { timeoutMs: 500 })).rejects.toBeInstanceOf(
+        ProcessTimeoutError,
+      );
+      // Then
+      const pid = Number(await readFile(pidFile, "utf8"));
+      await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow());
+    });
+
+    it("given a child that finishes in time, when a timeout is set, then the result is returned normally", async () => {
+      const result = await createNodeProcessRunner(10_000).run(process.execPath, ["-e", "console.log('ok')"]);
+      expect(result).toMatchObject({ exitCode: 0, stdout: "ok\n" });
     });
 
     it("given a process that ignores stdin and exits early, when input is large, then it still resolves", async () => {
