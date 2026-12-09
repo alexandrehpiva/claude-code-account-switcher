@@ -285,3 +285,7 @@ The history that feeds the projection is `usage-history.json`: the last 6 hours,
 - **Always rebalance by expiry** (swap even below the threshold whenever another account expires earlier). It swaps too much for a small gain; the harvest covers the case that matters, leftovers that expire within hours.
 - **Projection by average rate.** It smooths the bursts that make accounts overflow; the largest of the short, long and peak rates is pessimistic on purpose.
 - **A fixed short interval.** Measuring every 30 seconds all day would run the usage command thousands of times for an idle account; the interval adapts instead.
+
+### Times in messages
+
+Every instant in a notification, log line or `cca auto simulate` output is written as `2026-12-08 14:30 UTC`: date, time and the time zone label. The zone is UTC unless the command is given another one, so a message never leaves the reader guessing which clock it uses.

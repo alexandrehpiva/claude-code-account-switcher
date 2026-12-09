@@ -49,11 +49,20 @@ export function wallClockToDate(wall: WallClock, timeZone: string): Date {
   return new Date(guess);
 }
 
-/** `2026-12-08 14:30` in the given time zone. */
+/** Short label of a time zone at an instant: `UTC`, `GMT-3`... (what `Intl` gives for the zone; the zone name when it gives none). */
+export function zoneLabel(date: Date, timeZone: string): string {
+  const part = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "short" })
+    .formatToParts(date)
+    .find((entry) => entry.type === "timeZoneName");
+  return part?.value ?? timeZone;
+}
+
+/** `2026-12-08 14:30 UTC` in the given time zone, always with the zone label so a reader never has to guess it. */
 export function formatInstant(value: Date | string, timeZone: string = DEFAULT_TIME_ZONE): string {
-  const wall = wallClockOf(typeof value === "string" ? new Date(value) : value, timeZone);
+  const date = typeof value === "string" ? new Date(value) : value;
+  const wall = wallClockOf(date, timeZone);
   const two = (n: number): string => String(n).padStart(2, "0");
-  return `${wall.year}-${two(wall.month)}-${two(wall.day)} ${two(wall.hour)}:${two(wall.minute)}`;
+  return `${wall.year}-${two(wall.month)}-${two(wall.day)} ${two(wall.hour)}:${two(wall.minute)} ${zoneLabel(date, timeZone)}`;
 }
 
 function offsetMinutes(date: Date, timeZone: string): number {

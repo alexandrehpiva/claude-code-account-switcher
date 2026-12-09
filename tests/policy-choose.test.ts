@@ -73,7 +73,7 @@ describe("policy: account choice", () => {
     // Then
     expect(choice.accountId).toBe("b");
     expect(choice.excluded).toEqual([
-      { accountId: "a", reason: "Blocked by a usage limit until 2026-12-07 17:00." },
+      { accountId: "a", reason: "Blocked by a usage limit until 2026-12-07 17:00 UTC." },
     ]);
   });
 
