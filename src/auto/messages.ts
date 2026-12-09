@@ -1,6 +1,7 @@
 import type { AccountId } from "../core/types.js";
 import type { AccountView } from "../integration/slot-model.js";
 import { formatInstant } from "../meter/time.js";
+import { describeRunway } from "./capacity.js";
 import { type UnattendedDecision, type WorstUsage, WorstWindow } from "./unattended-decision.js";
 
 /** Account label for the user. An email never goes out: a label containing "@" falls back to the id. */
@@ -25,7 +26,11 @@ function enteredDescription(worst: WorstUsage | null): string {
 export function swapDoneText(views: readonly AccountView[], decision: UnattendedDecision): string {
   const from = labelOf(views, decision.from ?? "?");
   const to = labelOf(views, decision.to ?? "?");
-  return `Swapped the Claude Code account: left ${from}, ${leftDescription(decision.fromWorst)}; entered ${to}, ${enteredDescription(decision.toWorst)}. Open conversations carry on; the next message already goes out through the new account. To go back: cca swap --undo.`;
+  const short =
+    decision.followUpSoon === true && decision.toRunway?.minutes != null
+      ? ` Heads up: ${describeRunway(decision.toRunway, "will")}; I will check again soon.`
+      : "";
+  return `Swapped the Claude Code account: left ${from}, ${leftDescription(decision.fromWorst)}; entered ${to}, ${enteredDescription(decision.toWorst)}.${short} Open conversations carry on; the next message already goes out through the new account. To go back: cca swap --undo.`;
 }
 
 export function swapFailedText(

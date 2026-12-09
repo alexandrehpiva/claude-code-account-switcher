@@ -75,7 +75,7 @@ describe("unattended auto-swap: decision rule", () => {
     expect(await activeId(lab)).toBe("d");
   });
 
-  it("given the minimum interval, when the active account passes the threshold again right after a swap, then it holds; blocked swaps anyway", async () => {
+  it("given the minimum interval, when the active account passes the threshold again right after a swap, then it swaps anyway (an exit at the threshold is urgent)", async () => {
     // Given
     const lab = await setup([
       { id: "a", cls: "work" },
@@ -95,17 +95,10 @@ describe("unattended auto-swap: decision rule", () => {
     await rmCache(lab);
     await rm(lab.paths.usageHistoryFile, { force: true });
     await runCca(lab, commands, UNATTENDED);
-    // Then: holds
-    expect(await activeId(lab)).toBe("b");
-    const held = (await readEvents(lab)).filter((event) => event.type === "auto.decision").at(-1);
-    expect(held).toMatchObject({ reason: "min-interval", action: "keep" });
-    // When: B blocked (100%) within the same interval
-    lab.clock.advance(60_000);
-    await seedUsage(lab, "b", 100);
-    await rmCache(lab);
-    await runCca(lab, commands, UNATTENDED);
-    // Then: swaps despite the interval
+    // Then: swaps despite the interval, because it is at the threshold
     expect(await activeId(lab)).toBe("a");
+    const swapped = (await readEvents(lab)).filter((event) => event.type === "auto.decision").at(-1);
+    expect(swapped).toMatchObject({ reason: "exit-threshold", action: "swap" });
   });
 
   it("given the active account blocked within the interval, when it runs, then it swaps", async () => {

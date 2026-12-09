@@ -13,7 +13,7 @@ The rule in short:
 - If the recent pace says the account will run out soon, leave early, before the limit is hit.
 - If any window is at or above the absolute ceiling (97% by default), or the account is blocked, leave immediately, without waiting for the next round and without the minimum interval between swaps.
 - Weekly headroom of another account that is about to reset is spent first ("harvest"), then control returns to the original account.
-- Among destinations, the headroom that expires first goes first.
+- Among destinations, the headroom that expires first goes first, but a destination that would run out within minutes under the current load is passed over for one that lasts (see "Capacity and runway").
 
 ## Terms
 
@@ -33,7 +33,9 @@ The rule in short:
 
 ### Urgent exits
 
-An exit is urgent when the account is blocked, is at or above the ceiling, is projected to reach 100% (not just the margin) inside the horizon, or when Claude Code has just reported a limit (`--limit-hit`, see below). An urgent exit skips the minimum interval between swaps (`minMinutesBetweenSwaps`), because being stranded on a full account costs more than swapping twice in a short time. It still respects a reservation by another holder, unless the account is blocked.
+An exit is urgent when the account is blocked, is at or above its exit percentage (the threshold, or the ceiling of a near reset) or the absolute ceiling, is projected to reach 100% (not just the margin) inside the horizon, would reach 100% within the imminent lead (see below), or when Claude Code has just reported a limit (`--limit-hit`, see below). An urgent exit skips the minimum interval between swaps (`minMinutesBetweenSwaps`), because being stranded on a full account costs more than swapping twice in a short time. It still respects a reservation by another holder, unless the account is blocked.
+
+The **imminent lead** is `max(projectionHorizonMinutes, minRunwayMinutes)` (15 minutes with the defaults): an active account whose pessimistic time to 100% is at most that is about to run out, and the minimum interval does not hold a move off it. Only the minimum interval is lifted by this: whether the account leaves at all is still decided by the rules above, and the return to the preferred class (section 4) has its own check.
 
 ### Projection
 
@@ -56,7 +58,7 @@ exceeds    = rate > 0 and projected >= limit
 
 The projection stops at the reset: a window that resets before it would overflow loses nothing, so it only counts when it would reach 100% before then. The projection must be rising to count; a flat window close to the limit is handled by the ceiling, not by the projection. The decision reports the rate, the projected percentage and the minutes to 100% (the lead time before the limit).
 
-A reserved active account is kept (unless blocked), and the minimum interval between swaps (`minMinutesBetweenSwaps`, default 30) holds any exit that is not urgent.
+A reserved active account is kept (unless blocked), and the minimum interval between swaps (`minMinutesBetweenSwaps`, default 30) holds any exit that is not urgent. In practice that leaves the early exit by projection when the account would still have more than the imminent lead, a harvest, and a return to the preferred class that has time to wait.
 
 ### An active account that cannot be measured
 
@@ -83,11 +85,43 @@ An account that was never measured is never a candidate.
 
 Within each tier: the headroom that **expires first** goes first (earliest deadline first; an unknown expiry goes last), then the one with more headroom, then the preferred class (`preferClass`, default `work`), then the id.
 
-A swap waits (`wait`) only when the active account is blocked and no candidate qualifies. A non-blocked account with no better candidate stays where it is (`no-lighter`).
+Then the order is adjusted by capacity (next subsection). A swap waits (`wait`) only when the active account is blocked and no candidate qualifies. A non-blocked account with no better candidate stays where it is (`no-lighter`).
+
+### Capacity and runway
+
+Percentages of different plans are not the same number of tokens. An account at 20% of a small 5 hour window can have less room than an account at 40% of a window five times larger, so ordering by percentage and deadline alone can send fifteen parallel agents to an account that runs out in minutes. Each candidate therefore gets a **runway**: the minutes until its tightest window reaches 100% under the load the active account carries now, expressed in the candidate's own percentage points.
+
+```
+load        = pessimistic rate of the active account's window (pp/min, the projection's rate)
+ratio       = points of the candidate that one point of the active account turns into
+runway(w)   = (100 - effective percent of w) / (load(w) * ratio)      for the 5 hour window and the week
+runway      = min over the windows, ignoring a window that resets before it would fill
+```
+
+A candidate with no rising load (the active account is flat and has no profile) has no estimate and the order is unchanged.
+
+**The size ratio** is `weight(active) / weight(candidate)`, where a weight is the tokens in one percentage point of the 5 hour window. The first source that applies wins:
+
+1. `capacityWeights` in `auto.json`, when both accounts have an entry (per account id, any positive number; only the ratio matters).
+2. Learned: both accounts have a burn profile (see below) with at least 6 rising observations; the ratio is `p90(candidate) / p90(active)`, since the same work burns fewer points in a bigger window. It is kept between 0.1 and 10.
+3. The plan label in the registry (`pro` 1, `team` and `enterprise` 1.25, `max` and `max5x` 5, `max20x` 20, `free` 0.5; matched ignoring case and punctuation). An unknown or missing label counts as 1, and an override on one side is used together with the other side's label.
+4. Otherwise the two are assumed equal.
+
+**The burn profile** of an account is learned from its measurement history: for every 5 hour measurement, the rate over the latest earlier measurement of the same window period that is at least 3 minutes older; the rising rates are the observations, and the profile keeps their peak, their 90th percentile and their count. It is recomputed whenever the history is recorded and stored in `usage-history.json` under `profiles` (optional, so files written before it existed still load); a profile older than 7 days is dropped. When the active account has no usable 5 hour rate (not enough history, or it is idle right after a swap), the p90 of its own profile stands in for the load.
+
+**Choosing.** Among the eligible destinations (the order of section 2, with the same eligibility as before):
+
+- Those whose runway is at least `minRunwayMinutes` (default 15) or unknown keep the order above (tier, headroom that expires first, headroom, class, id). Those that would run out sooner come after them, longest runway first. The explanation names the ones that were passed over and how long each would last.
+- If none lasts that long, the swap still goes to the longest runway, the explanation and the notification say so ("it will last about N min under the current load"), and the decision is marked `followUpSoon` so that the next check is soon.
+- A harvest target and a return-to-preferred target that would not last are not used: those moves are optional.
+
+The decision carries each candidate's `runway` (minutes, limiting window, load, ratio and its source) and the chosen one as `toRunway`; `cca auto simulate` prints them.
+
+Example: fifteen agents on a Pro account at 91% (6 points per minute, 7.5 pessimistic). `personal` (Pro, 20%) would take 80 / 7.5 = about 11 min; `work-b` (Max, 40%) takes 60 / (7.5 / 5) = 40 min. `personal` comes first by deadline, but it is passed over and `work-b` receives the slot.
 
 ## 3. Harvesting expiring headroom
 
-When the active account does not need to leave, and a candidate is in the harvest tier, and the active account is not itself harvesting (its own week does not reset within `harvestWeekHours`), the run swaps to that candidate (`harvest-expiring`). It respects the minimum interval and a reservation of the active account. The harvest is remembered in `auto-state.json`: the harvested account, the account it came from, and the reset of the harvested week.
+When the active account does not need to leave, and a candidate is in the harvest tier, and the active account is not itself harvesting (its own week does not reset within `harvestWeekHours`), the run swaps to that candidate (`harvest-expiring`). It respects the minimum interval and a reservation of the active account, and it is skipped when the harvested account would not last the minimum runway under the current load. The harvest is remembered in `auto-state.json`: the harvested account, the account it came from, and the reset of the harvested week.
 
 The harvest ends by itself:
 
@@ -98,7 +132,9 @@ There is no ping-pong: after a harvest the harvested account is either below the
 
 ## 4. Return to the preferred class
 
-If the active account is not of the preferred class and an account of that class has its worst window at or below `thresholdPercent - returnMarginPercent` (default 70%), the run returns to it (`return-preferred`), but only if its headroom expires no later than the active account's headroom. Without this condition, the return would undo the expiry order (and a harvest) half an hour later.
+If the active account is not of the preferred class and an account of that class has its worst window at or below `thresholdPercent - returnMarginPercent` (default 70%), the run returns to it (`return-preferred`), but only if its headroom expires no later than the active account's headroom, and only if it would last at least `minRunwayMinutes` under the current load. Without the expiry condition, the return would undo the expiry order (and a harvest) half an hour later.
+
+The minimum interval between swaps holds the return, except when the active account is about to run out (its time to 100% at the pessimistic rate is within the imminent lead): staying would strand it, so the return goes ahead at once. An active account at 43% rising 4 points per minute reaches 100% in about 11 minutes at the pessimistic rate, so 12 minutes after a swap it returns to a preferred-class account with room instead of logging "waiting".
 
 ## 5. Check interval and the schedule
 
@@ -136,6 +172,16 @@ Every decision comes with a sentence stating the reason and the numbers (written
 | `parallel-agents` | five agents; 5 h window 55% to 70% in 5 minutes (3 points/min), last swap 20 minutes ago | rate 3.75/min (3 times 1.25), 107.5% in 10 minutes, 100% in about 8 minutes: swaps to `work-b` (`exit-projected`), 8 minutes before the limit |
 | `near-ceiling`    | 5 h window at 99.6%, reset far, last swap 2 minutes ago                                  | swaps to `work-b` (`exit-threshold`, urgent: the minimum interval does not hold it)                                                           |
 | `blocked`         | blocked at 100%, last swap 1 minute ago                                                  | swaps to `work-b` at once (`exit-blocked`)                                                                                                    |
+
+Three more scenarios play out over simulated minutes (the first decision is at minute 0, one more per minute); the output lists each minute with the percentages, the decision, whether the swap committed, and the runway of each candidate:
+
+| Scenario             | Setup                                                                                                                                             | Result                                                                                                                                                             |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `incident-90-to-100` | fifteen agents on a Pro account, 90% rising 2 points per minute, last swap 40 minutes ago; the swap is not committed for the first five minutes   | swap decision at minute 0 (`exit-threshold`), repeated each minute while it does not commit; at minute 5 the account is at 100% and the decision is `exit-blocked` |
+| `pro-exhausting`     | 91%, 6 points per minute; `personal` (Pro, 20%) is emptiest and expires first, `work-b` (Max, 40%) has a window five times larger                 | `personal` would last about 11 min and is passed over; swaps to `work-b` (about 40 min)                                                                            |
+| `rising-43`          | the active account is not of the preferred class, at 43% rising 4 points per minute, 12 minutes after a swap; a preferred-class account is at 15% | swaps to `work-b` (`return-preferred`) at once instead of waiting for the minimum interval                                                                         |
+
+`cca auto simulate --scenario` accepts an injectable swap outcome in code (`runScenario(name, config, now, outcome)` with `outcome(decision, minute)` returning whether it committed), so a higher-level test can model refusals.
 
 Without the projection, the `parallel-agents` account would leave only at 90%, about 7 minutes later at 3 points per minute and about 3 minutes before the limit.
 
@@ -216,12 +262,37 @@ All parameters live in `auto.json` with defaults; `cca auto enable` changes them
 |                              | `preferClass`               | `work`  | Preferred class; edit the file to change it                                                 |
 |                              | `returnMarginPercent`       | 20      | Margin below the threshold for returning to the preferred class; edit the file to change it |
 
-The history that feeds the projection is `usage-history.json`: the last 6 hours, at most 100 points per account, ids, times and percentages only. It is recorded on every run with `--apply`, for measured accounts only. `auto-state.json` also holds `nextCheckAt` and `lastMeasuredAt`. The launchd tick is not a field of `auto.json`: it is the `--every` of `cca auto install-schedule`. Keep `projectionHorizonMinutes` at least twice `checkMaxSeconds` (in minutes) so that two idle checks fit inside the horizon.
+| Option of `cca auto enable`  | Field                       | Default | Purpose                                                                                                                                                          |
+| ---------------------------- | --------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--threshold`                | `thresholdPercent`          | 90      | Leave here when the reset is far                                                                                                                                 |
+| `--near-reset-5h-min`        | `nearResetFiveHourMinutes`  | 45      | A 5 hour reset within this many minutes counts as near                                                                                                           |
+| `--near-reset-week-h`        | `nearResetWeekHours`        | 12      | A weekly reset within this many hours counts as near                                                                                                             |
+| `--near-reset-ceiling`       | `nearResetCeilingPercent`   | 98      | How far to go with a near reset                                                                                                                                  |
+| `--min-candidate-slack`      | `minCandidateSlackPercent`  | 5       | Minimum headroom of a destination                                                                                                                                |
+| `--projection-horizon-min`   | `projectionHorizonMinutes`  | 10      | Horizon of the projection                                                                                                                                        |
+| `--projection-lookback-min`  | `projectionLookbackMinutes` | 30      | History used for the pace                                                                                                                                        |
+| `--harvest-week-h`           | `harvestWeekHours`          | 12      | Another account's weekly reset counts as soon                                                                                                                    |
+| `--harvest-min-slack`        | `harvestMinSlackPercent`    | 5       | Minimum leftover worth two swaps                                                                                                                                 |
+| `--ceiling`                  | `ceilingPercent`            | 97      | Any window at or above this leaves at once, skipping the minimum interval                                                                                        |
+| `--safety-margin`            | `safetyMarginPercent`       | 3       | The projection leaves at 100 minus this margin inside the horizon                                                                                                |
+| `--projection-short-min`     | `projectionShortMinutes`    | 5       | Window of the short-term rate                                                                                                                                    |
+| `--projection-safety-factor` | `projectionSafetyFactor`    | 1.25    | Multiplier on the measured rate (minimum 1)                                                                                                                      |
+| `--check-min-seconds`        | `checkMinSeconds`           | 30      | Shortest wait between checks (near an exit or rising fast)                                                                                                       |
+| `--check-max-seconds`        | `checkMaxSeconds`           | 300     | Longest wait between checks (idle)                                                                                                                               |
+| `--min-measure-seconds`      | `minMeasureSeconds`         | 30      | Minimum time between two real measurements                                                                                                                       |
+|                              | `minRunwayMinutes`          | 15      | A destination that would last fewer minutes under the current load is passed over; edit the file to change it                                                    |
+|                              | `capacityWeights`           | `{}`    | Optional relative window size per account id (tokens per point of the 5 hour window); overrides the plan label and the learned ratio; edit the file to change it |
+|                              | `minMinutesBetweenSwaps`    | 30      | Minimum interval between swaps; edit the file to change it                                                                                                       |
+|                              | `preferClass`               | `work`  | Preferred class; edit the file to change it                                                                                                                      |
+|                              | `returnMarginPercent`       | 20      | Margin below the threshold for returning to the preferred class; edit the file to change it                                                                      |
+
+The history that feeds the projection is `usage-history.json`: the last 6 hours, at most 100 points per account, ids, times and percentages only, plus the optional burn profile per account (peak, p90, count, time). It is recorded on every run with `--apply`, for measured accounts only. `auto-state.json` also holds `nextCheckAt` and `lastMeasuredAt`. The launchd tick is not a field of `auto.json`: it is the `--every` of `cca auto install-schedule`. Keep `projectionHorizonMinutes` at least twice `checkMaxSeconds` (in minutes) so that two idle checks fit inside the horizon.
 
 ## Trade-offs
 
 - Weekends of resets produce more swaps (a harvest and its return) and fewer pointless swaps near a reset.
-- Percentages of different plans (for example Pro and Team) are not the same number of tokens. The order compares percentage and deadline, not absolute tokens, because the plan size is not known.
+- Percentages of different plans (for example Pro and Team) are not the same number of tokens. The order compares deadline and headroom, and the runway under the current load keeps it from choosing a small window that would run out in minutes; the window sizes themselves are estimates (override, learned, plan label), so set `capacityWeights` if you know them.
+- An exit at the threshold is no longer held by the minimum interval. With every account at or above the threshold, a swap goes to a lighter one only, so repeated swaps are possible while they are all close to full; that is the accepted cost of not being stranded.
 - Without stored history the projection does nothing; the ceiling and the blocked rule still apply.
 - Several agents that start between two measurements are only seen at the next one; the safety factor and the short check interval near an exit are what cover that gap.
 - Files written by a newer version have fields that an older version (which validates strictly) rejects. Going back to an older version requires rewriting `auto.json` with `cca auto enable` from that version.

@@ -7,6 +7,7 @@ import { SourceKind, VaultState } from "../swap/constants.js";
 import { emptyState, type SwapState } from "../swap/state-store.js";
 import type { AutoConfig } from "./auto-config.js";
 import { type Projection, projectUsage } from "./projection.js";
+import { runTimeline, type SwapOutcomeFn, type TimelineRun, type TimelineSpec } from "./timeline.js";
 import { decideUnattended, type UnattendedDecision } from "./unattended-decision.js";
 
 const MS_PER_MINUTE = 60_000;
@@ -24,6 +25,12 @@ export const ScenarioName = {
   NearCeiling: "near-ceiling",
   /** The active account blocked at 100%, just after a swap. */
   Blocked: "blocked",
+  /** Active at 90% with 15 agents; if the swap does not commit, it is blocked at 100% five minutes later. */
+  Incident90To100: "incident-90-to-100",
+  /** 15 agents on a small-window plan: the emptiest destination by percentage lasts minutes; a larger window lasts. */
+  ProExhausting: "pro-exhausting",
+  /** Preferred class has plenty of headroom; the active account is at 43% and rising fast, 12 minutes after a swap. */
+  Rising43: "rising-43",
 } as const;
 export type ScenarioName = (typeof ScenarioName)[keyof typeof ScenarioName];
 export const SCENARIO_NAMES: readonly ScenarioName[] = Object.values(ScenarioName);
@@ -44,6 +51,8 @@ export interface ScenarioRun {
   readonly points: readonly ScenarioPoint[];
   readonly activeAccountId: AccountId;
   readonly decision: UnattendedDecision;
+  /** Timeline of decisions over simulated minutes (the decision above is its first step); only in timeline scenarios. */
+  readonly timeline?: TimelineRun;
   /** Projection details of the active account (rates and projected usage); null = not enough history. */
   readonly projection: Projection | null;
 }
@@ -114,6 +123,7 @@ const ACTIVE_FIVE_RESET_MS = 2 * MS_PER_HOUR;
 const ACTIVE_WEEK_RESET_MS = 3 * MS_PER_DAY;
 
 function shapeOf(name: ScenarioName): Shape {
+  // Timeline scenarios never reach here (see TIMELINE_SPECS).
   if (name === ScenarioName.ParallelAgents) {
     // 3 percentage points per minute: 1.5 points every 30 s, from 55% to 70% in 5 min.
     const percents = Array.from({ length: NOW_SAMPLE_COUNT }, (_, index) => 55 + index * 1.5);
@@ -146,11 +156,121 @@ function shapeOf(name: ScenarioName): Shape {
   };
 }
 
+const WORK_A = "work-a";
+const WORK_B = "work-b";
+const PERSONAL = "personal";
+const WEEK_RESET_MINUTES = 4 * 24 * 60;
+
+function simAccount(
+  id: string,
+  accountClass: AccountRecord["class"],
+  plan: string,
+  size: number,
+  fivePercent: number,
+  fiveResetMinutes: number,
+  weekPercent = 30,
+): TimelineSpec["accounts"][number] {
+  return {
+    id,
+    class: accountClass,
+    plan,
+    size,
+    fivePercent,
+    fiveResetMinutes,
+    weekPercent,
+    weekResetMinutes: WEEK_RESET_MINUTES,
+  };
+}
+
+/** Scenarios that play out over simulated minutes (see timeline.ts). Sizes are tokens per percentage point. */
+const TIMELINE_SPECS: Readonly<Partial<Record<ScenarioName, TimelineSpec>>> = {
+  [ScenarioName.Incident90To100]: {
+    title:
+      "Fifteen agents on a small-window account: 90% now, rising 2 points per minute; if the swap does not commit, it is blocked at 100% five minutes later",
+    accounts: [
+      simAccount(WORK_A, "work", "pro", 1, 90, 120),
+      simAccount(WORK_B, "work", "max", 5, 30, 180),
+      simAccount(PERSONAL, "personal", "pro", 1, 40, 240),
+    ],
+    activeId: WORK_A,
+    load: () => 2,
+    historyMinutes: 10,
+    lastSwapMinutesAgo: 40,
+    durationMinutes: 6,
+    // The swap is refused (not committed) for the first five minutes, then goes through.
+    defaultOutcome: (_decision, minute) => minute >= 5,
+  },
+  [ScenarioName.ProExhausting]: {
+    title:
+      "Fifteen agents (6 points per minute on a Pro window); the emptiest destination by percentage has a small window, the other a window five times larger",
+    accounts: [
+      simAccount(WORK_A, "work", "pro", 1, 91, 120),
+      simAccount(PERSONAL, "personal", "pro", 1, 20, 60, 5),
+      simAccount(WORK_B, "work", "max", 5, 40, 180),
+    ],
+    activeId: WORK_A,
+    load: () => 6,
+    historyMinutes: 10,
+    lastSwapMinutesAgo: 45,
+    durationMinutes: 0,
+  },
+  [ScenarioName.Rising43]: {
+    title:
+      "Active account (not of the preferred class) at 43% and rising 4 points per minute, 12 minutes after the last swap; an account of the preferred class has plenty of headroom",
+    accounts: [
+      simAccount(PERSONAL, "personal", "pro", 1, 43, 150),
+      simAccount(WORK_A, "work", "pro", 1, 60, 150, 5),
+      simAccount(WORK_B, "work", "pro", 1, 15, 150, 5),
+    ],
+    activeId: PERSONAL,
+    load: () => 4,
+    historyMinutes: 10,
+    lastSwapMinutesAgo: 12,
+    durationMinutes: 0,
+  },
+};
+
+function runTimelineScenario(
+  name: ScenarioName,
+  spec: TimelineSpec,
+  config: AutoConfig,
+  now: Date,
+  outcome: SwapOutcomeFn | undefined,
+): ScenarioRun {
+  const timeline = runTimeline(spec, config, now, outcome);
+  const first = timeline.steps[0];
+  if (first === undefined) throw new Error("a timeline always has at least one step");
+  return {
+    scenario: name,
+    title: spec.title,
+    now: now.toISOString(),
+    lastSwapAt:
+      spec.lastSwapMinutesAgo === null
+        ? null
+        : new Date(now.getTime() - spec.lastSwapMinutesAgo * MS_PER_MINUTE).toISOString(),
+    points: timeline.steps.map((step) => ({
+      at: step.at,
+      fiveHourPercent: step.percents[spec.activeId] ?? 0,
+    })),
+    activeAccountId: spec.activeId,
+    decision: first.decision,
+    timeline,
+    projection: null,
+  };
+}
+
 /**
  * Runs a synthetic scenario through `decideUnattended` with fictional accounts: `work-a` (active), `work-b` and
  * `personal`, both with plenty of headroom. The same `config` the job would use decides.
  */
-export function runScenario(name: ScenarioName, config: AutoConfig, now: Date): ScenarioRun {
+export function runScenario(
+  name: ScenarioName,
+  config: AutoConfig,
+  now: Date,
+  outcome?: SwapOutcomeFn,
+): ScenarioRun {
+  const spec = TIMELINE_SPECS[name];
+  if (spec !== undefined) return runTimelineScenario(name, spec, config, now, outcome);
   const shape = shapeOf(name);
   const records = [recordOf(ACTIVE_ID, "work"), recordOf("work-b", "work"), recordOf("personal", "personal")];
   const history = shape.percents.map((percent, index) => {

@@ -41,6 +41,7 @@ export type SmartSwapParams = Pick<
   | "safetyMarginPercent"
   | "projectionShortMinutes"
   | "projectionSafetyFactor"
+  | "minRunwayMinutes"
 >;
 
 /** A measured window (5 h or week) as the decision sees it. */
@@ -142,6 +143,21 @@ export function planExit(
     minutesToLimit: projection?.minutesToLimit ?? null,
     ceilingPercent: params.ceilingPercent,
   };
+}
+
+/**
+ * How close (minutes to 100% at the pessimistic rate) the active account must be for the minimum interval between
+ * swaps not to hold a move off it: the projection horizon, or the minimum runway a destination must offer if larger.
+ */
+export function imminentLeadMinutes(
+  params: Pick<SmartSwapParams, "projectionHorizonMinutes" | "minRunwayMinutes">,
+): number {
+  return Math.max(params.projectionHorizonMinutes, params.minRunwayMinutes);
+}
+
+/** Is the active account projected to reach 100% within `leadMinutes`? */
+export function exhaustionImminent(plan: ExitPlan, leadMinutes: number): boolean {
+  return plan.minutesToLimit !== null && plan.minutesToLimit <= leadMinutes;
 }
 
 /** Does the projection reach 100% minus the safety margin inside the horizon (100% when the reset comes first)? */

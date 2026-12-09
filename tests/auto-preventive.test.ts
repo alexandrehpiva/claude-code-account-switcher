@@ -136,7 +136,7 @@ describe("absolute ceiling", () => {
     });
     expect(exitVerdict({ ...base, exitAtPercent: 90 }, worst(92), false)).toEqual({
       reason: UnattendedReason.ExitThreshold,
-      urgent: false,
+      urgent: true,
     });
     expect(exitVerdict({ ...base, projectionExceeds: true, projectedPercent: 98 }, worst(80), false)).toEqual(
       {
@@ -287,12 +287,16 @@ describe("blocked active account and limit reports", () => {
     expect(decision.reason).toBe(UnattendedReason.ActiveNotMeasured);
   });
 
-  it("given a limit report and the active account past the threshold 5 min after a swap, when it decides, then it swaps; without the report it holds", () => {
+  it("given a limit report and a slow rise that only reaches the safety margin 5 min after a swap, when it decides, then it swaps; without the report it holds", () => {
     // Given
-    const active = { five: 92, fiveReset: FIVE_RESET, week: 40, weekReset: FAR };
+    const history = [
+      { five: 93, fiveReset: FIVE_RESET, week: 10, weekReset: FAR, measuredAt: at(-10 * MIN) },
+    ];
+    const active = { five: 95, fiveReset: FIVE_RESET, week: 10, weekReset: FAR };
+    const config = { thresholdPercent: 99 };
     // When
-    const reported = decide({ active, lastSwapMinutesAgo: 5, limitHit: true });
-    const quiet = decide({ active, lastSwapMinutesAgo: 5 });
+    const reported = decide({ active, history, config, lastSwapMinutesAgo: 5, limitHit: true });
+    const quiet = decide({ active, history, config, lastSwapMinutesAgo: 5 });
     // Then
     expect(reported.action).toBe(UnattendedAction.Swap);
     expect(quiet.reason).toBe(UnattendedReason.MinInterval);

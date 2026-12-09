@@ -268,7 +268,14 @@ describe("synthetic scenarios (cca auto simulate --scenario)", () => {
     expect(run.projection).toBeNull();
   });
 
-  it("lists the three scenarios", () => {
-    expect([...SCENARIO_NAMES].sort()).toEqual(["blocked", "near-ceiling", "parallel-agents"]);
+  it("lists the scenarios", () => {
+    expect([...SCENARIO_NAMES].sort()).toEqual([
+      "blocked",
+      "incident-90-to-100",
+      "near-ceiling",
+      "parallel-agents",
+      "pro-exhausting",
+      "rising-43",
+    ]);
   });
 });

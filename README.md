@@ -164,7 +164,7 @@ cca auto enable [--threshold 90] [--authorized-by "note"]
 cca auto install-schedule        # launchd tick every 60 seconds; --every changes it (minimum 30)
 cca auto config                  # shows the authorization and parameters
 cca auto simulate                # what it would do now and why; changes nothing
-cca auto simulate --scenario parallel-agents   # also: near-ceiling, blocked (fictional accounts)
+cca auto simulate --scenario parallel-agents   # also: near-ceiling, blocked, incident-90-to-100, pro-exhausting, rising-43 (fictional accounts)
 ```
 
 Turn it off with `cca auto disable` (the schedule keeps running but does nothing) and remove the job with `cca auto uninstall-schedule`. Undo the last swap with `cca swap --undo --live`.
@@ -173,6 +173,7 @@ The goal is to swap before the limit is hit, not after:
 
 - **Projection.** From the recent measurements it computes how fast each window fills (the largest of the short-term, long-term and burst rates, times a safety factor of 1.25 for agents that start between measurements) and leaves when the projection reaches 97% (100% minus a 3% margin) within 10 minutes, or reaches 100% before the window resets.
 - **Ceiling.** Any window at or above 97% leaves at once, even right after another swap. At 99.6% the best alternative is chosen on that very check.
+- **Capacity.** Percentages of different plans are not the same number of tokens, so the destination is chosen by how long it would last under the current load (its runway), not by percentage alone. A destination that would run out in under 15 minutes is passed over for one that lasts; if none does, the longest is used and the notification says how long it will last. An exit at the threshold, or an account about to run out, is not held by the minimum interval between swaps.
 - **Blocked.** A blocked active account is swapped immediately, skipping the minimum interval between swaps and the wait for the next check, as soon as an account with headroom exists. If the blocked account no longer answers the usage command, the last measurement that showed it at the ceiling is used.
 - **Adaptive checks.** launchd ticks every 60 seconds; each run decides from `nextCheckAt` in `auto-state.json` whether to measure or exit at once. The wait is 30 seconds near an exit or when usage rises fast, and up to 300 seconds when idle; a scheduled run measures for real but never twice within 30 seconds. Frequent measurement runs `claude -p /usage` more often, so `--check-min-seconds`, `--min-measure-seconds` and `--every` let you trade reaction time for load.
 
