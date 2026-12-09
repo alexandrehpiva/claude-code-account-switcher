@@ -247,8 +247,12 @@ export async function simulateScenario(
 }
 
 const ONE_DECIMAL = 10;
+const TWO_DECIMALS = 100;
 function round1(value: number): string {
   return String(Math.round(value * ONE_DECIMAL) / ONE_DECIMAL);
+}
+function round2(value: number): string {
+  return String(Math.round(value * TWO_DECIMALS) / TWO_DECIMALS);
 }
 
 /** Text for the user: the synthetic measurements, the rates, the projection, the decision and the lead time. */
@@ -271,7 +275,7 @@ export function formatScenario(simulation: ScenarioSimulation, timeZone: string)
       const rates = window.rates;
       const label = window.window === "five-hour" ? "5 h window" : "week";
       lines.push(
-        `Rates of the ${label} (points per minute): short ${rates.short === null ? "-" : round1(rates.short)}, long ${rates.long === null ? "-" : round1(rates.long)}, peak ${rates.peak === null ? "-" : round1(rates.peak)}; pessimistic (largest, times the safety factor) ${rates.pessimistic === null ? "-" : round1(rates.pessimistic)}.`,
+        `Rates of the ${label} (points per minute): short ${rates.short === null ? "-" : round2(rates.short)}, long ${rates.long === null ? "-" : round2(rates.long)}, peak ${rates.peak === null ? "-" : round2(rates.peak)}; pessimistic (largest, times the safety factor) ${rates.pessimistic === null ? "-" : round2(rates.pessimistic)}.`,
         `Projection of the ${label}: ${round1(window.percent)}% now, ${round1(window.projected)}% in ${round1(window.minutes)} min${window.endsAtReset ? " (its reset)" : ""}; ${window.minutesToLimit === null ? "not rising" : `100% in about ${round1(window.minutesToLimit)} min`}.`,
       );
     }

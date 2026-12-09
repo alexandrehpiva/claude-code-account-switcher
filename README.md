@@ -161,16 +161,26 @@ Unattended swapping is opt-in: nothing happens until you enable it and schedule 
 
 ```sh
 cca auto enable [--threshold 90] [--authorized-by "note"]
-cca auto install-schedule        # every 300 seconds; --every changes it (minimum 60)
+cca auto install-schedule        # launchd tick every 60 seconds; --every changes it (minimum 30)
 cca auto config                  # shows the authorization and parameters
 cca auto simulate                # what it would do now and why; changes nothing
+cca auto simulate --scenario parallel-agents   # also: near-ceiling, blocked (fictional accounts)
 ```
 
 Turn it off with `cca auto disable` (the schedule keeps running but does nothing) and remove the job with `cca auto uninstall-schedule`. Undo the last swap with `cca swap --undo --live`.
 
-Each run syncs with the default login, measures usage (cache of 5 minutes), decides, and swaps if needed. A swap is refused while something wrote to the default login in the last 10 seconds (a running Claude Code may be renewing its token); the run retries up to 4 times, 15 seconds apart.
+The goal is to swap before the limit is hit, not after:
 
-To react the moment a limit is hit, add a Claude Code `StopFailure` hook that runs [scripts/on-limit-hook.sh](scripts/on-limit-hook.sh) (it launches `cca auto --apply --unattended --fresh` in the background):
+- **Projection.** From the recent measurements it computes how fast each window fills (the largest of the short-term, long-term and burst rates, times a safety factor of 1.25 for agents that start between measurements) and leaves when the projection reaches 97% (100% minus a 3% margin) within 10 minutes, or reaches 100% before the window resets.
+- **Ceiling.** Any window at or above 97% leaves at once, even right after another swap. At 99.6% the best alternative is chosen on that very check.
+- **Blocked.** A blocked active account is swapped immediately, skipping the minimum interval between swaps and the wait for the next check, as soon as an account with headroom exists. If the blocked account no longer answers the usage command, the last measurement that showed it at the ceiling is used.
+- **Adaptive checks.** launchd ticks every 60 seconds; each run decides from `nextCheckAt` in `auto-state.json` whether to measure or exit at once. The wait is 30 seconds near an exit or when usage rises fast, and up to 300 seconds when idle; a scheduled run measures for real but never twice within 30 seconds. Frequent measurement runs `claude -p /usage` more often, so `--check-min-seconds`, `--min-measure-seconds` and `--every` let you trade reaction time for load.
+
+Each of these has a flag on `cca auto enable` (`--ceiling`, `--safety-margin`, `--projection-safety-factor`, `--check-min-seconds`, `--check-max-seconds`, and more) and is shown by `cca auto config`. The formulas, defaults and examples are in [docs/SMART-SWAP.md](docs/SMART-SWAP.md).
+
+Each run syncs with the default login, measures usage, decides, and swaps if needed. A swap is refused while something wrote to the default login in the last 10 seconds (a running Claude Code may be renewing its token); the run retries up to 4 times, 15 seconds apart.
+
+To react the moment a limit is hit, add a Claude Code `StopFailure` hook that runs [scripts/on-limit-hook.sh](scripts/on-limit-hook.sh) (it launches `cca auto --apply --unattended --limit-hit` in the background; that run measures fresh and ignores both the wait for the next check and the minimum interval between swaps):
 
 ```json
 {
@@ -192,7 +202,7 @@ Put this in `~/.claude/settings.json`. Remove the hook to turn the instant run o
 
 - with the reset of the window that holds the active account near, it keeps using it until about 98%;
 - with the reset far away, it leaves at the threshold (90%) so more than one account keeps headroom;
-- if the recent pace says the account will run out before the next run, it leaves early;
+- if the recent pace says the account will run out soon, or any window reaches the 97% ceiling, or the account is blocked, it leaves at once, before the limit is hit;
 - leftover weekly headroom that expires within hours (12 h by default) is spent first and then control returns to the original account;
 - among destinations, the headroom that expires first comes first.
 

@@ -384,7 +384,7 @@ describe("cca auto simulate --scenario", () => {
     expect(run.exitCode).toBe(0);
     expect(text).toContain("Scenario parallel-agents: Five agents in parallel");
     expect(text).toContain("55%, 56.5%, 58%");
-    expect(text).toContain("pessimistic (largest, times the safety factor) 3.8");
+    expect(text).toContain("pessimistic (largest, times the safety factor) 3.75");
     expect(text).toContain("Projection of the 5 h window: 70% now, 107.5% in 10 min; 100% in about 8 min.");
     expect(text).toContain("Action: swap. Reason: exit-projected.");
     expect(text).toContain(
