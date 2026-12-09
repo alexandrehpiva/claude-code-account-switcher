@@ -229,7 +229,26 @@ When an account hits its limit, every Claude Code session on it stops, and swapp
 
 The full algorithm, parameters and rationale are in [docs/SMART-SWAP.md](docs/SMART-SWAP.md).
 
-Logs: `~/.claude-accounts/auto.log` (scheduled runs), `~/.claude-accounts/events.jsonl` (decisions, swaps, notifications, wakes), `cca swap-log` (journal). Every decision, swap and notification event, every journal and every `auto.log` line carries an `origin` that says who triggered it: `scheduled` (the launchd job), `limit-hook` (the `StopFailure` hook), `manual-auto` (`cca auto` run by hand), `manual-swap` (`cca swap`, `--undo`, `--restore`) or `external` (a switch of the default login that `cca` did not make, such as a `/login`; it is an `auto.swap` event with action `detected`). Files written before this field existed simply have none.
+Logs: `~/.claude-accounts/auto.log` (scheduled runs), `~/.claude-accounts/events.jsonl` (decisions, swaps, notifications, wakes), `cca swap-log` (journal). Every decision, swap and notification event, every journal and every `auto.log` line carries an `origin` that says who triggered it: `scheduled` (the launchd job), `limit-hook` (the `StopFailure` hook), `manual-auto` (`cca auto` run by hand), `manual-swap` (`cca swap`, `--undo`, `--restore`), `client` (`cca limit-hit`, see below) or `external` (a switch of the default login that `cca` did not make, such as a `/login`; it is an `auto.swap` event with action `detected`). Files written before this field existed simply have none.
+
+## Integrating a client (for example an assistant)
+
+A program that runs `claude -p` as a process (a WhatsApp assistant, a bot, a script) needs two things from `cca`: to know which account is active and which ones have room, and to ask for a swap the moment it gets a limit error. Both calls are stable, print no secret and never need a token.
+
+**Read the active account and the room.** `cca status --json` prints one object (`version: 1`) in about 0.2 s and spends no tokens (it reads the cache; `--live` measures). Fields a client may rely on; new fields may be added, these will not change name or type:
+
+- `slot.activeAccountId`: the account in the default slot now (string, or null when the vault does not know); `slot.changedAt`: ISO time of the last swap, or null.
+- `accounts[]`: `id`, `configDir` (string or null), `state` (`available`, `blocked`, `unmeasured` or `no-login`), and `usage` with `measured` (boolean), `measuredAt` (ISO), `fiveHourPercent`, `weeklyPercent` and `headroomPercent` (number or null), `blocked` (boolean) and `blockedUntil` (ISO or null).
+
+**Ask for an immediate swap.** `cca limit-hit --json` does the same as `cca auto --apply --unattended --limit-hit`: it measures fresh, ignores the minimum interval between swaps, respects the authorization given with `cca auto enable`, delivers one swap at a time (run lock) and then wakes stopped sessions. Its origin in events, journals and `auto.log` is `client`. Add `--session <id>` to record the session that stopped (its id and the current folder, never any content) so it is woken after the swap. It prints one JSON line:
+
+```text
+{"version":1,"action":"swap","reason":"exit-blocked","swapped":true,"from":"personal","to":"work-b","activeAccountId":"work-b","firstReturnAt":null,"message":"Swapped the active account from personal to work-b. Launch the process again."}
+```
+
+`action` is `swap`, `keep`, `wait` (every account is limited; `firstReturnAt` is when the first one comes back), `error` or `disabled`. Exit code `0` when `cca` decided (even if it did not swap), `1` when the swap failed and was reverted, `2` when unattended swapping is not authorized (`disabled`). Without `--json` it prints one short sentence.
+
+**Which credential to use.** Always the default slot's: launch `claude` without `CLAUDE_CONFIG_DIR`. `cca` changes the credential in that slot, so after a swap it is enough to launch the process again; there is no per-account folder to follow.
 
 ## Notifications
 

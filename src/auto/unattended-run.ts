@@ -66,6 +66,8 @@ export interface UnattendedContext {
   readonly fresh?: boolean;
   /** Claude Code just reported a limit (the limit hook): measures fresh and any exit skips the minimum interval between swaps. */
   readonly limitHit?: boolean;
+  /** The run was asked for by an external client (`cca limit-hit`): only changes the origin written to events, journals and the log. */
+  readonly client?: boolean;
   /** A run of the schedule: it measures again (ignoring the cache) when the last real measurement is older than `minMeasureSeconds`. */
   readonly scheduled?: boolean;
   readonly paths: CcaPaths;

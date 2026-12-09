@@ -177,10 +177,10 @@ describe("origin of a swap: manual commands", () => {
     ).not.toHaveProperty("origin");
   });
 
-  it("given the origin values, when they are listed, then there are exactly the five documented ones", () => {
+  it("given the origin values, when they are listed, then there are exactly the six documented ones", () => {
     // Given / When / Then
     expect([...ORIGIN_VALUES].sort()).toEqual(
-      ["external", "limit-hook", "manual-auto", "manual-swap", "scheduled"].sort(),
+      ["client", "external", "limit-hook", "manual-auto", "manual-swap", "scheduled"].sort(),
     );
   });
 });

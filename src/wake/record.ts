@@ -73,3 +73,16 @@ export async function recordStalledSession(
   });
   return true;
 }
+
+/**
+ * Records a stopped session that an external client names directly (`cca limit-hit --session`): only the session id
+ * and the folder, never any conversation content. Returns false when the id is not usable.
+ */
+export async function recordClientSession(
+  deps: RecordDeps,
+  sessionId: string,
+  cwd: string,
+  pid: number | null,
+): Promise<boolean> {
+  return recordStalledSession(deps, JSON.stringify({ session_id: sessionId, cwd }), pid);
+}

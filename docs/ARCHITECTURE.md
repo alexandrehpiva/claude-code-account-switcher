@@ -83,7 +83,7 @@ Every step is written to the journal before it runs. See [SECURITY-MODEL.md](SEC
 
 ## Control flow of an unattended run
 
-`cca auto --apply --unattended` (launchd or the `StopFailure` hook) does one cycle in `auto/unattended-run.ts`:
+`cca auto --apply --unattended` (launchd or the `StopFailure` hook) and `cca limit-hit` (a client such as an assistant; same cycle, origin `client`, stable output) do one cycle in `auto/unattended-run.ts`:
 
 1. Sync the vault state with what the default login shows (a swap made outside `cca` is detected by the account hash).
 2. Measure the usage of every measurable account (cache of 5 minutes, `--fresh` ignores it).
