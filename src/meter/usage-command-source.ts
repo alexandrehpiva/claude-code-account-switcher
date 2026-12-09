@@ -9,18 +9,18 @@ const ENV_BINARY = "/usr/bin/env";
 export interface UsageCommandSourceOptions {
   readonly runner: ProcessRunner;
   readonly clock: ClockPort;
-  /** Binário do Claude Code (nome no PATH ou caminho absoluto). */
+  /** Claude Code binary (name on PATH or absolute path). */
   readonly claudeCommand: string;
-  /** Pasta base das pastas neutras onde o `claude -p /usage` roda (uma por conta, fora de qualquer projeto). */
+  /** Base folder of the neutral folders where `claude -p /usage` runs (one per account, outside any project). */
   readonly probeDir: string;
   readonly timeoutMs?: number;
   readonly defaultTimeZone?: string;
 }
 
 /**
- * Mede o uso rodando `claude -p /usage` com `CLAUDE_CONFIG_DIR` da conta, como o assistente faz
- * (the assistant, `src/agent/usage-probe.ts`). Não usa o modelo. A variável vai por `/usr/bin/env`, para o `cca`
- * não precisar ler nem copiar `process.env`; a conta de slot padrão não define a variável.
+ * Measures usage by running `claude -p /usage` with the account's `CLAUDE_CONFIG_DIR`. It does not use the model.
+ * The variable is passed through `/usr/bin/env`, so `cca` never has to read or copy `process.env`; the default-slot
+ * account does not set the variable.
  */
 export class UsageCommandSource implements UsageSource {
   readonly kind: UsageSample["source"] = "usage-command";
@@ -42,7 +42,7 @@ export class UsageCommandSource implements UsageSource {
       source: this.kind,
       ...(this.options.defaultTimeZone ? { defaultTimeZone: this.options.defaultTimeZone } : {}),
     });
-    if (sample === null) throw new UsageSourceError("o /usage respondeu num formato que não reconheço");
+    if (sample === null) throw new UsageSourceError("/usage answered in a format that is not recognized");
     return sample;
   }
 }

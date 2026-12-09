@@ -10,13 +10,13 @@ export const MeterOrigin = {
 } as const;
 export type MeterOrigin = (typeof MeterOrigin)[keyof typeof MeterOrigin];
 
-/** Leitura de uso de uma conta. `measured` = false significa "não medido" (nunca uma exceção). */
+/** Usage reading for an account. `measured` = false means "not measured" (never an exception). */
 export interface MeterReading {
   readonly accountId: AccountId;
   readonly sample: UsageSample;
   readonly measured: boolean;
   readonly origin: MeterOrigin;
-  /** Falhas de fonte em texto seguro para o dono (sem saída de processo). */
+  /** Source failures as text that is safe to show (no process output). */
   readonly failures: readonly string[];
 }
 
@@ -27,16 +27,16 @@ export interface UsageMeterOptions {
 }
 
 export interface MeasureOptions {
-  /** false = só cache e fontes de arquivo; nunca roda `claude`. */
+  /** false = cache and file sources only; never runs `claude`. */
   readonly live: boolean;
-  /** true = ignora o cache e mede de novo (usado quando o limite acaba de aparecer). */
+  /** true = ignores the cache and measures again (used when the limit has just appeared). */
   readonly fresh?: boolean;
 }
 
 /**
- * Mede o uso das contas: cache com TTL, depois as fontes na ordem dada (as que rodam processo só com `live`).
- * Contas duplicadas (mesmo `accountHash`) são medidas uma vez e a amostra vale para o grupo.
- * Falha de fonte vira amostra "não medido"; o medidor nunca lança por causa de uma fonte.
+ * Measures account usage: cache with a TTL, then the sources in the given order (those that run a process only with `live`).
+ * Duplicate accounts (same `accountHash`) are measured once and the sample applies to the whole group.
+ * A source failure becomes a "not measured" sample; the meter never throws because of a source.
  */
 export class UsageMeter {
   constructor(private readonly options: UsageMeterOptions) {}
@@ -48,8 +48,9 @@ export class UsageMeter {
 
     await Promise.all(
       groups.map(async (group) => {
-        // Conta só no cofre (sem pasta) não é medível por processo: tenta primeiro quem tem pasta própria e segue
-        // para o próximo do grupo até um medir. Todos são a mesma conta real, então qualquer medida vale para o grupo.
+        // An account that exists only in the vault (no folder) cannot be measured by a process: try the members with their
+        // own folder first and move on to the next of the group until one measures. They are all the same real account,
+        // so any measurement applies to the whole group.
         const ordered = [...group].sort(
           (a, b) => Number(a.configDir === null) - Number(b.configDir === null),
         );
@@ -75,7 +76,7 @@ export class UsageMeter {
     try {
       await this.options.cache.store(fresh);
     } catch {
-      // Gravar o cache é otimização: falhar aqui não pode derrubar o status.
+      // Writing the cache is an optimization: failing here must not break status.
     }
     return accounts.flatMap((account) => {
       const reading = results.get(account.id);
@@ -109,7 +110,7 @@ export class UsageMeter {
         }
       } catch (error) {
         failures.push(
-          `${source.kind}: ${error instanceof UsageSourceError ? error.message : "falha ao ler a fonte"}`,
+          `${source.kind}: ${error instanceof UsageSourceError ? error.message : "failed to read the source"}`,
         );
       }
     }
@@ -140,7 +141,7 @@ export function unmeasuredSample(
   };
 }
 
-/** Contas com o mesmo `accountHash` ficam juntas (o primeiro do grupo é quem mede); as demais ficam sozinhas. */
+/** Accounts with the same `accountHash` stay together (the first of the group does the measuring); the others stay alone. */
 function groupByRealAccount(accounts: readonly AccountRecord[]): AccountRecord[][] {
   const groups: AccountRecord[][] = [];
   const byHash = new Map<string, AccountRecord[]>();

@@ -13,8 +13,8 @@ import {
   USER_HOME,
 } from "./launcher-fixtures.js";
 
-describe("ambiente da conta", () => {
-  it("dado conta B com pasta própria, quando monta o ambiente, então CLAUDE_CONFIG_DIR aponta para a pasta de B e o resto é preservado", () => {
+describe("account environment", () => {
+  it("given account B with its own folder, when it builds the environment, then CLAUDE_CONFIG_DIR points to B's folder and the rest is preserved", () => {
     const { env, configDir } = buildAccountEnvironment(
       ACCOUNT_B,
       { PATH: "/usr/bin", HOME: USER_HOME },
@@ -26,10 +26,10 @@ describe("ambiente da conta", () => {
     expect(env.PATH).toBe("/usr/bin");
   });
 
-  it("dado conta de slot padrão e CLAUDE_CONFIG_DIR herdado, quando monta o ambiente, então a variável não existe no filho", () => {
+  it("given a default-slot account and an inherited CLAUDE_CONFIG_DIR, when it builds the environment, then the variable does not exist in the child", () => {
     const { env, configDir } = buildAccountEnvironment(
       ACCOUNT_DEFAULT_SLOT,
-      { PATH: "/usr/bin", CLAUDE_CONFIG_DIR: "/outra/pasta" },
+      { PATH: "/usr/bin", CLAUDE_CONFIG_DIR: "/other/folder" },
       USER_HOME,
     );
 
@@ -38,69 +38,69 @@ describe("ambiente da conta", () => {
     expect(env.PATH).toBe("/usr/bin");
   });
 
-  it("dado ambiente com token por processo e pasta de credencial herdados, quando monta, então são removidos do filho", () => {
+  it("given an environment with an inherited per-process token and credential folder, when it builds, then they are removed from the child", () => {
     const { env } = buildAccountEnvironment(
       ACCOUNT_B,
       {
         CLAUDE_CODE_OAUTH_TOKEN: FAKE_OAUTH_TOKEN,
         CLAUDE_CODE_OAUTH_REFRESH_TOKEN: FAKE_OAUTH_TOKEN,
         CLAUDE_SECURESTORAGE_CONFIG_DIR: "/x",
-        CLAUDE_CONFIG_DIR: "/herdada",
+        CLAUDE_CONFIG_DIR: "/inherited",
       },
       USER_HOME,
     );
 
     expect(Object.keys(env).sort()).toEqual(["CLAUDE_CONFIG_DIR"]);
-    expect(env.CLAUDE_CONFIG_DIR).not.toBe("/herdada");
+    expect(env.CLAUDE_CONFIG_DIR).not.toBe("/inherited");
   });
 
-  it("dado ambiente base, quando monta, então o objeto base não é alterado", () => {
-    const base = { CLAUDE_CONFIG_DIR: "/herdada", PATH: "/bin" };
+  it("given a base environment, when it builds, then the base object is not modified", () => {
+    const base = { CLAUDE_CONFIG_DIR: "/inherited", PATH: "/bin" };
 
     buildAccountEnvironment(ACCOUNT_DEFAULT_SLOT, base, USER_HOME);
 
-    expect(base).toEqual({ CLAUDE_CONFIG_DIR: "/herdada", PATH: "/bin" });
+    expect(base).toEqual({ CLAUDE_CONFIG_DIR: "/inherited", PATH: "/bin" });
   });
 
-  it("dado pasta com til, quando resolve, então expande para a home do usuário", () => {
+  it("given a folder with a tilde, when it resolves, then it expands to the user home", () => {
     const account = makeAccount({ id: "t", configDir: "~/.claude-accounts/claude-t" });
 
     expect(resolveConfigDir(account, USER_HOME)).toBe(`${USER_HOME}/.claude-accounts/claude-t`);
   });
 
-  it("dado pasta relativa, quando resolve, então recusa com texto em português", () => {
-    const account = makeAccount({ id: "r", configDir: "relativa/pasta" });
+  it("given a relative folder, when it resolves, then it refuses with an English message", () => {
+    const account = makeAccount({ id: "r", configDir: "relative/folder" });
 
-    expect(() => resolveConfigDir(account, USER_HOME)).toThrow(/caminho absoluto/);
+    expect(() => resolveConfigDir(account, USER_HOME)).toThrow(/not an absolute path/);
   });
 
-  it("dado conta com ~/.claude explícito, quando monta, então avisa que é outro item do Keychain", () => {
+  it("given an account with an explicit ~/.claude, when it builds, then it warns that it is a different Keychain item", () => {
     const account = makeAccount({ id: "e", configDir: `${USER_HOME}/.claude` });
 
     const { warnings } = buildAccountEnvironment(account, {}, USER_HOME);
 
     expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toMatch(/outro item do Keychain/);
+    expect(warnings[0]).toMatch(/different Keychain item/);
   });
 });
 
-describe("linhas de shell", () => {
-  it("dado conta B, quando renderiza, então exporta a pasta entre aspas e remove as demais variáveis de conta", () => {
-    const text = renderShellEnv(`${USER_HOME}/pasta com espaço`);
+describe("shell lines", () => {
+  it("given account B, when it renders, then it exports the quoted folder and unsets the other account variables", () => {
+    const text = renderShellEnv(`${USER_HOME}/folder with space`);
 
-    expect(text).toContain(`export CLAUDE_CONFIG_DIR='${USER_HOME}/pasta com espaço'`);
+    expect(text).toContain(`export CLAUDE_CONFIG_DIR='${USER_HOME}/folder with space'`);
     expect(text).toContain("unset CLAUDE_CODE_OAUTH_TOKEN");
     expect(text).not.toContain("unset CLAUDE_CONFIG_DIR");
   });
 
-  it("dado slot padrão, quando renderiza, então remove CLAUDE_CONFIG_DIR em vez de exportar", () => {
+  it("given the default slot, when it renders, then it unsets CLAUDE_CONFIG_DIR instead of exporting", () => {
     const text = renderShellEnv(null);
 
     expect(text).toContain("unset CLAUDE_CONFIG_DIR");
     expect(text).not.toContain("export");
   });
 
-  it("dado valor com aspa simples, quando escapa, então o shell recebe o valor literal", () => {
+  it("given a value with a single quote, when it escapes, then the shell receives the literal value", () => {
     expect(shellQuote("a'b")).toBe(`'a'\\''b'`);
   });
 });

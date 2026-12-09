@@ -35,7 +35,7 @@ class ScriptedSource implements UsageSource {
   }
 }
 
-describe("meter: medidor", () => {
+describe("meter: usage meter", () => {
   let box: Sandbox;
   let clock: FakeClock;
   let cache: UsageCache;
@@ -48,7 +48,7 @@ describe("meter: medidor", () => {
     await box.cleanup();
   });
 
-  it("dado status sem --live, quando mede, então nunca usa fonte que roda processo", async () => {
+  it("given status without --live, when measuring, then it never uses a source that spawns a process", async () => {
     // Given
     const command = new ScriptedSource("usage-command", true, (account) =>
       sampleFor(account, 50, "usage-command"),
@@ -64,7 +64,7 @@ describe("meter: medidor", () => {
     expect(reading?.sample.fiveHourPercent).toBeNull();
   });
 
-  it("dado --live, quando mede, então usa a fonte de processo e grava no cache", async () => {
+  it("given --live, when measuring, then it uses the process source and writes to the cache", async () => {
     // Given
     const command = new ScriptedSource("usage-command", true, (account) =>
       sampleFor(account, 50, "usage-command"),
@@ -80,7 +80,7 @@ describe("meter: medidor", () => {
     expect((await cache.fresh()).get("a")?.fiveHourPercent).toBe(50);
   });
 
-  it("dado amostra em cache dentro do TTL, quando mede de novo, então não consulta a fonte; passado o TTL, consulta", async () => {
+  it("given a cached sample within the TTL, when measuring again, then it does not query the source; after the TTL it does", async () => {
     // Given
     const command = new ScriptedSource("usage-command", true, (account) =>
       sampleFor(account, 50, "usage-command"),
@@ -101,7 +101,7 @@ describe("meter: medidor", () => {
     expect(command.calls).toBe(2);
   });
 
-  it("dado amostra em cache dentro do TTL, quando mede com fresh (limite acabou de aparecer), então ignora o cache e consulta a fonte", async () => {
+  it("given a cached sample within the TTL, when measuring with fresh (a limit just appeared), then it ignores the cache and queries the source", async () => {
     // Given
     const command = new ScriptedSource("usage-command", true, (account) =>
       sampleFor(account, 50, "usage-command"),
@@ -119,7 +119,7 @@ describe("meter: medidor", () => {
     expect(command.calls).toBe(2);
   });
 
-  it("dado fonte que falha, quando mede, então vira 'não medido' com motivo seguro e a próxima fonte é tentada", async () => {
+  it("given a failing source, when measuring, then it becomes 'not measured' with a safe reason and the next source is tried", async () => {
     // Given
     const broken = new ScriptedSource(
       "statusline",
@@ -129,7 +129,7 @@ describe("meter: medidor", () => {
     const failing = new ScriptedSource(
       "usage-command",
       true,
-      () => new UsageSourceError("o /usage respondeu num formato que não reconheço"),
+      () => new UsageSourceError("/usage answered in a format that is not recognized"),
     );
     const meter = new UsageMeter({ sources: [broken, failing], cache, clock });
 
@@ -139,13 +139,13 @@ describe("meter: medidor", () => {
     // Then
     expect(reading?.measured).toBe(false);
     expect(reading?.failures).toEqual([
-      "statusline: falha ao ler a fonte",
-      "usage-command: o /usage respondeu num formato que não reconheço",
+      "statusline: failed to read the source",
+      "usage-command: /usage answered in a format that is not recognized",
     ]);
-    expect(JSON.stringify(reading)).not.toContain("segredo-no-caminho");
+    expect(JSON.stringify(reading)).not.toContain("secret-in-path");
   });
 
-  it("dado uma fonte que falha e outra que responde, quando mede, então vale a que respondeu", async () => {
+  it("given one failing source and one that answers, when measuring, then the one that answered wins", async () => {
     // Given
     const broken = new ScriptedSource("statusline", false, () => new Error("boom"));
     const good = new ScriptedSource("rate-limit-header", false, (account) =>
@@ -161,7 +161,7 @@ describe("meter: medidor", () => {
     expect(reading?.sample.source).toBe("rate-limit-header");
   });
 
-  it("dado conta só no cofre (sem pasta) e a gêmea com pasta de medição, quando mede, então mede pela pasta e vale para as duas", async () => {
+  it("given a vault-only account (no folder) and its twin with a measurement folder, when measuring, then it measures through the folder and the result applies to both", async () => {
     // Given
     const command = new ScriptedSource("usage-command", true, (account) =>
       account.configDir === null ? null : sampleFor(account, 100, "usage-command"),
@@ -185,7 +185,7 @@ describe("meter: medidor", () => {
     expect(command.calls).toBe(1);
   });
 
-  it("dado duas contas com o mesmo accountHash, quando mede, então mede uma vez e a amostra vale para as duas", async () => {
+  it("given two accounts with the same accountHash, when measuring, then it measures once and the sample applies to both", async () => {
     // Given
     const command = new ScriptedSource("usage-command", true, (account) =>
       sampleFor(account, 70, "usage-command"),

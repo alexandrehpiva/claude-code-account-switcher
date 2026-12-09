@@ -19,7 +19,7 @@ class FakeRunner implements ProcessRunner {
   }
 }
 
-describe("meter: fontes de uso", () => {
+describe("meter: usage sources", () => {
   let box: Sandbox;
   let clock: FakeClock;
   beforeEach(async () => {
@@ -33,7 +33,7 @@ describe("meter: fontes de uso", () => {
   describe("UsageCommandSource", () => {
     const output = "Current session: 55% used · resets Dec 7 at 6:00pm (America/Sao_Paulo)";
 
-    it("dado conta com pasta, quando mede, então roda claude -p /usage com CLAUDE_CONFIG_DIR da conta e devolve a amostra", async () => {
+    it("given an account with a folder, when measuring, then it runs claude -p /usage with the account CLAUDE_CONFIG_DIR and returns the sample", async () => {
       // Given
       const runner = new FakeRunner(output);
       const source = new UsageCommandSource({
@@ -44,17 +44,22 @@ describe("meter: fontes de uso", () => {
       });
 
       // When
-      const sample = await source.read(makeAccount({ id: "b", configDir: "/fake/pasta-b" }));
+      const sample = await source.read(makeAccount({ id: "b", configDir: "/fake/folder-b" }));
 
       // Then
       expect(runner.requests).toHaveLength(1);
       expect(runner.requests[0]?.command).toBe("/usr/bin/env");
-      expect(runner.requests[0]?.args).toEqual(["CLAUDE_CONFIG_DIR=/fake/pasta-b", "claude", "-p", "/usage"]);
+      expect(runner.requests[0]?.args).toEqual([
+        "CLAUDE_CONFIG_DIR=/fake/folder-b",
+        "claude",
+        "-p",
+        "/usage",
+      ]);
       expect(runner.requests[0]?.cwd).toBe(join(box.folder("probe"), "b"));
       expect(sample).toMatchObject({ accountId: "b", source: "usage-command", fiveHourPercent: 55 });
     });
 
-    it("dado conta do slot padrão, quando mede, então não define CLAUDE_CONFIG_DIR", async () => {
+    it("given an account in the default slot, when measuring, then it does not set CLAUDE_CONFIG_DIR", async () => {
       // Given
       const runner = new FakeRunner(output);
       const source = new UsageCommandSource({
@@ -65,16 +70,16 @@ describe("meter: fontes de uso", () => {
       });
 
       // When
-      await source.read(makeAccount({ id: "padrao", configDir: null }));
+      await source.read(makeAccount({ id: "default", configDir: null }));
 
       // Then
       expect(runner.requests[0]?.args).toEqual(["claude", "-p", "/usage"]);
     });
 
-    it("dado saída em formato desconhecido, quando mede, então falha com UsageSourceError seguro", async () => {
+    it("given output in an unknown format, when measuring, then it fails with a safe UsageSourceError", async () => {
       // Given
       const source = new UsageCommandSource({
-        runner: new FakeRunner("nada conhecido"),
+        runner: new FakeRunner("nothing known"),
         clock,
         claudeCommand: "claude",
         probeDir: box.folder("probe"),
@@ -86,11 +91,11 @@ describe("meter: fontes de uso", () => {
   });
 
   describe("RateLimitSource", () => {
-    const fileFor = (id: string) => join(box.folder("entrada"), `${id}.txt`);
+    const fileFor = (id: string) => join(box.folder("input"), `${id}.txt`);
 
-    it("dado captura de cabeçalhos anthropic-ratelimit-unified-*, quando lê, então converte fração em percentual e epoch em ISO", async () => {
+    it("given a capture of anthropic-ratelimit-unified-* headers, when reading, then it converts the fraction to a percentage and the epoch to ISO", async () => {
       // Given
-      await mkdir(box.folder("entrada"), { recursive: true });
+      await mkdir(box.folder("input"), { recursive: true });
       await writeFile(
         fileFor("a"),
         [
@@ -120,9 +125,9 @@ describe("meter: fontes de uso", () => {
       });
     });
 
-    it("dado rate_limit_event rejeitado, quando lê, então a conta consta bloqueada até o resetsAt", async () => {
+    it("given a rejected rate_limit_event, when reading, then the account is reported blocked until resetsAt", async () => {
       // Given
-      await mkdir(box.folder("entrada"), { recursive: true });
+      await mkdir(box.folder("input"), { recursive: true });
       const event = {
         type: "rate_limit_event",
         rate_limit_info: {
@@ -146,15 +151,15 @@ describe("meter: fontes de uso", () => {
       });
     });
 
-    it("dado arquivo ausente ou sem nada reconhecido, quando lê, então devolve null (não é erro)", async () => {
+    it("given a missing file or one with nothing recognized, when reading, then it returns null (not an error)", async () => {
       // Given
-      await mkdir(box.folder("entrada"), { recursive: true });
-      await writeFile(fileFor("vazia"), 'linha qualquer\n{"type":"outro"}\n');
+      await mkdir(box.folder("input"), { recursive: true });
+      await writeFile(fileFor("empty"), 'any line\n{"type":"other"}\n');
       const source = new RateLimitSource({ clock, fileFor: (account) => fileFor(account.id) });
 
       // When / Then
-      expect(await source.read(makeAccount({ id: "nao-existe" }))).toBeNull();
-      expect(await source.read(makeAccount({ id: "vazia" }))).toBeNull();
+      expect(await source.read(makeAccount({ id: "does-not-exist" }))).toBeNull();
+      expect(await source.read(makeAccount({ id: "empty" }))).toBeNull();
     });
   });
 
@@ -176,14 +181,14 @@ describe("meter: fontes de uso", () => {
     }
     const limitGuardDir = () => join(box.userHome, ".claude", "limit-guard");
 
-    it("dado cache fresco da statusline, quando lê a conta do slot padrão, então devolve a amostra do mais recente", async () => {
+    it("given a fresh statusline cache, when reading the default-slot account, then it returns the sample of the most recent one", async () => {
       // Given
-      await writeCache("sessao-velha.json", EPOCH_NOW - 120, 10);
-      await writeCache("sessao-nova.json", EPOCH_NOW - 30, 64);
+      await writeCache("old-session.json", EPOCH_NOW - 120, 10);
+      await writeCache("new-session.json", EPOCH_NOW - 30, 64);
       const source = new StatuslineSource({ limitGuardDir: limitGuardDir(), clock });
 
       // When
-      const sample = await source.read(makeAccount({ id: "padrao", configDir: null }));
+      const sample = await source.read(makeAccount({ id: "default", configDir: null }));
 
       // Then
       expect(sample).toMatchObject({
@@ -195,30 +200,30 @@ describe("meter: fontes de uso", () => {
       });
     });
 
-    it("dado cache velho (mais de 10 min), quando lê, então ignora", async () => {
+    it("given a stale cache (over 10 min), when reading, then it ignores it", async () => {
       // Given
-      await writeCache("sessao.json", EPOCH_NOW - 3600, 64);
+      await writeCache("session.json", EPOCH_NOW - 3600, 64);
       const source = new StatuslineSource({ limitGuardDir: limitGuardDir(), clock });
 
       // When / Then
-      expect(await source.read(makeAccount({ id: "padrao", configDir: null }))).toBeNull();
+      expect(await source.read(makeAccount({ id: "default", configDir: null }))).toBeNull();
     });
 
-    it("dado conta com pasta própria, quando lê, então não atribui o dado da statusline a ela", async () => {
+    it("given an account with its own folder, when reading, then it does not attribute the statusline data to it", async () => {
       // Given
-      await writeCache("sessao.json", EPOCH_NOW - 30, 64);
+      await writeCache("session.json", EPOCH_NOW - 30, 64);
       const source = new StatuslineSource({ limitGuardDir: limitGuardDir(), clock });
 
       // When / Then
       expect(await source.read(makeAccount({ id: "b", configDir: "/fake/b" }))).toBeNull();
     });
 
-    it("dado pasta limit-guard inexistente, quando lê, então devolve null", async () => {
+    it("given a missing limit-guard folder, when reading, then it returns null", async () => {
       // Given
       const source = new StatuslineSource({ limitGuardDir: limitGuardDir(), clock });
 
       // When / Then
-      expect(await source.read(makeAccount({ id: "padrao", configDir: null }))).toBeNull();
+      expect(await source.read(makeAccount({ id: "default", configDir: null }))).toBeNull();
     });
   });
 });

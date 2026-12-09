@@ -5,13 +5,13 @@ import type { CcaPaths } from "../src/core/paths.js";
 import { resolvePaths } from "../src/core/paths.js";
 import type { AccountRecord, ClockPort } from "../src/core/types.js";
 
-/** Valores FICTÍCIOS plantados nas fixtures para provar que nada disso vaza para saída ou arquivo. */
+/** FICTIONAL values planted in the fixtures to prove that none of them leaks into output or files. */
 export const PLANTED = {
   uuidA: "11111111-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
   uuidB: "22222222-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
   uuidC: "33333333-cccc-4ccc-8ccc-cccccccccccc",
-  emailA: "alpha.owner@fictional-team.example",
-  emailB: "bravo.owner@fictional-team.example",
+  emailA: "alpha.user@fictional-team.example",
+  emailB: "bravo.user@fictional-team.example",
   emailC: "charlie.private@fictional-home.example",
   accessToken: "sk-ant-oat01-FICTIONAL-ACCESS-TOKEN-0000",
   refreshToken: "sk-ant-ort01-FICTIONAL-REFRESH-TOKEN-0000",
@@ -29,7 +29,7 @@ export class FakeClock implements ClockPort {
   }
 }
 
-/** 07/12/2026 15:00 UTC = 12:00 em São Paulo. */
+/** Fixed reference instant used by the tests (2026-12-07 15:00 UTC). */
 export const NOW = new Date("2026-12-07T15:00:00.000Z");
 
 export interface Sandbox {
@@ -41,7 +41,7 @@ export interface Sandbox {
   cleanup(): Promise<void>;
 }
 
-/** Pasta temporária própria do teste: nunca toca o estado real do usuário. */
+/** A temporary folder owned by the test: never touches the user's real state. */
 export async function makeSandbox(): Promise<Sandbox> {
   const root = await mkdtemp(join(tmpdir(), "cca-test-"));
   const home = join(root, "cca-home");
@@ -65,7 +65,7 @@ export interface FakeOauth {
   readonly extraUsage?: boolean;
 }
 
-/** Escreve um `.claude.json` fictício com `oauthAccount`, mais chaves e tokens que NÃO podem ser lidos nem copiados. */
+/** Writes a fictional `.claude.json` with `oauthAccount`, plus extra keys and tokens that must NOT be read or copied. */
 export async function writeClaudeJson(dir: string, oauth: FakeOauth | null): Promise<void> {
   await mkdir(dir, { recursive: true });
   const document: Record<string, unknown> = {
@@ -81,7 +81,7 @@ export async function writeClaudeJson(dir: string, oauth: FakeOauth | null): Pro
       organizationName: oauth.orgName,
       organizationType: oauth.orgType,
       hasExtraUsageEnabled: oauth.extraUsage ?? false,
-      displayName: "Pessoa Ficticia",
+      displayName: "Fictional Person",
     };
   }
   await writeFile(join(dir, ".claude.json"), JSON.stringify(document), "utf8");
@@ -90,20 +90,20 @@ export async function writeClaudeJson(dir: string, oauth: FakeOauth | null): Pro
 export const OAUTH_A: FakeOauth = {
   uuid: PLANTED.uuidA,
   email: PLANTED.emailA,
-  orgName: "Equipe Ficticia",
+  orgName: "Fictional Team",
   orgType: "claude_team",
   extraUsage: true,
 };
 export const OAUTH_B: FakeOauth = {
   uuid: PLANTED.uuidB,
   email: PLANTED.emailB,
-  orgName: "Equipe Ficticia",
+  orgName: "Fictional Team",
   orgType: "claude_team",
 };
 export const OAUTH_C: FakeOauth = {
   uuid: PLANTED.uuidC,
   email: PLANTED.emailC,
-  orgName: "Casa Ficticia",
+  orgName: "Fictional Home",
   orgType: "claude_pro",
 };
 

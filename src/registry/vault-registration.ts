@@ -6,10 +6,11 @@ export const VaultRegistration = { Added: "added", Updated: "updated", Skipped: 
 export type VaultRegistration = (typeof VaultRegistration)[keyof typeof VaultRegistration];
 
 /**
- * Garante que uma conta guardada no cofre exista no registro (sem segredo: hash, organização, e-mail mascarado).
- * Conta nova entra sem pasta própria (`configDir` nulo = vive no slot padrão ou no cofre) e com a classe derivada
- * da organização; conta já registrada só tem a identidade atualizada (id, rótulo, classe e pasta são do dono).
- * O estado de cofre (`vaulted`) NÃO é gravado aqui: vem do `swap-state.json` (fonte única).
+ * Ensures that an account stored in the vault exists in the registry (no secret: hash, organization, masked email).
+ * A new account is added without its own folder (`configDir` null = lives in the default slot or the vault) and with
+ * the class derived from the organization; an already registered account only has its identity refreshed (id, label,
+ * class and folder are the user's choices).
+ * The vault state (`vaulted`) is NOT written here: it comes from `swap-state.json` (single source of truth).
  */
 export async function registerVaultAccount(
   store: RegistryStore,

@@ -1,2 +1,2 @@
-/** Erro com mensagem já escrita para o dono (português, sem segredo). A CLI mostra o texto dele e nada além. */
+/** Error with a message already written for the user (plain English, no secret). The CLI shows its text and nothing else. */
 export class UserFacingError extends Error {}

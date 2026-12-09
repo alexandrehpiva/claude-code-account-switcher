@@ -2,14 +2,14 @@ import { z } from "zod";
 import type { AccountClass } from "../core/types.js";
 import { accountClassSchema } from "../registry/schema.js";
 
-/** Quem pode usar a pasta: contas de uma das classes OU com um dos ids. Vazio = ninguém. */
+/** Who may use the folder: accounts of one of the classes OR with one of the ids. Empty = nobody. */
 const allowedSchema = z.strictObject({
   classes: z.array(accountClassSchema).default([]),
   ids: z.array(z.string().min(1)).default([]),
 });
 
 const folderRuleSchema = z.strictObject({
-  /** Glob de pasta de trabalho (`**` = vários níveis). `~/` vale como a home do usuário. A primeira regra que casar vence. */
+  /** Working-folder glob (`**` = several levels). `~/` stands for the user's home. The first matching rule wins. */
   glob: z.string().min(1),
   allowed: allowedSchema,
   note: z.string().optional(),
@@ -17,7 +17,7 @@ const folderRuleSchema = z.strictObject({
 
 export const policySchema = z.strictObject({
   version: z.literal(1),
-  /** Vale para as pastas que nenhuma regra cobre. */
+  /** Applies to folders that no rule covers. */
   defaultAllowed: allowedSchema,
   folderRules: z.array(folderRuleSchema),
 });

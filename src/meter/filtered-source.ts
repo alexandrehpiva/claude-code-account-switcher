@@ -2,9 +2,9 @@ import type { AccountRecord, UsageSample } from "../core/types.js";
 import type { UsageSource } from "./usage-source.js";
 
 /**
- * Envolve uma fonte e a desliga para as contas em que ela daria a resposta errada. Exemplo: o `claude -p /usage`
- * de uma conta sem pasta própria mede o slot padrão, que pode estar com outra conta; para uma conta guardada no
- * cofre essa fonte não vale e a conta fica só com cache e arquivos.
+ * Wraps a source and turns it off for accounts where it would give the wrong answer. Example: `claude -p /usage`
+ * for an account without its own folder measures the default slot, which may hold another account; for an account
+ * stored in the vault that source does not apply and the account is left with only the cache and files.
  */
 export class FilteredUsageSource implements UsageSource {
   readonly kind: UsageSample["source"];

@@ -1,5 +1,5 @@
-/** Fuso do dono; usado quando a saída do `/usage` não traz fuso ou traz um que não existe. */
-export const DEFAULT_TIME_ZONE = "America/Sao_Paulo";
+/** Fallback time zone, used when the `/usage` output has no time zone or names one that does not exist. */
+export const DEFAULT_TIME_ZONE = "UTC";
 
 const MS_PER_MINUTE = 60_000;
 
@@ -20,7 +20,7 @@ export function isValidTimeZone(timeZone: string): boolean {
   }
 }
 
-/** Relógio de parede de um instante em um fuso. */
+/** Wall-clock time of an instant in a time zone. */
 export function wallClockOf(date: Date, timeZone: string): WallClock {
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone,
@@ -41,7 +41,7 @@ export function wallClockOf(date: Date, timeZone: string): WallClock {
   };
 }
 
-/** Instante UTC que corresponde a um relógio de parede em um fuso (resolve o horário de verão em duas passadas). */
+/** UTC instant that corresponds to a wall-clock time in a time zone (resolves daylight saving time in two passes). */
 export function wallClockToDate(wall: WallClock, timeZone: string): Date {
   const asUtc = Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute);
   let guess = asUtc - offsetMinutes(new Date(asUtc), timeZone) * MS_PER_MINUTE;
@@ -49,11 +49,11 @@ export function wallClockToDate(wall: WallClock, timeZone: string): Date {
   return new Date(guess);
 }
 
-/** `08/12 14:30` no fuso dado. */
+/** `2026-12-08 14:30` in the given time zone. */
 export function formatInstantPt(value: Date | string, timeZone: string = DEFAULT_TIME_ZONE): string {
   const wall = wallClockOf(typeof value === "string" ? new Date(value) : value, timeZone);
   const two = (n: number): string => String(n).padStart(2, "0");
-  return `${two(wall.day)}/${two(wall.month)} ${two(wall.hour)}:${two(wall.minute)}`;
+  return `${wall.year}-${two(wall.month)}-${two(wall.day)} ${two(wall.hour)}:${two(wall.minute)}`;
 }
 
 function offsetMinutes(date: Date, timeZone: string): number {

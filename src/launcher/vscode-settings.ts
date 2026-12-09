@@ -11,22 +11,22 @@ import {
 import { LauncherError } from "./errors.js";
 import type { ConfirmPrompt } from "./ports.js";
 
-/** Variáveis que o cca gerencia nas settings (CLAUDE_CONFIG_DIR): trocar de conta remove as que não valem mais. */
+/** Variables that cca manages in the settings (CLAUDE_CONFIG_DIR): switching accounts removes the ones that no longer apply. */
 const MANAGED_ENV_NAMES: readonly string[] = [CONFIG_DIR_ENV];
 
 export type SettingsObject = Record<string, unknown>;
 
 export interface VscodeSnippet {
   readonly via: VscodeVia;
-  /** Chaves de settings.json a mesclar na pasta de trabalho. Sem segredo: só o caminho da pasta da conta. */
+  /** settings.json keys to merge into the working folder. No secret: only the account folder path. */
   readonly settings: SettingsObject;
 }
 
 /**
- * Trecho de configuração por pasta de trabalho.
- * - panel: `claudeCode.environmentVariables` (lista de {name, value}); slot padrão = lista vazia (sem a variável).
- * - terminal: o Claude Code roda no terminal integrado, que herda `terminal.integrated.env.osx`;
- *   slot padrão = `null` (VS Code remove a variável do terminal).
+ * Configuration snippet per working folder.
+ * - panel: `claudeCode.environmentVariables` (list of {name, value}); default slot = empty list (no variable).
+ * - terminal: Claude Code runs in the integrated terminal, which inherits `terminal.integrated.env.osx`;
+ *   default slot = `null` (VS Code removes the variable from the terminal).
  */
 export function buildVscodeSnippet(configDir: string | null, via: VscodeVia): VscodeSnippet {
   if (via === VscodeVia.Panel) {
@@ -46,18 +46,18 @@ export function renderVscodeSnippet(snippet: VscodeSnippet): string {
   return `${JSON.stringify(snippet.settings, null, 2)}\n`;
 }
 
-/** Avisos em português que acompanham o trecho. Fatos de origem: E07/E20 e o package.json da extensão 2.1.337. */
+/** Notes that accompany the snippet. Based on the package.json of extension version 2.1.337. */
 export function vscodeNotes(via: VscodeVia): string[] {
   const notes = [
-    "A extensão só segue a mudança depois de recarregar a janela (Developer: Reload Window), não o aplicativo. Conversas já abertas continuam na conta antiga.",
+    "The extension only follows the change after the window is reloaded (Developer: Reload Window), not the whole app. Conversations that are already open stay on the old account.",
   ];
   if (via === VscodeVia.Panel) {
     notes.push(
-      "Atenção: no package.json da extensão 2.1.337 esta setting tem escopo 'machine'. Pelo comportamento documentado do VS Code (não testado aqui), configuração de escopo 'machine' vale só nas settings de usuário, e o VS Code ignora no .vscode/settings.json da pasta. Se ignorar, use --via terminal.",
+      "Note: in the package.json of extension version 2.1.337 this setting has 'machine' scope. According to documented VS Code behavior (not tested here), a 'machine'-scoped setting only applies in the user settings, and VS Code ignores it in the folder's .vscode/settings.json. If it is ignored, use --via terminal.",
     );
   } else {
     notes.push(
-      "O modo terminal abre o Claude Code no terminal integrado (claudeCode.useTerminal) e a conta vem do ambiente do terminal da pasta. Comportamento no VS Code não testado aqui. Só macOS (terminal.integrated.env.osx).",
+      "Terminal mode opens Claude Code in the integrated terminal (claudeCode.useTerminal) and the account comes from the folder's terminal environment. VS Code behavior not tested here. macOS only (terminal.integrated.env.osx).",
     );
   }
   return notes;
@@ -67,16 +67,18 @@ function asRecord(value: unknown, what: string): SettingsObject {
   if (typeof value === "object" && value !== null && !Array.isArray(value)) {
     return { ...(value as SettingsObject) };
   }
-  throw new LauncherError(`${what} tem formato inesperado; não gravo para não perder configuração.`);
+  throw new LauncherError(
+    `${what} has an unexpected format; nothing was written, so no configuration is lost.`,
+  );
 }
 
-/** Mescla o trecho nas settings existentes, tocando só nas chaves do trecho (e só em CLAUDE_CONFIG_DIR dentro delas). */
+/** Merges the snippet into the existing settings, touching only the snippet's keys (and only CLAUDE_CONFIG_DIR inside them). */
 export function mergeVscodeSettings(existing: SettingsObject, snippet: VscodeSnippet): SettingsObject {
   const merged: SettingsObject = { ...existing };
   if (snippet.via === VscodeVia.Panel) {
     const current = existing[VSCODE_ENV_VARIABLES_KEY];
     if (current !== undefined && !Array.isArray(current)) {
-      throw new LauncherError(`${VSCODE_ENV_VARIABLES_KEY} tem formato inesperado; não gravo.`);
+      throw new LauncherError(`${VSCODE_ENV_VARIABLES_KEY} has an unexpected format; nothing was written.`);
     }
     const kept = (current ?? []).filter((entry: unknown) => {
       return !(
@@ -117,7 +119,7 @@ async function readExistingSettings(path: string): Promise<SettingsObject> {
   } catch (error) {
     if (error instanceof LauncherError) throw error;
     throw new LauncherError(
-      `Não consegui ler ${path} como JSON puro (comentários ou vírgula sobrando?). Não gravo; cole o trecho à mão.`,
+      `Could not read ${path} as plain JSON (comments or a trailing comma?). Nothing was written; paste the snippet by hand.`,
     );
   }
 }
@@ -127,7 +129,7 @@ export interface WriteResult {
   readonly written: boolean;
 }
 
-/** Grava o trecho em <pasta>/.vscode/settings.json depois da confirmação do dono; escrita atômica (temporário + rename). */
+/** Writes the snippet to <folder>/.vscode/settings.json after the user confirms; atomic write (temporary file + rename). */
 export async function writeVscodeSettings(
   folder: string,
   snippet: VscodeSnippet,
@@ -136,7 +138,7 @@ export async function writeVscodeSettings(
   const path = folderSettingsPath(folder);
   const merged = mergeVscodeSettings(await readExistingSettings(path), snippet);
   const accepted = await confirm(
-    `Gravar em ${path}? O arquivo é reescrito como JSON (formatação pode mudar); as demais chaves ficam como estão.`,
+    `Write to ${path}? The file is rewritten as JSON (formatting may change); the other keys stay as they are.`,
   );
   if (!accepted) return { path, written: false };
   await mkdir(dirname(path), { recursive: true });

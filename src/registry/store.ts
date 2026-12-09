@@ -4,7 +4,7 @@ import { groupDuplicates } from "./duplicates.js";
 import { type RegistryFile, registryFileSchema } from "./schema.js";
 import { UserFacingError } from "./user-error.js";
 
-/** Erro com texto pronto para o dono. Nunca carrega o conteúdo do arquivo. */
+/** Error with a message ready for the user. Never carries the file contents. */
 export class RegistryError extends UserFacingError {}
 
 export const EMPTY_REGISTRY: RegistryFile = { version: 1, accounts: [] };
@@ -12,27 +12,29 @@ export const EMPTY_REGISTRY: RegistryFile = { version: 1, accounts: [] };
 export class RegistryStore {
   constructor(private readonly file: string) {}
 
-  /** Arquivo ausente = registro vazio. Arquivo inválido = erro que cita só o campo, não o valor. */
+  /** Missing file = empty registry. Invalid file = an error that names only the field, not the value. */
   async load(): Promise<RegistryFile> {
     let raw: unknown;
     try {
       raw = await readJsonIfExists(this.file);
     } catch {
-      throw new RegistryError("O accounts.json não é um JSON válido. Não mexi nele.");
+      throw new RegistryError("accounts.json is not valid JSON. It was left untouched.");
     }
     if (raw === undefined) return EMPTY_REGISTRY;
     const parsed = registryFileSchema.safeParse(raw);
     if (!parsed.success) {
       const where = parsed.error.issues
         .slice(0, 3)
-        .map((issue) => issue.path.join(".") || "(raiz)")
+        .map((issue) => issue.path.join(".") || "(root)")
         .join(", ");
-      throw new RegistryError(`O accounts.json tem formato inesperado (campos: ${where}). Não mexi nele.`);
+      throw new RegistryError(
+        `accounts.json has an unexpected format (fields: ${where}). It was left untouched.`,
+      );
     }
     return parsed.data;
   }
 
-  /** Grava as contas marcando os grupos duplicados. Escrita atômica, modo 0600. */
+  /** Saves the accounts, marking duplicate groups. Atomic write, mode 0600. */
   async save(accounts: readonly AccountRecord[]): Promise<RegistryFile> {
     const duplicateGroups = groupDuplicates(accounts);
     const next: RegistryFile = {

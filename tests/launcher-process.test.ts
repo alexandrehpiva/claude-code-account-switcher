@@ -13,10 +13,10 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-describe("NodeProcessRunner (processo real, sem claude)", () => {
+describe("NodeProcessRunner (processo real, without claude)", () => {
   const runner = new NodeProcessRunner();
 
-  it("dado filho que sai com 7, quando executa, então devolve 7", async () => {
+  it("given a child that exits with 7, when it runs, then it returns 7", async () => {
     const code = await runner.run({
       command: process.execPath,
       args: ["-e", "process.exit(7)"],
@@ -27,24 +27,24 @@ describe("NodeProcessRunner (processo real, sem claude)", () => {
     expect(code).toBe(7);
   });
 
-  it("dado ambiente e cwd, quando executa, então o filho enxerga só o ambiente informado e roda no cwd", async () => {
-    const out = join(dir, "saida.json");
-    const script = `require("node:fs").writeFileSync(${JSON.stringify(out)}, JSON.stringify({cwd: process.cwd(), cfg: process.env.CLAUDE_CONFIG_DIR ?? null, other: process.env.NAO_INFORMADA ?? null}))`;
+  it("given an environment and cwd, when it runs, then the child sees only the given environment and runs in the cwd", async () => {
+    const out = join(dir, "output.json");
+    const script = `require("node:fs").writeFileSync(${JSON.stringify(out)}, JSON.stringify({cwd: process.cwd(), cfg: process.env.CLAUDE_CONFIG_DIR ?? null, other: process.env.NOT_PROVIDED ?? null}))`;
 
     await runner.run({
       command: process.execPath,
       args: ["-e", script],
-      env: { CLAUDE_CONFIG_DIR: "/fake-home/pasta-b" },
+      env: { CLAUDE_CONFIG_DIR: "/fake-home/folder-b" },
       cwd: dir,
     });
 
     const seen = JSON.parse(await readFile(out, "utf8"));
-    expect(seen.cfg).toBe("/fake-home/pasta-b");
+    expect(seen.cfg).toBe("/fake-home/folder-b");
     expect(seen.other).toBeNull();
     expect(await realpath(seen.cwd)).toBe(await realpath(dir));
   });
 
-  it("dado filho morto por sinal, quando executa, então devolve 128 mais o número do sinal", async () => {
+  it("given a child killed by a signal, when it runs, then it returns 128 plus the signal number", async () => {
     const code = await runner.run({
       command: process.execPath,
       args: ["-e", 'process.kill(process.pid, "SIGTERM"); setTimeout(() => {}, 5000)'],
@@ -55,8 +55,8 @@ describe("NodeProcessRunner (processo real, sem claude)", () => {
     expect(code).toBe(128 + 15);
   });
 
-  it("dado comando inexistente, quando executa, então falha com código 127 e texto em português", async () => {
-    const attempt = runner.run({ command: "cca-comando-que-nao-existe", args: [], env: {}, cwd: dir });
+  it("given a nonexistent command, when it runs, then it fails with code 127 and an English message", async () => {
+    const attempt = runner.run({ command: "cca-command-that-does-not-exist", args: [], env: {}, cwd: dir });
 
     await expect(attempt).rejects.toBeInstanceOf(LauncherError);
     await expect(attempt).rejects.toMatchObject({ exitCode: 127 });
@@ -64,26 +64,26 @@ describe("NodeProcessRunner (processo real, sem claude)", () => {
 });
 
 describe("FileAccountDirectory", () => {
-  it("dado accounts.json válido, quando lê uma conta por id, então devolve o registro; id desconhecido devolve undefined", async () => {
+  it("given a valid accounts.json, when it reads an account by id, then it returns the record; an unknown id returns undefined", async () => {
     const file = join(dir, "accounts.json");
     await writeFile(file, JSON.stringify({ version: 1, accounts: [ACCOUNT_B] }));
     const directory = new FileAccountDirectory(file);
 
     expect(await directory.get("work-b")).toEqual(ACCOUNT_B);
-    expect(await directory.get("outra")).toBeUndefined();
+    expect(await directory.get("other")).toBeUndefined();
   });
 
-  it("dado registro inexistente, quando lê, então devolve undefined sem criar nada", async () => {
-    const directory = new FileAccountDirectory(join(dir, "pasta", "accounts.json"));
+  it("given a missing registry, when it reads, then it returns undefined without creating anything", async () => {
+    const directory = new FileAccountDirectory(join(dir, "folder", "accounts.json"));
 
     expect(await directory.get("work-b")).toBeUndefined();
     await expect(readdir(dir)).resolves.toEqual([]);
   });
 
-  it("dado registro com formato inválido, quando lê, então falha em português sem ecoar o conteúdo", async () => {
+  it("given a registry with an invalid format, when it reads, then it fails in English without echoing the content", async () => {
     const file = join(dir, "accounts.json");
     await writeFile(file, JSON.stringify({ version: 2, accounts: [{ id: USER_HOME }] }));
 
-    await expect(new FileAccountDirectory(file).get("x")).rejects.toThrow(/inválido/);
+    await expect(new FileAccountDirectory(file).get("x")).rejects.toThrow(/is invalid/);
   });
 });

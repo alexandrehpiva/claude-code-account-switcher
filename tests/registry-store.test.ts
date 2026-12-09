@@ -12,7 +12,7 @@ describe("registry: store", () => {
     await box.cleanup();
   });
 
-  it("dado arquivo ausente, quando carrega, então devolve registro vazio", async () => {
+  it("given a missing file, when loading, then it returns an empty registry", async () => {
     // When
     const registry = await new RegistryStore(box.paths.registryFile).load();
 
@@ -20,7 +20,7 @@ describe("registry: store", () => {
     expect(registry).toEqual({ version: 1, accounts: [] });
   });
 
-  it("dado contas, quando salva, então grava e recarrega iguais e não deixa arquivo temporário", async () => {
+  it("given accounts, when saving, then it writes and reloads them identical and leaves no temporary file", async () => {
     // Given
     const store = new RegistryStore(box.paths.registryFile);
     const accounts = [
@@ -38,11 +38,11 @@ describe("registry: store", () => {
     ).toEqual([]);
   });
 
-  it("dado campo extra no arquivo (e-mail completo colado à mão), quando carrega, então recusa citando o campo e não o valor", async () => {
+  it("given an extra field in the file (full email pasted by hand), when loading, then it refuses naming the field and not the value", async () => {
     // Given
     await new RegistryStore(box.paths.registryFile).save([makeAccount({ id: "a" })]);
     const document = JSON.parse(await readFile(box.paths.registryFile, "utf8"));
-    document.accounts[0].emailAddress = "pessoa.completa@exemplo.example";
+    document.accounts[0].emailAddress = "full.person@example.invalid";
     await writeFile(box.paths.registryFile, JSON.stringify(document), "utf8");
 
     // When
@@ -50,16 +50,16 @@ describe("registry: store", () => {
 
     // Then
     await expect(result).rejects.toBeInstanceOf(RegistryError);
-    await expect(result).rejects.not.toThrow(/pessoa\.completa/);
+    await expect(result).rejects.not.toThrow(/full\.person/);
   });
 
-  it("dado JSON quebrado, quando carrega, então erro em português sem mexer no arquivo", async () => {
+  it("given broken JSON, when loading, then it fails with a clear error and leaves the file untouched", async () => {
     // Given
     await new RegistryStore(box.paths.registryFile).save([]);
-    await writeFile(box.paths.registryFile, "{ quebrado", "utf8");
+    await writeFile(box.paths.registryFile, "{ broken", "utf8");
 
     // When / Then
-    await expect(new RegistryStore(box.paths.registryFile).load()).rejects.toThrow("não é um JSON válido");
-    expect(await readFile(box.paths.registryFile, "utf8")).toBe("{ quebrado");
+    await expect(new RegistryStore(box.paths.registryFile).load()).rejects.toThrow("is not valid JSON");
+    expect(await readFile(box.paths.registryFile, "utf8")).toBe("{ broken");
   });
 });

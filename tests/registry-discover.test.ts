@@ -27,9 +27,9 @@ describe("registry: discover", () => {
     await box.cleanup();
   });
 
-  it("dado pasta sem oauthAccount, quando descobre, então marca sem login e não cria item nenhum", async () => {
+  it("given a folder without oauthAccount, when discovering, then it flags no login and creates no item", async () => {
     // Given
-    const empty = box.folder("conta-vazia");
+    const empty = box.folder("empty-account");
     await writeClaudeJson(empty, null);
 
     // When
@@ -43,22 +43,25 @@ describe("registry: discover", () => {
     await expect(readdir(box.home)).rejects.toThrow();
   });
 
-  it("dado pasta inexistente ou JSON quebrado, quando descobre, então não lança e não registra", async () => {
+  it("given a missing folder or broken JSON, when discovering, then it does not throw and registers nothing", async () => {
     // Given
-    const broken = box.folder("quebrada");
+    const broken = box.folder("broken");
     await writeClaudeJson(broken, OAUTH_A);
-    await writeFile(join(broken, ".claude.json"), "{ isto nao e json", "utf8");
+    await writeFile(join(broken, ".claude.json"), "{ this is not json", "utf8");
 
     // When
-    const entries = await discoverAccounts([{ configDir: box.folder("nao-existe") }, { configDir: broken }], {
-      userHome: box.userHome,
-    });
+    const entries = await discoverAccounts(
+      [{ configDir: box.folder("does-not-exist") }, { configDir: broken }],
+      {
+        userHome: box.userHome,
+      },
+    );
 
     // Then
     expect(entries.map((entry) => entry.status)).toEqual(["no-login", "unreadable"]);
   });
 
-  it("dado pasta com login, quando descobre, então deriva hash, org, e-mail mascarado e não copia UUID nem e-mail completo", async () => {
+  it("given a folder with a login, when discovering, then it derives hash, org and masked email and copies neither the UUID nor the full email", async () => {
     // Given
     const folder = box.folder("work-a");
     await writeClaudeJson(folder, OAUTH_A);
@@ -70,7 +73,7 @@ describe("registry: discover", () => {
     const account = entry?.account;
     expect(account?.id).toBe("work-a");
     expect(account?.accountHash).toMatch(/^[0-9a-f]{6}$/);
-    expect(account?.orgName).toBe("Equipe Ficticia");
+    expect(account?.orgName).toBe("Fictional Team");
     expect(account?.class).toBe("work");
     expect(account?.hasExtraUsage).toBe(true);
     expect(account?.emailMasked).toBe("a***@fictional-team.example");
@@ -78,7 +81,7 @@ describe("registry: discover", () => {
     for (const planted of PLANTED_VALUES) expect(serialized).not.toContain(planted);
   });
 
-  it("dado pasta nula, quando descobre, então lê o .claude.json do userHome (slot padrão)", async () => {
+  it("given a null folder, when discovering, then it reads the .claude.json of userHome (default slot)", async () => {
     // Given
     await writeClaudeJson(box.userHome, OAUTH_C);
 
@@ -86,12 +89,12 @@ describe("registry: discover", () => {
     const [entry] = await discoverAccounts([{ configDir: null }], { userHome: box.userHome });
 
     // Then
-    expect(entry?.account?.id).toBe("padrao");
+    expect(entry?.account?.id).toBe("default");
     expect(entry?.account?.configDir).toBeNull();
     expect(entry?.account?.class).toBe("personal");
   });
 
-  it("dado duas pastas com o mesmo accountUuid, quando registra, então o registro marca o grupo duplicado", async () => {
+  it("given two folders with the same accountUuid, when registering, then the registry flags the duplicate group", async () => {
     // Given
     const first = box.folder("claude-1");
     const second = box.folder("claude-3");
@@ -116,9 +119,9 @@ describe("registry: discover", () => {
     expect(groupDuplicates(merged.accounts)).toHaveLength(1);
   });
 
-  it("dado conta já registrada, quando redescobre, então preserva id, rótulo, classe e vaulted do dono", async () => {
+  it("given an already registered account, when rediscovering, then it preserves the user's id, label, class and vaulted", async () => {
     // Given
-    const folder = box.folder("minha-conta");
+    const folder = box.folder("my-account");
     await writeClaudeJson(folder, OAUTH_A);
     const first = mergeDiscovered(
       [],
@@ -126,7 +129,7 @@ describe("registry: discover", () => {
     );
     const edited = first.accounts.map((account) => ({
       ...account,
-      label: "Meu rótulo",
+      label: "My label",
       class: "personal" as const,
       vaulted: true,
     }));
@@ -139,11 +142,11 @@ describe("registry: discover", () => {
 
     // Then
     expect(again.added).toEqual([]);
-    expect(again.updated).toEqual(["minha-conta"]);
-    expect(again.accounts[0]).toMatchObject({ label: "Meu rótulo", class: "personal", vaulted: true });
+    expect(again.updated).toEqual(["my-account"]);
+    expect(again.accounts[0]).toMatchObject({ label: "My label", class: "personal", vaulted: true });
   });
 
-  it("dado config do assistente informado, quando lê as candidatas, então usa só backends claude-cli", async () => {
+  it("given an assistant config, when reading the candidates, then it uses only claude-cli backends", async () => {
     // Given
     const configFile = join(box.root, "wa-config.json");
     await writeFile(
@@ -152,7 +155,7 @@ describe("registry: discover", () => {
         assistant: {
           backends: [
             { id: "claude-1", kind: "claude-cli", configDir: null },
-            { id: "claude-2", configDir: "/fake/pasta-b" },
+            { id: "claude-2", configDir: "/fake/folder-b" },
             { id: "other-agent", kind: "agent-cli", workDir: "/fake/cursor" },
           ],
         },
@@ -166,11 +169,11 @@ describe("registry: discover", () => {
     // Then
     expect(candidates).toEqual([
       { id: "claude-1", configDir: null },
-      { id: "claude-2", configDir: "/fake/pasta-b" },
+      { id: "claude-2", configDir: "/fake/folder-b" },
     ]);
   });
 
-  it("dado várias contas, quando salva, então accounts.json tem modo 0600 e nenhum valor plantado", async () => {
+  it("given several accounts, when saving, then accounts.json has mode 0600 and no planted value", async () => {
     // Given
     const folders = [box.folder("a"), box.folder("b"), box.folder("c")];
     await writeClaudeJson(folders[0] ?? "", OAUTH_A);

@@ -6,7 +6,7 @@ export class PolicyError extends UserFacingError {}
 
 export interface LoadedPolicy {
   readonly policy: Policy;
-  /** true = não há policy.json; está valendo a proposta padrão, ainda não confirmada pelo dono. */
+  /** true = there is no policy.json; the default proposal is in effect and has not been confirmed by the user. */
   readonly isProposal: boolean;
 }
 
@@ -18,23 +18,25 @@ export class PolicyStore {
     try {
       raw = await readJsonIfExists(this.file);
     } catch {
-      throw new PolicyError("O policy.json não é um JSON válido. Não mexi nele.");
+      throw new PolicyError("policy.json is not valid JSON. It was left untouched.");
     }
     if (raw === undefined) return { policy: PROPOSED_POLICY, isProposal: true };
     const parsed = policySchema.safeParse(raw);
     if (!parsed.success) {
       const where = parsed.error.issues
         .slice(0, 3)
-        .map((issue) => issue.path.join(".") || "(raiz)")
+        .map((issue) => issue.path.join(".") || "(root)")
         .join(", ");
-      throw new PolicyError(`O policy.json tem formato inesperado (campos: ${where}). Não mexi nele.`);
+      throw new PolicyError(
+        `policy.json has an unexpected format (fields: ${where}). It was left untouched.`,
+      );
     }
     return { policy: parsed.data, isProposal: false };
   }
 
   /**
-   * Grava a política. Devolve false (sem tocar em nada) se o arquivo já existe e `force` não foi pedido.
-   * A checagem e a gravação acontecem sob a mesma trava de arquivo.
+   * Saves the policy. Returns false (touching nothing) if the file already exists and `force` was not requested.
+   * The check and the write happen under the same file lock.
    */
   async init(policy: Policy, force: boolean): Promise<boolean> {
     return withFileLock(this.file, async () => {

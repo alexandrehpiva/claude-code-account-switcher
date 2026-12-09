@@ -1,6 +1,6 @@
 /**
- * Glob de caminho sem regex: `*` e `?` dentro de um segmento, `**` casa zero ou mais segmentos.
- * Compara sem diferenciar maiúsculas (macOS) e trata `pasta/**` como a própria pasta e tudo abaixo dela.
+ * Path glob without regex: `*` and `?` within a segment, `**` matches zero or more segments.
+ * Compares case-insensitively (macOS) and treats `folder/**` as the folder itself and everything below it.
  */
 export function matchesPathGlob(glob: string, path: string): boolean {
   const patternSegments = splitSegments(glob.toLowerCase());
@@ -26,7 +26,7 @@ function matchSegments(pattern: readonly string[], p: number, path: readonly str
   return matchWildcard(current, segment) && matchSegments(pattern, p + 1, path, s + 1);
 }
 
-/** `*` = qualquer sequência (inclusive vazia), `?` = um caractere. Retrocesso iterativo, sem regex. */
+/** `*` = any sequence (including empty), `?` = one character. Iterative backtracking, no regex. */
 function matchWildcard(pattern: string, text: string): boolean {
   let p = 0;
   let t = 0;

@@ -1,7 +1,7 @@
 import type { AccountRecord } from "../core/types.js";
 import type { DuplicateGroup } from "./schema.js";
 
-/** Agrupa contas com o mesmo `accountHash` (mesma conta real em pastas diferentes). Só devolve grupos de 2 ou mais. */
+/** Groups accounts with the same `accountHash` (the same real account in different folders). Only returns groups of 2 or more. */
 export function groupDuplicates(accounts: readonly AccountRecord[]): DuplicateGroup[] {
   const byHash = new Map<string, string[]>();
   for (const account of accounts) {

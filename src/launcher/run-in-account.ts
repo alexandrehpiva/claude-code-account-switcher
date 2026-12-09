@@ -25,13 +25,11 @@ export interface RunOutcome {
   readonly warnings: readonly string[];
 }
 
-/** Resolve a conta, monta o ambiente e executa o comando com stdio herdado, propagando o código de saída. */
+/** Resolves the account, builds the environment and runs the command with inherited stdio, propagating the exit code. */
 export async function runInAccount(deps: RunDeps, request: RunRequest): Promise<RunOutcome> {
   const [command, ...args] = request.command;
   if (command === undefined) {
-    throw new LauncherError(
-      "Informe o comando depois de --, por exemplo: cca run --account work-a -- claude",
-    );
+    throw new LauncherError("Give the command after --, for example: cca run --account work-a -- claude");
   }
   const { account, via } = await resolveAccount(deps.directory, deps.chooser, request);
   const environment = buildAccountEnvironment(account, deps.baseEnv, deps.userHome);

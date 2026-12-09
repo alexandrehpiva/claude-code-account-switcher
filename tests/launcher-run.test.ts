@@ -11,7 +11,7 @@ import {
   USER_HOME,
 } from "./launcher-fixtures.js";
 
-const FOLDER = "/fake-work/projeto";
+const FOLDER = "/fake-work/project";
 
 function setup(options: { exitCode?: number; chooser?: FakeChooser } = {}) {
   const runner = new FakeRunner(options.exitCode ?? 0);
@@ -28,7 +28,7 @@ function setup(options: { exitCode?: number; chooser?: FakeChooser } = {}) {
 const base = { folder: FOLDER, urgency: LaunchUrgency.Interactive };
 
 describe("runInAccount", () => {
-  it("dado conta B, quando roda `env`, então o filho recebe a pasta de B, a pasta do dono como cwd e nenhum token", async () => {
+  it("given account B, when it runs `env`, then the child gets B's folder, the requested folder as cwd and no token", async () => {
     const { deps, runner } = setup();
 
     const outcome = await runInAccount(deps, { ...base, accountId: "work-b", command: ["env"] });
@@ -42,16 +42,16 @@ describe("runInAccount", () => {
     expect(JSON.stringify(request?.env)).not.toContain(FAKE_OAUTH_TOKEN);
   });
 
-  it("dado conta de slot padrão, quando roda, então CLAUDE_CONFIG_DIR não é definida", async () => {
+  it("given a default-slot account, when it runs, then CLAUDE_CONFIG_DIR is not set", async () => {
     const { deps, runner } = setup();
 
-    await runInAccount(deps, { ...base, accountId: "slot-padrao", command: ["claude", "-p", "oi"] });
+    await runInAccount(deps, { ...base, accountId: "default-slot", command: ["claude", "-p", "hi"] });
 
     expect("CLAUDE_CONFIG_DIR" in (runner.requests[0]?.env ?? {})).toBe(false);
-    expect(runner.requests[0]?.args).toEqual(["-p", "oi"]);
+    expect(runner.requests[0]?.args).toEqual(["-p", "hi"]);
   });
 
-  it("dado comando que sai com 3, quando roda, então o código 3 é propagado", async () => {
+  it("given a command that exits with 3, when it runs, then code 3 is propagated", async () => {
     const { deps } = setup({ exitCode: 3 });
 
     const outcome = await runInAccount(deps, { ...base, accountId: "work-b", command: ["false"] });
@@ -59,7 +59,7 @@ describe("runInAccount", () => {
     expect(outcome.exitCode).toBe(3);
   });
 
-  it("dado --auto com escolhedor, quando roda, então usa a conta escolhida e repassa pasta e urgência", async () => {
+  it("given --auto with a chooser, when it runs, then it uses the chosen account and passes the folder and urgency", async () => {
     const chooser = new FakeChooser(choiceOf("work-b"));
     const { deps, runner } = setup({ chooser });
 
@@ -75,44 +75,44 @@ describe("runInAccount", () => {
     expect(runner.requests[0]?.env.CLAUDE_CONFIG_DIR).toBe(`${USER_HOME}/.claude-accounts/claude-work-b`);
   });
 
-  it("dado --auto sem nenhuma conta disponível, quando roda, então falha listando os motivos e não executa nada", async () => {
+  it("given --auto with no account available, when it runs, then it fails listing the reasons and executes nothing", async () => {
     const chooser = new FakeChooser(
-      choiceOf(null, [{ accountId: "work-b", reason: "limite batido até 18h" }]),
+      choiceOf(null, [{ accountId: "work-b", reason: "limit reached until 6 PM" }]),
     );
     const { deps, runner } = setup({ chooser });
 
     await expect(runInAccount(deps, { ...base, auto: true, command: ["claude"] })).rejects.toThrow(
-      /limite batido até 18h/,
+      /limit reached until 6 PM/,
     );
     expect(runner.requests).toHaveLength(0);
   });
 
-  it("dado --auto sem escolhedor ligado, quando roda, então avisa que ainda não está ligado", async () => {
+  it("given --auto without a chooser wired, when it runs, then it says it is not available yet", async () => {
     const { deps } = setup();
 
     await expect(runInAccount(deps, { ...base, auto: true, command: ["claude"] })).rejects.toThrow(
-      /ainda não está ligada/,
+      /not available yet/,
     );
   });
 
-  it("dado conta inexistente, quando roda, então falha sem executar", async () => {
+  it("given an unknown account, when it runs, then it fails without executing", async () => {
     const { deps, runner } = setup();
 
     await expect(
-      runInAccount(deps, { ...base, accountId: "nao-existe", command: ["env"] }),
+      runInAccount(deps, { ...base, accountId: "does-not-exist", command: ["env"] }),
     ).rejects.toBeInstanceOf(LauncherError);
     expect(runner.requests).toHaveLength(0);
   });
 
-  it("dado --account e --auto juntos, ou nenhum, ou sem comando, quando roda, então falha com orientação", async () => {
+  it("given --account and --auto together, or neither, or no command, when it runs, then it fails with guidance", async () => {
     const { deps } = setup({ chooser: new FakeChooser(choiceOf("work-b")) });
 
     await expect(
       runInAccount(deps, { ...base, accountId: "work-b", auto: true, command: ["x"] }),
-    ).rejects.toThrow(/não os dois/);
-    await expect(runInAccount(deps, { ...base, command: ["x"] })).rejects.toThrow(/--account <id> ou --auto/);
+    ).rejects.toThrow(/not both/);
+    await expect(runInAccount(deps, { ...base, command: ["x"] })).rejects.toThrow(/--account <id> or --auto/);
     await expect(runInAccount(deps, { ...base, accountId: "work-b", command: [] })).rejects.toThrow(
-      /depois de --/,
+      /after --/,
     );
   });
 });

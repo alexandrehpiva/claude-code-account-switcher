@@ -1,12 +1,12 @@
-/** Variável que aponta o Claude Code para a pasta de configuração (e, junto, o item do Keychain) de uma conta. */
+/** Variable that points Claude Code to an account's configuration folder (and, with it, its Keychain item). */
 export const CONFIG_DIR_ENV = "CLAUDE_CONFIG_DIR";
 
 /**
- * Variáveis herdadas do ambiente do dono que tirariam a conta escolhida do controle do launcher.
- * São removidas do processo filho (nunca do ambiente do dono):
- * - CLAUDE_CONFIG_DIR: a conta de slot padrão não define a variável (E02/E09), então herdá-la mudaria o item do Keychain;
- * - CLAUDE_SECURESTORAGE_CONFIG_DIR: troca só a credencial, deixando a identidade de outra pasta (E15);
- * - CLAUDE_CODE_OAUTH_TOKEN e CLAUDE_CODE_OAUTH_REFRESH_TOKEN: token por processo vence a conta da pasta.
+ * Variables inherited from the user's environment that would take the chosen account out of the launcher's control.
+ * They are removed from the child process (never from the user's own environment):
+ * - CLAUDE_CONFIG_DIR: the default-slot account does not set the variable, so inheriting it would change the Keychain item;
+ * - CLAUDE_SECURESTORAGE_CONFIG_DIR: swaps only the credential, leaving the identity of another folder;
+ * - CLAUDE_CODE_OAUTH_TOKEN and CLAUDE_CODE_OAUTH_REFRESH_TOKEN: a per-process token wins over the folder's account.
  */
 export const ACCOUNT_SCOPED_ENV_VARS = [
   CONFIG_DIR_ENV,
@@ -15,18 +15,18 @@ export const ACCOUNT_SCOPED_ENV_VARS = [
   "CLAUDE_CODE_OAUTH_REFRESH_TOKEN",
 ] as const;
 
-/** Urgência repassada ao escolhedor de conta (onda 1). */
+/** Urgency passed to the account chooser. */
 export const LaunchUrgency = {
   Background: "background",
   Interactive: "interactive",
 } as const;
 export type LaunchUrgency = (typeof LaunchUrgency)[keyof typeof LaunchUrgency];
 
-/** Como o VS Code abre o Claude Code, para a configuração por pasta. */
+/** How VS Code opens Claude Code, for the per-folder configuration. */
 export const VscodeVia = {
-  /** Painel gráfico da extensão: setting `claudeCode.environmentVariables`. */
+  /** Extension's graphical panel: setting `claudeCode.environmentVariables`. */
   Panel: "panel",
-  /** Terminal integrado: `claudeCode.useTerminal` + `terminal.integrated.env.osx`. */
+  /** Integrated terminal: `claudeCode.useTerminal` + `terminal.integrated.env.osx`. */
   Terminal: "terminal",
 } as const;
 export type VscodeVia = (typeof VscodeVia)[keyof typeof VscodeVia];
@@ -36,7 +36,7 @@ export const VSCODE_USE_TERMINAL_KEY = "claudeCode.useTerminal";
 export const VSCODE_TERMINAL_ENV_KEY = "terminal.integrated.env.osx";
 export const VSCODE_SETTINGS_RELATIVE_PATH = [".vscode", "settings.json"] as const;
 
-/** Código de saída convencional de shell para comando não encontrado. */
+/** Conventional shell exit code for command not found. */
 export const EXIT_COMMAND_NOT_FOUND = 127;
-/** Base do código de saída convencional quando o filho morre por sinal (128 + número do sinal). */
+/** Base of the conventional exit code when the child dies from a signal (128 + signal number). */
 export const EXIT_SIGNAL_BASE = 128;

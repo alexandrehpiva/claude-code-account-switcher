@@ -52,8 +52,8 @@ const a = makeAccount({ id: "a", accountHash: "aaaaaa" });
 const b = makeAccount({ id: "b", accountHash: "bbbbbb" });
 const c = makeAccount({ id: "c", accountHash: "cccccc", class: "personal" });
 
-describe("policy: escolha de conta", () => {
-  it("dado A a 90% e B a 20%, quando escolhe, então B, com A em segundo na ordem", () => {
+describe("policy: account choice", () => {
+  it("given A at 90% and B at 20%, when it chooses, then B, with A second in the ranking", () => {
     // When
     const choice = choose({ accounts: [a, b], samples: [usage("a", 90), usage("b", 20)] });
 
@@ -63,7 +63,7 @@ describe("policy: escolha de conta", () => {
     expect(choice.ranking[0]?.score).toBe(80);
   });
 
-  it("dado conta bloqueada até o reset, quando escolhe, então é pulada com o horário na explicação", () => {
+  it("given an account blocked until the reset, when it chooses, then it is skipped with the time in the explanation", () => {
     // Given
     const blocked = usage("a", 100, { blocked: true, fiveHourResetsAt: SOON });
 
@@ -73,11 +73,11 @@ describe("policy: escolha de conta", () => {
     // Then
     expect(choice.accountId).toBe("b");
     expect(choice.excluded).toEqual([
-      { accountId: "a", reason: "Bloqueada por limite de uso até 07/12 14:00." },
+      { accountId: "a", reason: "Blocked by a usage limit until 2026-12-07 17:00." },
     ]);
   });
 
-  it("dado bloqueio cujo reset já passou, quando escolhe, então a conta volta a valer (amostra velha)", () => {
+  it("given a block whose reset has passed, when it chooses, then the account is valid again (stale sample)", () => {
     // Given
     const stale = usage("a", 100, { blocked: true, fiveHourResetsAt: PAST });
 
@@ -89,43 +89,43 @@ describe("policy: escolha de conta", () => {
     expect(choice.ranking[0]?.score).toBe(100);
   });
 
-  it("dado pasta de Trabalho, quando escolhe, então a conta pessoal fica de fora pela política", () => {
+  it("given a work folder, when it chooses, then the personal account is left out by the policy", () => {
     // When
     const choice = choose({
       accounts: [c, a],
       samples: [usage("c", 0), usage("a", 80)],
-      folder: `${HOME}/Documents/work/projeto`,
+      folder: `${HOME}/Documents/work/project`,
     });
 
     // Then
     expect(choice.accountId).toBe("a");
     expect(choice.excluded[0]).toMatchObject({ accountId: "c" });
-    expect(choice.excluded[0]?.reason).toContain("Não pode");
+    expect(choice.excluded[0]?.reason).toContain("Not allowed");
   });
 
-  it("dado duas contas da mesma conta real, quando escolhe, então conta uma vez só", () => {
+  it("given two accounts of the same real account, when it chooses, then it counts once", () => {
     // Given
-    const twin = makeAccount({ id: "a-copia", accountHash: "aaaaaa" });
+    const twin = makeAccount({ id: "a-copy", accountHash: "aaaaaa" });
 
     // When
     const choice = choose({
       accounts: [a, twin, b],
-      samples: [usage("a", 10), usage("a-copia", 10), usage("b", 50)],
+      samples: [usage("a", 10), usage("a-copy", 10), usage("b", 50)],
     });
 
     // Then
     expect(choice.ranking.map((entry) => entry.accountId)).toEqual(["a", "b"]);
     expect(choice.excluded).toEqual([
-      { accountId: "a-copia", reason: "É a mesma conta real de a; ela conta uma vez só." },
+      { accountId: "a-copy", reason: "It is the same real account as a; it counts once." },
     ]);
   });
 
-  it("dado reserva de outro titular, quando é segundo plano, então a conta é pulada", () => {
+  it("given a reservation by another holder, when it is background work, then the account is skipped", () => {
     // Given
     const reservation: Reservation = {
       accountId: "a",
       holder: "owner-session",
-      reason: "sessão do dono",
+      reason: "owner session",
       expiresAt: SOON,
     };
 
@@ -138,15 +138,15 @@ describe("policy: escolha de conta", () => {
 
     // Then
     expect(choice.accountId).toBe("b");
-    expect(choice.excluded[0]?.reason).toContain("Reservada por owner-session");
+    expect(choice.excluded[0]?.reason).toContain("Reserved by owner-session");
   });
 
-  it("dado reserva de outro titular, quando é urgente, então usa a conta mas avisa", () => {
+  it("given a reservation by another holder, when it is urgent, then it uses the account but warns", () => {
     // Given
     const reservation: Reservation = {
       accountId: "a",
       holder: "assistant",
-      reason: "turno",
+      reason: "turn",
       expiresAt: SOON,
     };
 
@@ -160,10 +160,10 @@ describe("policy: escolha de conta", () => {
 
     // Then
     expect(choice.accountId).toBe("a");
-    expect(choice.ranking[0]?.notes.join(" ")).toContain("Aviso: reservada por assistant");
+    expect(choice.ranking[0]?.notes.join(" ")).toContain("Notice: reserved by assistant");
   });
 
-  it("dado reserva do próprio titular ou já vencida, quando escolhe, então não conta contra", () => {
+  it("given a reservation by the same holder or an expired one, when it chooses, then it does not count against", () => {
     // Given
     const own: Reservation = { accountId: "a", holder: "assistant", reason: "", expiresAt: SOON };
     const expired: Reservation = { accountId: "b", holder: "launcher", reason: "", expiresAt: PAST };
@@ -181,24 +181,24 @@ describe("policy: escolha de conta", () => {
     expect(choice.excluded).toEqual([]);
   });
 
-  it("dado reserva em uma conta duplicada, quando escolhe, então vale para a outra pasta da mesma conta real", () => {
+  it("given a reservation on a duplicated account, when it chooses, then it applies to the other folder of the same real account", () => {
     // Given
-    const twin = makeAccount({ id: "a-copia", accountHash: "aaaaaa" });
+    const twin = makeAccount({ id: "a-copy", accountHash: "aaaaaa" });
     const reservation: Reservation = { accountId: "a", holder: "assistant", reason: "", expiresAt: SOON };
 
     // When
     const choice = choose({
       accounts: [a, twin, b],
-      samples: [usage("a", 0), usage("a-copia", 0), usage("b", 90)],
+      samples: [usage("a", 0), usage("a-copy", 0), usage("b", 90)],
       reservations: [reservation],
     });
 
     // Then
     expect(choice.accountId).toBe("b");
-    expect(choice.excluded.map((entry) => entry.accountId)).toEqual(["a", "a-copia"]);
+    expect(choice.excluded.map((entry) => entry.accountId)).toEqual(["a", "a-copy"]);
   });
 
-  it("dado empate de folga, quando escolhe, então vence o reset mais próximo", () => {
+  it("given a headroom tie, when it chooses, then the nearest reset wins", () => {
     // When
     const choice = choose({
       accounts: [a, b],
@@ -209,16 +209,16 @@ describe("policy: escolha de conta", () => {
     expect(choice.accountId).toBe("b");
   });
 
-  it("dado conta sem medição, quando escolhe, então vai para o fim com aviso", () => {
+  it("given an account without a measurement, when it chooses, then it goes to the end with a notice", () => {
     // When
     const choice = choose({ accounts: [a, b], samples: [usage("b", 95)] });
 
     // Then
     expect(choice.ranking.map((entry) => entry.accountId)).toEqual(["b", "a"]);
-    expect(choice.ranking[1]?.notes.join(" ")).toContain("Uso não medido");
+    expect(choice.ranking[1]?.notes.join(" ")).toContain("Usage not measured");
   });
 
-  it("dado que nenhuma conta serve, quando escolhe, então accountId nulo e todas explicadas", () => {
+  it("given that no account qualifies, when it chooses, then accountId is null and all are explained", () => {
     // Given
     const blocked = usage("a", 100, { blocked: true, fiveHourResetsAt: SOON });
 

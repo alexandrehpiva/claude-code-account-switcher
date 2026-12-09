@@ -3,7 +3,7 @@ import type { AccountId, ClockPort, Reservation } from "../core/types.js";
 import { readJsonIfExists, withFileLock, writeJsonAtomic } from "./atomic-file.js";
 import { UserFacingError } from "./user-error.js";
 
-/** Titulares conhecidos de uma reserva (ver `Reservation.holder`). */
+/** Known holders of a reservation (see `Reservation.holder`). */
 export const ReservationHolder = {
   OwnerSession: "owner-session",
   Assistant: "assistant",
@@ -26,14 +26,14 @@ const reservationsFileSchema = z.strictObject({
 
 type ReservationsFile = z.infer<typeof reservationsFileSchema>;
 
-/** Conflito: a conta já está reservada por outro titular. Texto pronto para o dono. */
+/** Conflict: the account is already reserved by another holder. The message is ready to show to the user. */
 export class ReservationConflictError extends UserFacingError {
   constructor(
     readonly accountId: AccountId,
     readonly holder: string,
     readonly expiresAt: string,
   ) {
-    super(`A conta ${accountId} já está reservada por ${holder} até ${expiresAt}.`);
+    super(`Account ${accountId} is already reserved by ${holder} until ${expiresAt}.`);
   }
 }
 
@@ -50,7 +50,7 @@ export class ReservationStore {
     private readonly clock: ClockPort,
   ) {}
 
-  /** Reservas vigentes. As vencidas somem do arquivo na própria leitura. */
+  /** Active reservations. Expired ones are removed from the file on read. */
   async list(): Promise<Reservation[]> {
     return withFileLock(this.file, async () => {
       const current = await this.read();
@@ -60,7 +60,7 @@ export class ReservationStore {
     });
   }
 
-  /** Reserva a conta. Mesmo titular renova; outro titular com reserva vigente gera conflito. */
+  /** Reserves the account. The same holder renews; another holder with an active reservation causes a conflict. */
   async reserve(input: ReserveInput): Promise<Reservation> {
     return withFileLock(this.file, async () => {
       const active = this.dropExpired((await this.read()).reservations);
@@ -80,7 +80,7 @@ export class ReservationStore {
     });
   }
 
-  /** Libera a reserva. Com `holder`, só libera se for dele. Devolve se havia algo a liberar. */
+  /** Releases the reservation. With `holder`, it only releases if it belongs to that holder. Returns whether there was anything to release. */
   async release(accountId: AccountId, holder?: string): Promise<boolean> {
     return withFileLock(this.file, async () => {
       const current = await this.read();
@@ -108,12 +108,12 @@ export class ReservationStore {
     try {
       raw = await readJsonIfExists(this.file);
     } catch {
-      throw new UserFacingError("O reservations.json não é um JSON válido. Não mexi nele.");
+      throw new UserFacingError("reservations.json is not valid JSON. It was left untouched.");
     }
     if (raw === undefined) return { version: 1, reservations: [] };
     const parsed = reservationsFileSchema.safeParse(raw);
     if (!parsed.success)
-      throw new UserFacingError("O reservations.json tem formato inesperado. Não mexi nele.");
+      throw new UserFacingError("reservations.json has an unexpected format. It was left untouched.");
     return parsed.data;
   }
 

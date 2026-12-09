@@ -9,7 +9,7 @@ const LOCK_STALE_MS = 10_000;
 const LOCK_RETRY_MS = 25;
 const LOCK_TIMEOUT_MS = 3_000;
 
-/** Lê e interpreta um JSON; devolve undefined quando o arquivo não existe. JSON quebrado lança SyntaxError. */
+/** Reads and parses a JSON file; returns undefined when the file does not exist. Broken JSON throws SyntaxError. */
 export async function readJsonIfExists(file: string): Promise<unknown | undefined> {
   let text: string;
   try {
@@ -21,7 +21,7 @@ export async function readJsonIfExists(file: string): Promise<unknown | undefine
   return JSON.parse(text);
 }
 
-/** Escrita atômica: arquivo temporário no mesmo diretório (0600) e rename sobre o destino. */
+/** Atomic write: temporary file in the same directory (0600) and rename over the target. */
 export async function writeJsonAtomic(file: string, data: unknown): Promise<void> {
   const dir = dirname(file);
   await mkdir(dir, { recursive: true, mode: PRIVATE_DIR_MODE });
@@ -37,8 +37,8 @@ export async function writeJsonAtomic(file: string, data: unknown): Promise<void
 }
 
 /**
- * Trava exclusiva simples (arquivo `<alvo>.lock` criado com `wx`) para ler-alterar-gravar sem pisar em outro `cca`.
- * Trava mais velha que LOCK_STALE_MS é considerada de processo morto e é retomada.
+ * Simple exclusive lock (a `<target>.lock` file created with `wx`) for read-modify-write without clobbering another `cca`.
+ * A lock older than LOCK_STALE_MS is considered to belong to a dead process and is taken over.
  */
 export async function withFileLock<T>(file: string, work: () => Promise<T>): Promise<T> {
   const lockFile = `${file}.lock`;
@@ -56,7 +56,7 @@ export async function withFileLock<T>(file: string, work: () => Promise<T>): Pro
         continue;
       }
       if (Date.now() - startedAt > LOCK_TIMEOUT_MS) {
-        throw new UserFacingError("Outro cca está gravando este arquivo agora. Tente de novo em instantes.");
+        throw new UserFacingError("Another cca is writing this file right now. Try again in a moment.");
       }
       await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MS));
     }

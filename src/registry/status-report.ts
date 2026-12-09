@@ -14,14 +14,14 @@ export const AccountState = {
 } as const;
 export type AccountState = (typeof AccountState)[keyof typeof AccountState];
 
-/** Formato estável do `cca status --json` (versão 1). Nenhum campo carrega segredo, UUID ou e-mail completo. */
+/** Stable format of `cca status --json` (version 1). No field carries a secret, UUID or full email. */
 export interface StatusReport {
   readonly version: 1;
   readonly generatedAt: string;
   readonly live: boolean;
   readonly accounts: readonly StatusAccount[];
   readonly duplicateGroups: readonly DuplicateGroup[];
-  /** Slot padrão e cofre (acrescentado na onda 4). null quando o chamador não informou o estado do cofre. */
+  /** Default slot and vault summary. null when the caller did not provide the vault state. */
   readonly slot: SlotSummary | null;
 }
 
@@ -33,7 +33,7 @@ export interface StatusAccount {
   readonly orgName: string | null;
   readonly emailMasked: string | null;
   readonly accountHash: string | null;
-  /** Ids das outras contas que são a mesma conta real. */
+  /** Ids of the other accounts that are the same real account. */
   readonly sameRealAccountAs: readonly AccountId[];
   readonly state: AccountState;
   readonly usage: {
@@ -51,11 +51,11 @@ export interface StatusAccount {
   };
   readonly reservation: Reservation | null;
   readonly failures: readonly string[];
-  /** Onde a conta vive: papel no slot dinâmico, se está no slot agora e o estado no cofre (acrescentado na onda 4). */
+  /** Where the account lives: role in the dynamic slot, whether it is in the slot now, and its vault state. */
   readonly slotRole: SlotRole;
   readonly inSlot: boolean;
   readonly vault: VaultInfo | null;
-  /** Texto do porquê a conta não abre agora sem trocar o slot; null quando abre. */
+  /** Text explaining why the account cannot be opened now without swapping the slot; null when it can. */
   readonly blockedReason: string | null;
 }
 
@@ -65,7 +65,7 @@ export interface StatusInput {
   readonly reservations: readonly Reservation[];
   readonly now: Date;
   readonly live: boolean;
-  /** Contas com o papel no slot dinâmico (vem do estado do cofre). Sem isto o relatório é o da onda 1. */
+  /** Accounts with their role in the dynamic slot (comes from the vault state). Without this, the report has no slot information. */
   readonly views?: readonly AccountView[];
   readonly slot?: SlotSummary;
 }
@@ -145,14 +145,14 @@ function reservationOf(account: AccountRecord, input: StatusInput): Reservation 
 
 export function renderStatusHuman(report: StatusReport, timeZone: string = DEFAULT_TIME_ZONE): string {
   if (report.accounts.length === 0) {
-    return "Nenhuma conta registrada ainda. Rode `cca discover --save` para registrar as contas.";
+    return "No accounts registered yet. Run `cca discover --save` to register your accounts.";
   }
   const now = new Date(report.generatedAt);
   const realCount = new Set(report.accounts.map((account) => account.accountHash ?? `id:${account.id}`)).size;
-  const lines = [`Contas do Claude Code: ${report.accounts.length} (${realCount} contas reais)`, ""];
+  const lines = [`Claude Code accounts: ${report.accounts.length} (${realCount} real accounts)`, ""];
   lines.push(...describeSlot(report));
   for (const account of report.accounts) {
-    const identity = [account.orgName, account.class === "work" ? "trabalho" : "pessoal", account.emailMasked]
+    const identity = [account.orgName, account.class === "work" ? "work" : "personal", account.emailMasked]
       .filter((part): part is string => part !== null)
       .join(" · ");
     lines.push(`${account.id} · ${identity}`);
@@ -161,52 +161,52 @@ export function renderStatusHuman(report: StatusReport, timeZone: string = DEFAU
     if (where !== null) lines.push(`  ${where}`);
     if (account.reservation) {
       lines.push(
-        `  Reservada por ${account.reservation.holder} até ${formatInstantPt(account.reservation.expiresAt, timeZone)}.`,
+        `  Reserved by ${account.reservation.holder} until ${formatInstantPt(account.reservation.expiresAt, timeZone)}.`,
       );
     }
-    for (const failure of account.failures) lines.push(`  Fonte com falha (${failure}).`);
+    for (const failure of account.failures) lines.push(`  Source failed (${failure}).`);
     if (account.state === AccountState.Unmeasured && !report.live && account.failures.length === 0) {
-      lines.push("  Para medir agora, rode `cca status --live`.");
+      lines.push("  To measure now, run `cca status --live`.");
     }
   }
   for (const group of report.duplicateGroups) {
     lines.push(
       "",
-      `Atenção: ${group.accountIds.join(", ")} são a mesma conta real (${group.accountHash}); contam uma vez só.`,
+      `Note: ${group.accountIds.join(", ")} are the same real account (${group.accountHash}); they count once.`,
     );
   }
   return lines.join("\n");
 }
 
 function describeUsage(account: StatusAccount, now: Date, timeZone: string): string {
-  if (account.state === AccountState.NoLogin) return "Sem login nesta pasta.";
-  if (account.state === AccountState.Unmeasured) return "Uso não medido agora.";
+  if (account.state === AccountState.NoLogin) return "Not logged in in this folder.";
+  if (account.state === AccountState.Unmeasured) return "Usage not measured right now.";
   const usage = account.usage;
   const window = (name: string, percent: number | null, resetsAt: string | null): string | null => {
     const effective = effectivePercent(percent, resetsAt, now);
     if (effective === null) return null;
     const comes =
       resetsAt !== null && Date.parse(resetsAt) > now.getTime()
-        ? `, volta ${formatInstantPt(resetsAt, timeZone)}`
+        ? `, resets ${formatInstantPt(resetsAt, timeZone)}`
         : "";
-    return `${name}: ${Math.round(effective)}% usado${comes}`;
+    return `${name}: ${Math.round(effective)}% used${comes}`;
   };
   const parts = [
-    window("Janela de 5 h", usage.fiveHourPercent, usage.fiveHourResetsAt),
-    window("Semana", usage.weeklyPercent, usage.weeklyResetsAt),
+    window("5 h window", usage.fiveHourPercent, usage.fiveHourResetsAt),
+    window("Week", usage.weeklyPercent, usage.weeklyResetsAt),
   ].filter((part): part is string => part !== null);
   const head =
     account.state === AccountState.Blocked
       ? usage.blockedUntil
-        ? `Bloqueada até ${formatInstantPt(usage.blockedUntil, timeZone)}.`
-        : "Bloqueada, sem horário de volta conhecido."
+        ? `Blocked until ${formatInstantPt(usage.blockedUntil, timeZone)}.`
+        : "Blocked, with no known time of return."
       : usage.headroomPercent !== null
-        ? `Folga de ${Math.round(usage.headroomPercent)}%.`
+        ? `Headroom: ${Math.round(usage.headroomPercent)}%.`
         : "";
   return [head, ...parts.map((part) => `${part}.`)].filter((part) => part !== "").join(" ");
 }
 
-/** Cabeçalho do slot padrão e do cofre. Vazio quando não há estado de cofre nenhum (comportamento da onda 1). */
+/** Header for the default slot and the vault. Empty when there is no vault state at all. */
 function describeSlot(report: StatusReport): string[] {
   const slot = report.slot;
   if (slot === null) return [];
@@ -214,16 +214,16 @@ function describeSlot(report: StatusReport): string[] {
   if (inVault.length === 0) return [];
   const lines: string[] = [];
   if (slot.activeAccountId === null) {
-    lines.push("Slot padrão: o cofre não sabe quem está nele (nenhuma conta ativa registrada).");
+    lines.push("Default slot: the vault does not know who is in it (no active account recorded).");
   } else {
     const label =
       slot.activeLabel !== null && slot.activeLabel !== slot.activeAccountId ? ` (${slot.activeLabel})` : "";
-    lines.push(`Slot padrão: conta ativa agora é ${slot.activeAccountId}${label}.`);
+    lines.push(`Default slot: the active account is now ${slot.activeAccountId}${label}.`);
   }
-  if (slot.parkedIds.length > 0) lines.push(`Guardadas no cofre: ${slot.parkedIds.join(", ")}.`);
+  if (slot.parkedIds.length > 0) lines.push(`Stored in the vault: ${slot.parkedIds.join(", ")}.`);
   if (slot.vaultOnlyIds.length > 0) {
     lines.push(
-      `No cofre mas fora do registro: ${slot.vaultOnlyIds.join(", ")} (rode \`cca vault import\` de novo para registrar).`,
+      `In the vault but not in the registry: ${slot.vaultOnlyIds.join(", ")} (run \`cca vault import\` again to register them).`,
     );
   }
   lines.push("");
@@ -233,10 +233,10 @@ function describeSlot(report: StatusReport): string[] {
 function describeWhere(account: StatusAccount): string | null {
   if (account.inSlot) {
     return account.vault?.copyObsolete === true
-      ? "Ativa no slot padrão agora (a cópia do cofre é só backup)."
-      : "Ativa no slot padrão agora.";
+      ? "Active in the default slot now (the vault copy is only a backup)."
+      : "Active in the default slot now.";
   }
-  if (account.slotRole === SlotRole.Parked) return "Guardada no cofre (não está no slot padrão).";
+  if (account.slotRole === SlotRole.Parked) return "Stored in the vault (not in the default slot).";
   if (account.slotRole === SlotRole.Stale) return account.blockedReason;
-  return account.vault !== null ? "No cofre." : null;
+  return account.vault !== null ? "In the vault." : null;
 }

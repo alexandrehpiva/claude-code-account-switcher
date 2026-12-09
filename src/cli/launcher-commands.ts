@@ -35,17 +35,17 @@ import { createDefaultMeter } from "../meter/default-meter.js";
 import { realProcessRunner } from "../meter/process-runner.js";
 import { DEFAULT_TIME_ZONE } from "../meter/time.js";
 
-/** Dependências injetáveis dos comandos do launcher (testes usam fakes; a ligação real é feita em createDefaultLauncherDeps). */
+/** Injectable dependencies of the launcher commands (tests use fakes; the real wiring is done in createDefaultLauncherDeps). */
 export interface LauncherCliDeps {
   readonly directory: AccountDirectory;
-  /** Escolha automática da onda 1; ausente = `--auto` informa que ainda não está ligada. */
+  /** Automatic account choice; when absent, `--auto` reports that it is not available. */
   readonly chooser?: AccountChooser;
   readonly runner: ProcessRunner;
   readonly confirm: ConfirmPrompt;
   readonly baseEnv: BaseEnv;
   readonly userHome: string;
   readonly cwd: string;
-  /** true quando há terminal interativo para confirmar uma gravação. */
+  /** true when there is an interactive terminal to confirm a write. */
   readonly interactive: boolean;
   stdout(text: string): void;
   stderr(text: string): void;
@@ -55,17 +55,17 @@ export interface LauncherCliDeps {
 async function askYesNo(message: string): Promise<boolean> {
   const rl = createInterface({ input: process.stdin, output: process.stderr });
   try {
-    const answer = await rl.question(`${message} [s/N] `);
-    return answer.trim().toLowerCase() === "s";
+    const answer = await rl.question(`${message} [y/N] `);
+    return answer.trim().toLowerCase() === "y";
   } finally {
     rl.close();
   }
 }
 
 /**
- * Ligação definitiva com a onda 1 e a onda 3: o diretório lê o registro com `vaulted` e o slot vindos do cofre, e
- * `--auto` usa o `chooseAccount` real (registro + medidor em cache + política + reservas). A leitura provisória
- * `FileAccountDirectory` continua exportada por `src/launcher`, mas não é mais a ligação padrão.
+ * Real wiring: the directory reads the registry with `vaulted` and the slot coming from the vault, and `--auto` uses
+ * the real `chooseAccount` (registry + cached meter + policy + reservations). The simple reader
+ * `FileAccountDirectory` is still exported by `src/launcher`, but it is not the default wiring.
  */
 export function createDefaultLauncherDeps(): LauncherCliDeps {
   const paths = resolvePaths();
@@ -88,7 +88,7 @@ export function createDefaultLauncherDeps(): LauncherCliDeps {
     chooser: new RegistryAccountChooser(service, true),
     runner: new NodeProcessRunner(),
     confirm: askYesNo,
-    // Exceção consciente à regra "só paths.ts lê process.env": o filho precisa herdar o ambiente do dono.
+    // Deliberate exception to the rule "only paths.ts reads process.env": the child must inherit the user's environment.
     baseEnv: process.env,
     userHome: paths.userHome,
     cwd: process.cwd(),
@@ -119,7 +119,7 @@ interface VscodeOptions {
   write?: boolean;
 }
 
-/** Comandos do launcher: run, env, vscode-setting. */
+/** Launcher commands: run, env, vscode-setting. */
 export function registerLauncherCommands(
   program: Command,
   deps: LauncherCliDeps = createDefaultLauncherDeps(),
@@ -142,19 +142,19 @@ export function registerLauncherCommands(
   program
     .command("run")
     .description(
-      "Executa um comando já na conta escolhida (CLAUDE_CONFIG_DIR por conta). Ex.: cca run --account work-a -- claude",
+      "Runs a command already in the chosen account (CLAUDE_CONFIG_DIR per account). E.g.: cca run --account work-a -- claude",
     )
-    .option("--account <id>", "conta pelo id do registro")
-    .option("--auto", "escolhe a conta pelo registro, uso e política")
-    .option("--folder <pasta>", "pasta de trabalho (padrão: a atual); também é o diretório do comando")
+    .option("--account <id>", "account by its registry id")
+    .option("--auto", "chooses the account from the registry, usage and policy")
+    .option("--folder <folder>", "working folder (default: the current one); also the command's directory")
     .addOption(
       program
-        .createOption("--urgency <urgencia>", "urgência da escolha automática")
+        .createOption("--urgency <urgency>", "urgency of the automatic choice")
         .choices([LaunchUrgency.Background, LaunchUrgency.Interactive])
         .default(LaunchUrgency.Interactive),
     )
-    .option("--quiet", "não mostra a conta usada")
-    .argument("<comando...>", "comando e argumentos, depois de --")
+    .option("--quiet", "does not show the account used")
+    .argument("<command...>", "command and arguments, after --")
     .action(
       guard(async (command: string[], options: RunOptions) => {
         const folder = resolve(deps.cwd, options.folder ?? ".");
@@ -168,11 +168,11 @@ export function registerLauncherCommands(
           },
           { accountId: options.account, auto: options.auto, folder, urgency: options.urgency, command },
         );
-        for (const warning of outcome.warnings) deps.stderr(`Aviso: ${warning}\n`);
+        for (const warning of outcome.warnings) deps.stderr(`Warning: ${warning}\n`);
         if (options.quiet !== true) {
-          const how = outcome.via === "auto" ? "escolhida automaticamente" : "informada";
-          const where = outcome.configDir === null ? "slot padrão" : outcome.configDir;
-          deps.stderr(`Conta ${outcome.account.id} (${outcome.account.label}), ${how}; pasta: ${where}\n`);
+          const how = outcome.via === "auto" ? "chosen automatically" : "given";
+          const where = outcome.configDir === null ? "default slot" : outcome.configDir;
+          deps.stderr(`Account ${outcome.account.id} (${outcome.account.label}), ${how}; folder: ${where}\n`);
         }
         deps.setExitCode(outcome.exitCode);
       }),
@@ -180,13 +180,13 @@ export function registerLauncherCommands(
 
   program
     .command("env")
-    .description('Imprime as linhas de shell da conta. Ex.: eval "$(cca env work-a)"')
-    .argument("<conta>", "id da conta")
+    .description('Prints the shell lines for the account. E.g.: eval "$(cca env work-a)"')
+    .argument("<account>", "account id")
     .action(
       guard(async (accountId: string) => {
         const account = await getAccountOrFail(deps.directory, accountId);
         const environment = buildAccountEnvironment(account, {}, deps.userHome);
-        for (const warning of environment.warnings) deps.stderr(`Aviso: ${warning}\n`);
+        for (const warning of environment.warnings) deps.stderr(`Warning: ${warning}\n`);
         deps.stdout(renderShellEnv(environment.configDir));
       }),
     );
@@ -194,17 +194,17 @@ export function registerLauncherCommands(
   program
     .command("vscode-setting")
     .description(
-      "Imprime o trecho de settings do VS Code da pasta de trabalho para a conta (só imprime; --write grava)",
+      "Prints the VS Code settings snippet of the working folder for the account (print only; --write writes it)",
     )
-    .argument("<conta>", "id da conta")
-    .option("--folder <pasta>", "pasta de trabalho (padrão: a atual)")
+    .argument("<account>", "account id")
+    .option("--folder <folder>", "working folder (default: the current one)")
     .addOption(
       program
-        .createOption("--via <modo>", "como o VS Code abre o Claude Code")
+        .createOption("--via <mode>", "how VS Code opens Claude Code")
         .choices([VscodeVia.Panel, VscodeVia.Terminal])
         .default(VscodeVia.Panel),
     )
-    .option("--write", "grava em <pasta>/.vscode/settings.json depois da sua confirmação")
+    .option("--write", "writes to <folder>/.vscode/settings.json after your confirmation")
     .action(
       guard(async (accountId: string, options: VscodeOptions) => {
         const account = await getAccountOrFail(deps.directory, accountId);
@@ -216,19 +216,19 @@ export function registerLauncherCommands(
         const notes: readonly string[] = vscodeNotes(options.via);
         const target = folderSettingsPath(folder);
         if (options.write !== true) {
-          deps.stderr(`Trecho para ${target} (nada foi gravado; use --write para gravar):\n`);
+          deps.stderr(`Snippet for ${target} (nothing was written; use --write to write it):\n`);
           deps.stdout(renderVscodeSnippet(snippet));
-          for (const note of notes) deps.stderr(`Nota: ${note}\n`);
+          for (const note of notes) deps.stderr(`Note: ${note}\n`);
           return;
         }
         if (!deps.interactive) {
           throw new LauncherError(
-            "Sem terminal interativo: não gravo sem a sua confirmação. Rode sem --write e cole o trecho.",
+            "No interactive terminal: nothing is written without your confirmation. Run without --write and paste the snippet.",
           );
         }
-        for (const note of notes) deps.stderr(`Nota: ${note}\n`);
+        for (const note of notes) deps.stderr(`Note: ${note}\n`);
         const result = await writeVscodeSettings(folder, snippet, deps.confirm);
-        deps.stderr(result.written ? `Gravado em ${result.path}\n` : "Nada foi gravado.\n");
+        deps.stderr(result.written ? `Written to ${result.path}\n` : "Nothing was written.\n");
       }),
     );
 }

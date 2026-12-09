@@ -53,7 +53,7 @@ function harness(overrides: Partial<LauncherCliDeps> & { answer?: boolean } = {}
       state.confirmations.push(message);
       return overrides.answer ?? true;
     },
-    baseEnv: { PATH: "/usr/bin", CLAUDE_CODE_OAUTH_TOKEN: FAKE_OAUTH_TOKEN, CLAUDE_CONFIG_DIR: "/herdada" },
+    baseEnv: { PATH: "/usr/bin", CLAUDE_CODE_OAUTH_TOKEN: FAKE_OAUTH_TOKEN, CLAUDE_CONFIG_DIR: "/inherited" },
     userHome: USER_HOME,
     cwd: workDir,
     interactive: true,
@@ -77,27 +77,27 @@ function harness(overrides: Partial<LauncherCliDeps> & { answer?: boolean } = {}
 }
 
 describe("cca run", () => {
-  it("dado conta B e `-- env`, quando roda, então o filho recebe a pasta de B, a saída é propagada e nada vaza no texto", async () => {
+  it("given account B and `-- env`, when it runs, then the child gets B's folder, the exit code is propagated and nothing leaks into the text", async () => {
     const h = harness();
 
     await h.run("run", "--account", "work-b", "--", "env");
 
     expect(h.runner.requests[0]?.env.CLAUDE_CONFIG_DIR).toBe(`${USER_HOME}/.claude-accounts/claude-work-b`);
     expect(h.exitCode).toBe(5);
-    expect(h.stderr).toContain("Conta work-b (Work B)");
+    expect(h.stderr).toContain("Account work-b (Work B)");
     expect(h.stderr + h.stdout).not.toContain(FAKE_OAUTH_TOKEN);
   });
 
-  it("dado argumentos com hífen depois de `--`, quando roda, então chegam intactos ao comando", async () => {
+  it("given arguments with hyphens after `--`, when it runs, then they reach the command intact", async () => {
     const h = harness();
 
-    await h.run("run", "--account", "work-b", "--quiet", "--", "claude", "-p", "oi", "--model", "x");
+    await h.run("run", "--account", "work-b", "--quiet", "--", "claude", "-p", "hi", "--model", "x");
 
-    expect(h.runner.requests[0]?.args).toEqual(["-p", "oi", "--model", "x"]);
+    expect(h.runner.requests[0]?.args).toEqual(["-p", "hi", "--model", "x"]);
     expect(h.stderr).toBe("");
   });
 
-  it("dado --folder relativo, quando roda, então o cwd do filho é a pasta resolvida", async () => {
+  it("given a relative --folder, when it runs, then the child cwd is the resolved folder", async () => {
     const h = harness();
 
     await h.run("run", "--account", "work-b", "--folder", "sub", "--quiet", "--", "env");
@@ -105,7 +105,7 @@ describe("cca run", () => {
     expect(h.runner.requests[0]?.cwd).toBe(join(workDir, "sub"));
   });
 
-  it("dado --auto, quando roda, então a conta vem do escolhedor e a urgência padrão é interactive", async () => {
+  it("given --auto, when it runs, then the account comes from the chooser and the default urgency is interactive", async () => {
     const chooser = new FakeChooser(choiceOf("work-b"));
     const h = harness({ chooser });
 
@@ -113,20 +113,20 @@ describe("cca run", () => {
     await h.run("run", "--auto", "--urgency", "background", "--", "claude");
 
     expect(chooser.calls.map((call) => call.urgency)).toEqual(["interactive", "background"]);
-    expect(h.stderr).toContain("escolhida automaticamente");
+    expect(h.stderr).toContain("chosen automatically");
   });
 
-  it("dado conta inexistente, quando roda, então imprime o erro em português, sai com 1 e não executa", async () => {
+  it("given an unknown account, when it runs, then it prints the error, exits with 1 and does not execute", async () => {
     const h = harness();
 
-    await h.run("run", "--account", "fantasma", "--", "env");
+    await h.run("run", "--account", "ghost", "--", "env");
 
-    expect(h.stderr).toContain('Conta "fantasma" não está no registro.');
+    expect(h.stderr).toContain('Account "ghost" is not in the registry.');
     expect(h.exitCode).toBe(1);
     expect(h.runner.requests).toHaveLength(0);
   });
 
-  it("dado registro em arquivo e processo real, quando roda B, então o filho vê a pasta de B; slot padrão não vê variável e herdada some", async () => {
+  it("given a file registry and a real process, when B runs, then the child sees B's folder; the default slot sees no variable and the inherited one is gone", async () => {
     const registry = join(workDir, "accounts.json");
     const folderB = join(workDir, "claude-b");
     await mkdir(folderB);
@@ -136,7 +136,7 @@ describe("cca run", () => {
         version: 1,
         accounts: [
           makeAccount({ id: "b", configDir: folderB }),
-          makeAccount({ id: "padrao", configDir: null }),
+          makeAccount({ id: "default", configDir: null }),
         ],
       }),
     );
@@ -151,7 +151,7 @@ describe("cca run", () => {
 
     await h.run("run", "--account", "b", "--quiet", "--", process.execPath, "-e", script(outB));
     const exitB = h.exitCode;
-    await h.run("run", "--account", "padrao", "--quiet", "--", process.execPath, "-e", script(outDefault));
+    await h.run("run", "--account", "default", "--quiet", "--", process.execPath, "-e", script(outDefault));
 
     expect(await readFile(outB, "utf8")).toBe(folderB);
     expect(await readFile(outDefault, "utf8")).toBe("undefined");
@@ -161,7 +161,7 @@ describe("cca run", () => {
 });
 
 describe("cca env", () => {
-  it("dado conta B, quando roda, então imprime só as linhas de shell", async () => {
+  it("given account B, when it runs, then it prints only the shell lines", async () => {
     const h = harness();
 
     await h.run("env", "work-b");
@@ -170,10 +170,10 @@ describe("cca env", () => {
     expect(h.stdout).not.toContain(FAKE_OAUTH_TOKEN);
   });
 
-  it("dado slot padrão, quando roda, então remove a variável em vez de exportar", async () => {
+  it("given the default slot, when it runs, then it unsets the variable instead of exporting", async () => {
     const h = harness();
 
-    await h.run("env", "slot-padrao");
+    await h.run("env", "default-slot");
 
     expect(h.stdout).toContain("unset CLAUDE_CONFIG_DIR");
     expect(h.stdout).not.toContain("export");
@@ -183,7 +183,7 @@ describe("cca env", () => {
 describe("cca vscode-setting", () => {
   const settingsFile = () => join(workDir, ".vscode", "settings.json");
 
-  it("dado conta B sem --write, quando roda, então imprime o trecho, avisa da recarga e não grava nada", async () => {
+  it("given account B without --write, when it runs, then it prints the snippet, warns about the reload and writes nothing", async () => {
     const h = harness();
 
     await h.run("vscode-setting", "work-b");
@@ -193,13 +193,13 @@ describe("cca vscode-setting", () => {
         { name: "CLAUDE_CONFIG_DIR", value: `${USER_HOME}/.claude-accounts/claude-work-b` },
       ],
     });
-    expect(h.stderr).toContain("recarregar a janela");
-    expect(h.stderr).toContain("nada foi gravado");
+    expect(h.stderr).toContain("window is reloaded");
+    expect(h.stderr).toContain("nothing was written");
     expect(h.confirmations).toHaveLength(0);
     await expect(stat(join(workDir, ".vscode"))).rejects.toMatchObject({ code: "ENOENT" });
   });
 
-  it("dado --via terminal, quando roda, então imprime useTerminal e o ambiente do terminal", async () => {
+  it("given --via terminal, when it runs, then it prints useTerminal and the terminal environment", async () => {
     const h = harness();
 
     await h.run("vscode-setting", "work-b", "--via", "terminal");
@@ -207,7 +207,7 @@ describe("cca vscode-setting", () => {
     expect(JSON.parse(h.stdout)["claudeCode.useTerminal"]).toBe(true);
   });
 
-  it("dado --write e confirmação aceita, quando roda, então grava depois de perguntar com o caminho do arquivo", async () => {
+  it("given --write and an accepted confirmation, when it runs, then it writes after asking with the file path", async () => {
     const h = harness({ answer: true });
 
     await h.run("vscode-setting", "work-b", "--write");
@@ -218,21 +218,21 @@ describe("cca vscode-setting", () => {
     expect(saved["claudeCode.environmentVariables"][0].name).toBe("CLAUDE_CONFIG_DIR");
   });
 
-  it("dado --write e confirmação negada, quando roda, então nada é gravado", async () => {
+  it("given --write and a declined confirmation, when it runs, then nothing is written", async () => {
     const h = harness({ answer: false });
 
     await h.run("vscode-setting", "work-b", "--write");
 
-    expect(h.stderr).toContain("Nada foi gravado.");
+    expect(h.stderr).toContain("Nothing was written.");
     await expect(stat(settingsFile())).rejects.toMatchObject({ code: "ENOENT" });
   });
 
-  it("dado --write sem terminal interativo, quando roda, então recusa sem perguntar nem gravar", async () => {
+  it("given --write without an interactive terminal, when it runs, then it refuses without asking or writing", async () => {
     const h = harness({ interactive: false });
 
     await h.run("vscode-setting", "work-b", "--write");
 
-    expect(h.stderr).toContain("Sem terminal interativo");
+    expect(h.stderr).toContain("No interactive terminal");
     expect(h.exitCode).toBe(1);
     expect(h.confirmations).toHaveLength(0);
     await expect(stat(settingsFile())).rejects.toMatchObject({ code: "ENOENT" });

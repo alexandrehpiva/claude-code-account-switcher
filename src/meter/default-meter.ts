@@ -13,16 +13,16 @@ export interface DefaultMeterOptions {
   readonly paths: CcaPaths;
   readonly clock: ClockPort;
   readonly runner: ProcessRunner;
-  /** Binário do Claude Code, usado só quando a medição é ao vivo. */
+  /** Claude Code binary, used only for live measurement. */
   readonly claudeCommand: string;
   readonly timeZone: string;
-  /** Pasta `limit-guard` da statusline; padrão `<userHome>/.claude/limit-guard`. */
+  /** Statusline `limit-guard` folder; defaults to `<userHome>/.claude/limit-guard`. */
   readonly limitGuardDir?: string;
-  /** Contas em que o `claude -p /usage` vale. Padrão: todas. Contas fora daqui ficam só com cache e arquivos. */
+  /** Accounts where `claude -p /usage` applies. Default: all. Accounts outside this set only use the cache and files. */
   readonly commandApplies?: (account: AccountRecord) => boolean;
 }
 
-/** Medidor padrão do cca: statusline, cabeçalhos de limite em arquivo e `claude -p /usage` (só ao vivo). */
+/** Default cca meter: statusline, rate-limit headers from a file, and `claude -p /usage` (live only). */
 export function createDefaultMeter(options: DefaultMeterOptions): UsageMeter {
   const { paths, clock } = options;
   const command = new UsageCommandSource({

@@ -2,12 +2,12 @@ import type { UsageSample } from "../core/types.js";
 
 const FULL_PERCENT = 100;
 
-/** A amostra traz alguma informação útil (percentual de alguma janela ou bloqueio)? */
+/** Does the sample carry any useful information (a window percentage or a block)? */
 export function hasUsageData(sample: UsageSample): boolean {
   return sample.blocked || sample.fiveHourPercent !== null || sample.weeklyPercent !== null;
 }
 
-/** Percentual de uma janela agora: se o reset dela já passou, o contador voltou a zero. */
+/** Percentage of a window right now: if its reset has already passed, the counter went back to zero. */
 export function effectivePercent(percent: number | null, resetsAt: string | null, now: Date): number | null {
   if (percent === null) return null;
   if (resetsAt !== null && Date.parse(resetsAt) <= now.getTime()) return 0;
@@ -16,14 +16,14 @@ export function effectivePercent(percent: number | null, resetsAt: string | null
 
 export interface BlockState {
   readonly blocked: boolean;
-  /** Quando volta; null = bloqueada sem horário de volta conhecido. */
+  /** When it comes back; null = blocked with no known time of return. */
   readonly until: Date | null;
 }
 
 /**
- * Conta bloqueada agora? Vale o aviso `blocked` da amostra ou janela em 100%, mas só enquanto o reset da janela
- * não passou (reset passado = amostra velha, a conta já voltou). A volta é o reset da janela estourada; se não
- * der para saber qual estourou, o reset futuro mais próximo.
+ * Is the account blocked now? The sample's `blocked` flag or a window at 100% counts, but only while the window's reset
+ * has not passed (a past reset means a stale sample: the account is back). The return time is the reset of the
+ * exhausted window; if it is unclear which one is exhausted, the nearest future reset.
  */
 export function blockState(sample: UsageSample, now: Date): BlockState {
   const windows = [
@@ -50,7 +50,7 @@ export function blockState(sample: UsageSample, now: Date): BlockState {
   return { blocked: false, until: null };
 }
 
-/** Folga = 100 menos o uso da janela mais apertada. null quando nenhuma janela foi medida. */
+/** Headroom = 100 minus the usage of the tightest window. null when no window was measured. */
 export function headroomPercent(sample: UsageSample, now: Date): number | null {
   const five = effectivePercent(sample.fiveHourPercent, sample.fiveHourResetsAt, now);
   const week = effectivePercent(sample.weeklyPercent, sample.weeklyResetsAt, now);
@@ -58,7 +58,7 @@ export function headroomPercent(sample: UsageSample, now: Date): number | null {
   return worst < 0 ? null : Math.max(0, FULL_PERCENT - worst);
 }
 
-/** Reset futuro mais próximo entre as janelas. */
+/** Nearest future reset among the windows. */
 export function nextReset(sample: UsageSample, now: Date): Date | null {
   const futures = [sample.fiveHourResetsAt, sample.weeklyResetsAt].flatMap((resetsAt) =>
     futureReset(resetsAt, now),

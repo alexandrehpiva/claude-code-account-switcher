@@ -4,18 +4,18 @@ import { NOW } from "./registry-support.js";
 
 const ZONE = "America/Sao_Paulo";
 
-/** Formato do `claude -p /usage` (the assistant, src/agent/usage-probe.ts), com dicas e ranking que devem ser ignorados. */
+/** Format of `claude -p /usage`, with tips and a ranking that must be ignored. */
 const USAGE_OUTPUT = [
   "Usage",
   "Current session: 42% used · resets Dec 7 at 6:00pm (America/Sao_Paulo)",
   "Current week (all models): 31% used · resets Dec 12 at 9:30am (America/Sao_Paulo)",
   "Current week (Opus): 12% used · resets Dec 12 at 9:30am (America/Sao_Paulo)",
   "Tip: use /compact to save context",
-  "Top sessions: projeto-secreto 80%",
+  "Top sessions: some-project 80%",
 ].join("\n");
 
-describe("meter: leitura do /usage", () => {
-  it("dado saída do /usage, quando lê, então reconhece sessão, semana e semana por modelo e ignora o resto", () => {
+describe("meter: /usage parsing", () => {
+  it("given /usage output, when parsing, then it recognizes session, week and per-model week and ignores the rest", () => {
     // When
     const lines = parseUsageOutput(USAGE_OUTPUT);
 
@@ -28,7 +28,7 @@ describe("meter: leitura do /usage", () => {
     expect(lines[0]).toMatchObject({ resetText: "Dec 7 at 6:00pm", timeZone: "America/Sao_Paulo" });
   });
 
-  it("dado saída do /usage, quando vira amostra, então percentuais e resets ficam em ISO UTC (fuso de São Paulo)", () => {
+  it("given /usage output, when turned into a sample, then percentages and resets are ISO UTC (zone named in the text)", () => {
     // When
     const sample = usageLinesToSample(parseUsageOutput(USAGE_OUTPUT), {
       accountId: "a",
@@ -49,7 +49,7 @@ describe("meter: leitura do /usage", () => {
     });
   });
 
-  it("dado 100% usado na janela, quando vira amostra, então a conta consta como bloqueada", () => {
+  it("given 100% used in the window, when turned into a sample, then the account is reported as blocked", () => {
     // Given
     const output = "Current session: 100% used · resets Dec 7 at 6:00pm (America/Sao_Paulo)";
 
@@ -64,10 +64,10 @@ describe("meter: leitura do /usage", () => {
     expect(sample?.blocked).toBe(true);
   });
 
-  it("dado saída sem nenhuma linha reconhecida, quando vira amostra, então devolve null", () => {
+  it("given output with no recognized line, when turned into a sample, then it returns null", () => {
     // When / Then
     expect(
-      usageLinesToSample(parseUsageOutput("formato novo\nsem nada conhecido"), {
+      usageLinesToSample(parseUsageOutput("new format\nnothing known"), {
         accountId: "a",
         now: NOW,
         source: "usage-command",
@@ -75,7 +75,7 @@ describe("meter: leitura do /usage", () => {
     ).toBeNull();
   });
 
-  it("dado reset sem fuso, quando vira amostra, então usa o fuso padrão informado", () => {
+  it("given a reset without a time zone, when turned into a sample, then it uses the given default time zone", () => {
     // Given
     const output = "Current session: 10% used · resets Dec 7 at 6:00pm";
 
@@ -91,7 +91,7 @@ describe("meter: leitura do /usage", () => {
     expect(sample?.fiveHourResetsAt).toBe("2026-12-07T18:00:00.000Z");
   });
 
-  it("dado só horário (9:30am) que já passou hoje, quando lê o reset, então vale o dia seguinte", () => {
+  it("given only a time (9:30am) that already passed today, when parsing the reset, then it means the next day", () => {
     // When
     const reset = parseResetText("9:30am", NOW, ZONE);
 
@@ -99,7 +99,7 @@ describe("meter: leitura do /usage", () => {
     expect(reset?.toISOString()).toBe("2026-12-08T12:30:00.000Z");
   });
 
-  it("dado data já distante no passado, quando lê o reset, então assume o ano seguinte", () => {
+  it("given a date far in the past, when parsing the reset, then it assumes the next year", () => {
     // When
     const reset = parseResetText("Jan 3 at 9:00am", NOW, ZONE);
 
@@ -107,9 +107,9 @@ describe("meter: leitura do /usage", () => {
     expect(reset?.toISOString()).toBe("2027-01-03T12:00:00.000Z");
   });
 
-  it("dado dia sem hora, quando lê o reset, então vale o fim do dia; formato desconhecido vira null", () => {
+  it("given a day without a time, when parsing the reset, then it means the end of the day; an unknown format becomes null", () => {
     // When / Then
     expect(parseResetText("Dec 9", NOW, ZONE)?.toISOString()).toBe("2026-12-10T02:59:00.000Z");
-    expect(parseResetText("quando der", NOW, ZONE)).toBeNull();
+    expect(parseResetText("whenever", NOW, ZONE)).toBeNull();
   });
 });

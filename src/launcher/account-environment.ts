@@ -6,30 +6,30 @@ import { LauncherError } from "./errors.js";
 export type BaseEnv = Readonly<Record<string, string | undefined>>;
 
 export interface AccountEnvironment {
-  /** Ambiente completo para o processo filho. */
+  /** Complete environment for the child process. */
   readonly env: Record<string, string>;
-  /** Valor de CLAUDE_CONFIG_DIR, ou null quando a conta é a do slot padrão (variável ausente). */
+  /** Value of CLAUDE_CONFIG_DIR, or null when the account is the default-slot one (variable absent). */
   readonly configDir: string | null;
-  /** Avisos curtos em português para o dono. */
+  /** Short warnings for the user. */
   readonly warnings: readonly string[];
 }
 
-/** Expande `~` e valida que a pasta da conta é absoluta. Devolve null para o slot padrão. */
+/** Expands `~` and checks that the account folder is absolute. Returns null for the default slot. */
 export function resolveConfigDir(account: AccountRecord, userHome: string): string | null {
   if (account.configDir === null) return null;
   const raw = account.configDir;
   const expanded = raw === "~" ? userHome : raw.startsWith("~/") ? join(userHome, raw.slice(2)) : raw;
   if (!isAbsolute(expanded)) {
     throw new LauncherError(
-      `A pasta da conta "${account.id}" não é um caminho absoluto. Corrija o registro.`,
+      `The folder of account "${account.id}" is not an absolute path. Fix the registry.`,
     );
   }
   return resolve(expanded);
 }
 
 /**
- * Monta o ambiente da conta. Conta de slot padrão NÃO define CLAUDE_CONFIG_DIR: o caminho `~/.claude`
- * definido explicitamente usa outro item do Keychain que o do slot sem variável (E02/E09, derivado).
+ * Builds the account environment. A default-slot account does NOT set CLAUDE_CONFIG_DIR: the `~/.claude` path set
+ * explicitly uses a different Keychain item than the slot without the variable (derived from the code, not proven).
  */
 export function buildAccountEnvironment(
   account: AccountRecord,
@@ -48,7 +48,7 @@ export function buildAccountEnvironment(
     env[CONFIG_DIR_ENV] = configDir;
     if (configDir === resolve(userHome, ".claude")) {
       warnings.push(
-        `A conta "${account.id}" aponta para ~/.claude de forma explícita. Isso usa outro item do Keychain que o slot padrão (derivado do código, não provado). Para o slot padrão, registre a conta sem pasta.`,
+        `Account "${account.id}" points to ~/.claude explicitly. That uses a different Keychain item than the default slot (derived from the code, not proven). For the default slot, register the account without a folder.`,
       );
     }
   }

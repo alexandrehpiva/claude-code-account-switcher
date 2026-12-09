@@ -4,7 +4,7 @@ import { blockState, headroomPercent, nextReset } from "../meter/usage-math.js";
 import { checkFolderPolicy } from "./policy-engine.js";
 import type { Policy } from "./schema.js";
 
-/** `interactive` = o dono está esperando (ignora reserva de outro, com aviso); `background` = respeita a reserva. */
+/** `interactive` = the user is waiting (ignores another holder's reservation, with a notice); `background` = respects the reservation. */
 export const Urgency = {
   Background: "background",
   Interactive: "interactive",
@@ -15,7 +15,7 @@ export const URGENCIES: readonly Urgency[] = Object.values(Urgency);
 export interface ChooseInput {
   readonly folder: string;
   readonly urgency: Urgency;
-  /** Quem está pedindo; uma reserva do próprio titular não conta contra ele. */
+  /** Who is asking; a reservation held by the requester itself does not count against it. */
   readonly holder?: string;
   readonly accounts: readonly AccountRecord[];
   readonly usage: ReadonlyMap<AccountId, UsageSample>;
@@ -27,10 +27,10 @@ export interface ChooseInput {
 }
 
 /**
- * Escolhe a conta para uma pasta de trabalho. Pura (sem disco nem relógio próprio).
- * Exclui: bloqueada até o reset, fora da política, duplicada de outra conta já considerada e reservada por outro
- * titular (em `background`). Ordena por folga (menor uso na janela mais apertada) e desempata pelo reset mais próximo.
- * Conta sem medição entra por último, com aviso.
+ * Chooses the account for a working folder. Pure (no disk, no clock of its own).
+ * Excludes: blocked until reset, outside the policy, a duplicate of an account already considered, and reserved by
+ * another holder (in `background`). Sorts by headroom (lowest usage in the tightest window) and breaks ties by the
+ * nearest reset. An unmeasured account goes last, with a notice.
  */
 export function chooseAccount(input: ChooseInput): Choice {
   const zone = input.timeZone ?? DEFAULT_TIME_ZONE;
@@ -49,8 +49,8 @@ export function chooseAccount(input: ChooseInput): Choice {
       excluded.push({
         accountId: account.id,
         reason: block.until
-          ? `Bloqueada por limite de uso até ${formatInstantPt(block.until, zone)}.`
-          : "Bloqueada por limite de uso, sem horário de volta conhecido.",
+          ? `Blocked by a usage limit until ${formatInstantPt(block.until, zone)}.`
+          : "Blocked by a usage limit, with no known time of return.",
       });
       continue;
     }
@@ -61,18 +61,18 @@ export function chooseAccount(input: ChooseInput): Choice {
       if (input.urgency === Urgency.Background) {
         excluded.push({
           accountId: account.id,
-          reason: `Reservada por ${reservation.holder} até ${until} (${reservation.reason || "sem motivo informado"}); trabalho em segundo plano espera.`,
+          reason: `Reserved by ${reservation.holder} until ${until} (${reservation.reason || "no reason given"}); background work waits.`,
         });
         continue;
       }
       notes.push(
-        `Aviso: reservada por ${reservation.holder} até ${until}; usada mesmo assim porque é urgente.`,
+        `Notice: reserved by ${reservation.holder} until ${until}; used anyway because it is urgent.`,
       );
     }
     surviving.push({ account, notes });
   }
 
-  // Mesma conta real em pastas diferentes conta uma vez: fica a primeira que sobrou; as outras saem.
+  // The same real account in different folders counts once: the first one left stays; the others drop out.
   const seenHashes = new Map<string, AccountId>();
   const unique = surviving.filter(({ account }) => {
     if (account.accountHash === null) return true;
@@ -83,7 +83,7 @@ export function chooseAccount(input: ChooseInput): Choice {
     }
     excluded.push({
       accountId: account.id,
-      reason: `É a mesma conta real de ${first}; ela conta uma vez só.`,
+      reason: `It is the same real account as ${first}; it counts once.`,
     });
     return false;
   });
@@ -95,8 +95,8 @@ export function chooseAccount(input: ChooseInput): Choice {
       const reset = sample ? nextReset(sample, input.now) : null;
       const extra =
         headroom === null
-          ? "Uso não medido; vai para o fim da fila."
-          : `Folga de ${Math.round(headroom)}% na janela mais apertada.`;
+          ? "Usage not measured; goes to the end of the queue."
+          : `Headroom of ${Math.round(headroom)}% in the tightest window.`;
       return {
         accountId: account.id,
         score: headroom ?? 0,
@@ -114,7 +114,7 @@ export function chooseAccount(input: ChooseInput): Choice {
   };
 }
 
-/** Reserva vigente de outro titular, valendo também para as contas duplicadas (a mesma conta real). */
+/** Active reservation held by another holder, also applying to duplicate accounts (the same real account). */
 function reservationHeldByOther(account: AccountRecord, input: ChooseInput): Reservation | undefined {
   const sameRealAccount = (other: AccountRecord): boolean =>
     other.id === account.id || (account.accountHash !== null && other.accountHash === account.accountHash);

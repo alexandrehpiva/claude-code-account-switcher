@@ -4,7 +4,7 @@ import { EXIT_COMMAND_NOT_FOUND, EXIT_SIGNAL_BASE } from "./constants.js";
 import { LauncherError } from "./errors.js";
 import type { ProcessRequest, ProcessRunner } from "./ports.js";
 
-/** Executa o comando com stdio herdado. Sinais de término são repassados ao filho; Ctrl-C chega a ele pelo terminal. */
+/** Runs the command with inherited stdio. Termination signals are forwarded to the child; Ctrl-C reaches it through the terminal. */
 export class NodeProcessRunner implements ProcessRunner {
   run(request: ProcessRequest): Promise<number> {
     return new Promise((resolvePromise, reject) => {
@@ -30,7 +30,7 @@ export class NodeProcessRunner implements ProcessRunner {
       child.once("error", (error: NodeJS.ErrnoException) => {
         cleanup();
         if (error.code === "ENOENT") {
-          reject(new LauncherError(`Comando não encontrado: ${request.command}`, EXIT_COMMAND_NOT_FOUND));
+          reject(new LauncherError(`Command not found: ${request.command}`, EXIT_COMMAND_NOT_FOUND));
           return;
         }
         reject(error);

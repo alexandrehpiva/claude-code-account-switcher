@@ -14,8 +14,8 @@ import {
 
 const CONFIG_DIR = "/fake-home/.claude-accounts/claude-work-b";
 
-describe("trecho do VS Code", () => {
-  it("dado conta B no modo painel, quando monta, então é claudeCode.environmentVariables com CLAUDE_CONFIG_DIR", () => {
+describe("VS Code snippet", () => {
+  it("given account B in panel mode, when it builds, then it is claudeCode.environmentVariables with CLAUDE_CONFIG_DIR", () => {
     const snippet = buildVscodeSnippet(CONFIG_DIR, VscodeVia.Panel);
 
     expect(JSON.parse(renderVscodeSnippet(snippet))).toEqual({
@@ -23,13 +23,13 @@ describe("trecho do VS Code", () => {
     });
   });
 
-  it("dado slot padrão no modo painel, quando monta, então a lista é vazia (sem a variável)", () => {
+  it("given the default slot in panel mode, when it builds, then the list is empty (no variable)", () => {
     const snippet = buildVscodeSnippet(null, VscodeVia.Panel);
 
     expect(snippet.settings).toEqual({ "claudeCode.environmentVariables": [] });
   });
 
-  it("dado conta B no modo terminal, quando monta, então usa useTerminal e o ambiente do terminal; slot padrão remove a variável com null", () => {
+  it("given account B in terminal mode, when it builds, then it uses useTerminal and the terminal environment; the default slot removes the variable with null", () => {
     expect(buildVscodeSnippet(CONFIG_DIR, VscodeVia.Terminal).settings).toEqual({
       "claudeCode.useTerminal": true,
       "terminal.integrated.env.osx": { CLAUDE_CONFIG_DIR: CONFIG_DIR },
@@ -40,19 +40,19 @@ describe("trecho do VS Code", () => {
     });
   });
 
-  it("dado qualquer modo, quando lista as notas, então avisa da recarga da janela e o modo painel avisa do escopo machine", () => {
-    expect(vscodeNotes(VscodeVia.Terminal).join(" ")).toMatch(/recarregar a janela/);
-    expect(vscodeNotes(VscodeVia.Panel).join(" ")).toMatch(/escopo 'machine'/);
+  it("given any mode, when it lists the notes, then it warns about the window reload and panel mode warns about the machine scope", () => {
+    expect(vscodeNotes(VscodeVia.Terminal).join(" ")).toMatch(/window is reloaded/);
+    expect(vscodeNotes(VscodeVia.Panel).join(" ")).toMatch(/'machine' scope/);
   });
 });
 
-describe("mesclagem de settings", () => {
-  it("dado settings com outras chaves e outra variável, quando mescla no modo painel, então preserva o resto e troca só CLAUDE_CONFIG_DIR", () => {
+describe("settings merge", () => {
+  it("given settings with other keys and another variable, when it merges in panel mode, then it preserves the rest and replaces only CLAUDE_CONFIG_DIR", () => {
     const existing = {
       "editor.fontSize": 14,
       "claudeCode.environmentVariables": [
         { name: "OUTRA", value: "1" },
-        { name: "CLAUDE_CONFIG_DIR", value: "/antiga" },
+        { name: "CLAUDE_CONFIG_DIR", value: "/old" },
       ],
     };
 
@@ -68,7 +68,7 @@ describe("mesclagem de settings", () => {
     expect(existing["claudeCode.environmentVariables"]).toHaveLength(2);
   });
 
-  it("dado ambiente de terminal existente, quando mescla no modo terminal, então preserva as outras variáveis", () => {
+  it("given an existing terminal environment, when it merges in terminal mode, then it preserves the other variables", () => {
     const merged = mergeVscodeSettings(
       { "terminal.integrated.env.osx": { FOO: "bar" } },
       buildVscodeSnippet(CONFIG_DIR, VscodeVia.Terminal),
@@ -77,17 +77,17 @@ describe("mesclagem de settings", () => {
     expect(merged["terminal.integrated.env.osx"]).toEqual({ FOO: "bar", CLAUDE_CONFIG_DIR: CONFIG_DIR });
   });
 
-  it("dado formato inesperado, quando mescla, então recusa em vez de sobrescrever", () => {
+  it("given an unexpected format, when it merges, then it refuses instead of overwriting", () => {
     expect(() =>
       mergeVscodeSettings(
-        { "claudeCode.environmentVariables": "texto" },
+        { "claudeCode.environmentVariables": "text" },
         buildVscodeSnippet(CONFIG_DIR, VscodeVia.Panel),
       ),
-    ).toThrow(/formato inesperado/);
+    ).toThrow(/unexpected format/);
   });
 });
 
-describe("gravação em .vscode/settings.json", () => {
+describe("writing to .vscode/settings.json", () => {
   let folder: string;
   beforeEach(async () => {
     folder = await mkdtemp(join(tmpdir(), "cca-vscode-"));
@@ -98,14 +98,14 @@ describe("gravação em .vscode/settings.json", () => {
 
   const snippet = buildVscodeSnippet(CONFIG_DIR, VscodeVia.Panel);
 
-  it("dado confirmação negada, quando grava, então nenhum arquivo é criado", async () => {
+  it("given a declined confirmation, when it writes, then no file is created", async () => {
     const result = await writeVscodeSettings(folder, snippet, async () => false);
 
     expect(result.written).toBe(false);
     await expect(readdir(folder)).resolves.toEqual([]);
   });
 
-  it("dado confirmação aceita e pasta sem .vscode, quando grava, então cria o arquivo só com o trecho e sem temporários", async () => {
+  it("given an accepted confirmation and a folder without .vscode, when it writes, then it creates the file with only the snippet and no temporary files", async () => {
     const result = await writeVscodeSettings(folder, snippet, async () => true);
 
     expect(result.written).toBe(true);
@@ -114,7 +114,7 @@ describe("gravação em .vscode/settings.json", () => {
     await expect(readdir(join(folder, ".vscode"))).resolves.toEqual(["settings.json"]);
   });
 
-  it("dado settings existente, quando grava, então preserva as outras chaves", async () => {
+  it("given existing settings, when it writes, then it preserves the other keys", async () => {
     await mkdir(join(folder, ".vscode"));
     await writeFile(folderSettingsPath(folder), JSON.stringify({ "editor.tabSize": 2 }));
 
@@ -125,8 +125,8 @@ describe("gravação em .vscode/settings.json", () => {
     expect(saved["claudeCode.environmentVariables"]).toHaveLength(1);
   });
 
-  it("dado settings com comentário (JSONC), quando grava, então recusa sem alterar o arquivo nem perguntar", async () => {
-    const original = '{\n  // comentário\n  "editor.tabSize": 2\n}\n';
+  it("given settings with a comment (JSONC), when it writes, then it refuses without changing the file or asking", async () => {
+    const original = '{\n  // comment\n  "editor.tabSize": 2\n}\n';
     await mkdir(join(folder, ".vscode"));
     await writeFile(folderSettingsPath(folder), original);
     let asked = false;
@@ -136,7 +136,7 @@ describe("gravação em .vscode/settings.json", () => {
         asked = true;
         return true;
       }),
-    ).rejects.toThrow(/JSON puro/);
+    ).rejects.toThrow(/plain JSON/);
 
     expect(asked).toBe(false);
     expect(await readFile(folderSettingsPath(folder), "utf8")).toBe(original);

@@ -1,10 +1,10 @@
-/** Erro esperado do launcher; a mensagem já é um texto curto em português para o dono. */
+/** Expected launcher error; the message is already a short text ready to show to the user. */
 export class LauncherError extends Error {
   override readonly name = "LauncherError";
 
   constructor(
     message: string,
-    /** Código de saída do processo `cca` ao encerrar por este erro. */
+    /** Exit code of the `cca` process when it ends because of this error. */
     readonly exitCode = 1,
   ) {
     super(message);

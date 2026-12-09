@@ -24,7 +24,7 @@ const cacheFileSchema = z.strictObject({
 });
 type CacheFile = z.infer<typeof cacheFileSchema>;
 
-/** Cache de amostras em arquivo, com TTL, para não rodar `claude -p /usage` a cada `status`. */
+/** File-based sample cache with a TTL, so `claude -p /usage` does not run on every `status`. */
 export class UsageCache {
   constructor(
     private readonly file: string,
@@ -32,7 +32,7 @@ export class UsageCache {
     private readonly ttlMs: number = DEFAULT_CACHE_TTL_MS,
   ) {}
 
-  /** Amostras ainda dentro do TTL. Arquivo ilegível equivale a cache vazio (cache nunca é fonte de erro). */
+  /** Samples still within the TTL. An unreadable file is the same as an empty cache (the cache is never a source of errors). */
   async fresh(): Promise<Map<AccountId, UsageSample>> {
     const now = this.clock.now().getTime();
     const result = new Map<AccountId, UsageSample>();

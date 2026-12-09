@@ -3,7 +3,7 @@ import type { AccountRecord, Registry } from "../core/types.js";
 
 export const accountClassSchema = z.enum(["work", "personal"]);
 
-/** `strictObject`: qualquer campo extra (por exemplo um e-mail completo colado à mão) invalida o arquivo. */
+/** `strictObject`: any extra field (for example a full email pasted by hand) invalidates the file. */
 export const accountRecordSchema = z.strictObject({
   id: z.string().min(1),
   label: z.string().min(1),
@@ -27,8 +27,8 @@ export const duplicateGroupSchema = z.strictObject({
 });
 
 /**
- * Arquivo `accounts.json`. Além de `Registry`, guarda `duplicateGroups` (opcional): grupos de contas com o mesmo
- * `accountHash`, marcados no disco para o assistente ler sem recalcular.
+ * The `accounts.json` file. Besides `Registry`, it stores the optional `duplicateGroups`: groups of accounts with the
+ * same `accountHash`, marked on disk so other tools can read them without recomputing.
  */
 export const registryFileSchema = z.strictObject({
   version: z.literal(1),
@@ -45,5 +45,5 @@ export interface RegistryFile extends Registry {
   readonly duplicateGroups?: readonly DuplicateGroup[];
 }
 
-// Garante em tempo de compilação que o schema produz o contrato compartilhado.
+// Ensures at compile time that the schema produces the shared contract.
 export const assertAccountContract = (account: z.infer<typeof accountRecordSchema>): AccountRecord => account;

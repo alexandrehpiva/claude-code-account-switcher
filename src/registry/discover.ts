@@ -6,9 +6,9 @@ import { classifyOrganization, hashAccountUuid, maskEmail } from "./account-iden
 import { isNotFound } from "./atomic-file.js";
 import { UserFacingError } from "./user-error.js";
 
-export const DEFAULT_SLOT_ID = "padrao";
+export const DEFAULT_SLOT_ID = "default";
 
-/** Pasta candidata a conta. `configDir` nulo = slot padrão (`<userHome>/.claude.json`). */
+/** Candidate account folder. `configDir` null = default slot (`<userHome>/.claude.json`). */
 export interface Candidate {
   readonly id?: string;
   readonly label?: string;
@@ -25,16 +25,16 @@ export type DiscoveryStatus = (typeof DiscoveryStatus)[keyof typeof DiscoverySta
 export interface DiscoveryEntry {
   readonly candidate: Candidate;
   readonly status: DiscoveryStatus;
-  /** Só existe quando `status` = logged-in. Nunca contém UUID nem e-mail completo. */
+  /** Only present when `status` = logged-in. Never contains a UUID or a full email. */
   readonly account?: AccountRecord;
 }
 
 export interface DiscoverOptions {
-  /** Pasta "home" do usuário (de `resolvePaths`), usada para o `.claude.json` do slot padrão. */
+  /** The user's home folder (from `resolvePaths`), used for the default slot's `.claude.json`. */
   readonly userHome: string;
 }
 
-/** Só estes campos do `oauthAccount` são lidos; o resto do arquivo é ignorado. */
+/** Only these `oauthAccount` fields are read; the rest of the file is ignored. */
 const oauthAccountSchema = z.object({
   accountUuid: z.string().min(1),
   emailAddress: z.string().optional(),
@@ -43,7 +43,7 @@ const oauthAccountSchema = z.object({
   hasExtraUsageEnabled: z.boolean().optional(),
 });
 
-/** Varre as pastas e lê APENAS a chave `oauthAccount` de cada `.claude.json`. */
+/** Scans the folders and reads ONLY the `oauthAccount` key of each `.claude.json`. */
 export async function discoverAccounts(
   candidates: readonly Candidate[],
   options: DiscoverOptions,
@@ -71,16 +71,16 @@ export async function discoverAccounts(
   return entries;
 }
 
-/** Identidade lida de um `oauthAccount` (só os campos usados; nunca o e-mail completo nem o UUID no registro). */
+/** Identity read from an `oauthAccount` (only the fields used; the registry never gets the full email or the UUID). */
 export type OauthIdentity = z.infer<typeof oauthAccountSchema>;
 
-/** Interpreta um bloco `oauthAccount` qualquer; undefined se faltar o `accountUuid`. */
+/** Parses any `oauthAccount` block; undefined if `accountUuid` is missing. */
 export function parseOauthIdentity(oauthAccount: unknown): OauthIdentity | undefined {
   const parsed = oauthAccountSchema.safeParse(oauthAccount);
   return parsed.success ? parsed.data : undefined;
 }
 
-/** Monta o registro de uma conta a partir da identidade: só hash, organização e e-mail mascarado. */
+/** Builds an account record from the identity: only hash, organization and masked email. */
 export function recordFromIdentity(
   id: string,
   label: string,
@@ -110,9 +110,9 @@ export interface MergeResult {
 }
 
 /**
- * Junta o que foi descoberto ao registro existente. Reconhece a conta pela pasta: preserva `id`, `label`, `class`,
- * `plan` e `vaulted` (decisões do dono) e atualiza só a identidade lida do `.claude.json`.
- * Pastas sem login nunca entram.
+ * Merges what was discovered into the existing registry. Recognizes an account by its folder: preserves `id`, `label`,
+ * `class`, `plan` and `vaulted` (the user's choices) and only refreshes the identity read from `.claude.json`.
+ * Folders without a login are never added.
  */
 export function mergeDiscovered(
   existing: readonly AccountRecord[],
@@ -145,12 +145,14 @@ export function mergeDiscovered(
   return { accounts, added, updated };
 }
 
-/** Candidatas da fila do assistente (`assistant.backends` do config do the assistant). Só leitura. */
+/** Candidates from a WhatsApp Agent Assistant config file (`assistant.backends`). Read-only. */
 export async function candidatesFromAssistantConfig(configFile: string): Promise<Candidate[]> {
   const text = await readFile(configFile, "utf8");
   const parsed = assistantConfigSchema.safeParse(JSON.parse(text));
   if (!parsed.success)
-    throw new UserFacingError("O config do assistente não tem assistant.backends no formato esperado.");
+    throw new UserFacingError(
+      "The assistant config file does not have assistant.backends in the expected format.",
+    );
   return parsed.data.assistant.backends
     .filter((backend) => backend.kind === "claude-cli")
     .map((backend) => ({ id: backend.id, configDir: backend.configDir }));
@@ -198,7 +200,7 @@ function defaultIdFor(configDir: string | null): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
-  return slug === "" ? "conta" : slug;
+  return slug === "" ? "account" : slug;
 }
 
 function uniqueId(base: string, used: ReadonlySet<string>): string {

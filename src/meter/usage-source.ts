@@ -1,20 +1,20 @@
 import type { AccountRecord, UsageSample } from "../core/types.js";
 
 /**
- * Fonte de uso de uma conta. `read` devolve null quando a fonte não tem nada daquela conta (não é erro);
- * lança `UsageSourceError` quando tentou e falhou. O medidor transforma ambos em "não medido", sem derrubar o status.
+ * Usage source for an account. `read` returns null when the source has nothing for that account (not an error);
+ * it throws `UsageSourceError` when it tried and failed. The meter turns both into "not measured" without breaking status.
  */
 export interface UsageSource {
   readonly kind: UsageSample["source"];
-  /** true = a fonte executa um processo (`claude`); só roda com `status --live`. */
+  /** true = the source runs a process (`claude`); it only runs with `status --live`. */
   readonly spawnsProcess: boolean;
   read(account: AccountRecord): Promise<UsageSample | null>;
 }
 
-/** Falha de fonte com texto seguro para mostrar (nunca repassa saída ou mensagem de processo). */
+/** Source failure with text that is safe to show (never passes on process output or messages). */
 export class UsageSourceError extends Error {}
 
-/** Porta de processo injetável. A implementação real fica em `process-runner.ts`; no teste, um fake. */
+/** Injectable process port. The real implementation lives in `process-runner.ts`; tests use a fake. */
 export interface ProcessRunner {
   run(request: ProcessRequest): Promise<string>;
 }

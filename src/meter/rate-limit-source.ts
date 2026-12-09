@@ -8,7 +8,7 @@ const REJECTED = "rejected";
 const MS_THRESHOLD = 1e12;
 
 export interface RateLimitSourceOptions {
-  /** Arquivo/captura de entrada da conta (cabeçalhos ou eventos); null = nada para esta conta. */
+  /** Input file/capture for the account (headers or events); null = nothing for this account. */
   readonly fileFor: (account: AccountRecord) => string | null;
   readonly clock: ClockPort;
 }
@@ -19,13 +19,13 @@ interface Window {
 }
 
 /**
- * Lê cabeçalhos `anthropic-ratelimit-unified-*` e eventos `rate_limit_event` de uma captura em arquivo.
- * Formatos (derivados do binário do CLI e do transcript, TECH-LEAD E12; ainda não conferidos com tráfego real):
- * - linha de cabeçalho `anthropic-ratelimit-unified-5h-utilization: 0.42` (fração 0..1),
- *   `...-5h-reset: 1765123200` (epoch em segundos), `...-7d-*`, `...-status: allowed|rejected`;
- * - linha JSON `{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1765123200,
+ * Reads `anthropic-ratelimit-unified-*` headers and `rate_limit_event` events from a capture file.
+ * Formats (derived from the CLI binary and a transcript; not yet checked against real traffic):
+ * - header line `anthropic-ratelimit-unified-5h-utilization: 0.42` (fraction 0..1),
+ *   `...-5h-reset: 1765123200` (epoch in seconds), `...-7d-*`, `...-status: allowed|rejected`;
+ * - JSON line `{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1765123200,
  *   "rateLimitType":"five_hour","utilization":0.97}}`.
- * Vale a última ocorrência de cada campo. Sem nada reconhecido, devolve null.
+ * The last occurrence of each field wins. If nothing is recognized, returns null.
  */
 export class RateLimitSource implements UsageSource {
   readonly kind: UsageSample["source"] = "rate-limit-header";
@@ -41,7 +41,7 @@ export class RateLimitSource implements UsageSource {
       text = await readFile(file, "utf8");
     } catch (error) {
       if (isNotFound(error)) return null;
-      throw new UsageSourceError("não consegui ler a captura de cabeçalhos");
+      throw new UsageSourceError("could not read the header capture");
     }
     const five: Window = { utilization: null, resetsAt: null };
     const seven: Window = { utilization: null, resetsAt: null };
@@ -125,7 +125,7 @@ function toPercent(fraction: number | null): number | null {
   return fraction === null ? null : Math.min(100, Math.round(fraction * 1000) / 10);
 }
 
-/** Epoch (segundos ou milissegundos, número ou texto) ou data ISO. Qualquer outra coisa vira null. */
+/** Epoch (seconds or milliseconds, number or text) or ISO date. Anything else becomes null. */
 function toIso(value: unknown): string | null {
   if (
     typeof value === "number" ||

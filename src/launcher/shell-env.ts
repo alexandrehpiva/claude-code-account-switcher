@@ -1,13 +1,13 @@
 import { ACCOUNT_SCOPED_ENV_VARS, CONFIG_DIR_ENV } from "./constants.js";
 
-/** Aspas simples de shell (POSIX): o valor nunca é interpretado. */
+/** Shell single quotes (POSIX): the value is never interpreted. */
 export function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
 /**
- * Linhas para `eval "$(cca env <conta>)"`: exporta CLAUDE_CONFIG_DIR (ou o remove, no slot padrão) e remove as
- * demais variáveis de conta herdadas, igual ao que `cca run` faz no processo filho.
+ * Lines for `eval "$(cca env <account>)"`: exports CLAUDE_CONFIG_DIR (or removes it, for the default slot) and removes
+ * the other inherited account variables, just like `cca run` does in the child process.
  */
 export function renderShellEnv(configDir: string | null): string {
   const lines: string[] = [];

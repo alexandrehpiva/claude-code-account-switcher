@@ -12,24 +12,24 @@ const windowSchema = z
   .object({ used_percentage: z.number().optional(), resets_at: z.number().optional() })
   .optional();
 
-/** Cache da statusline do `session-limit-guard` (`<sessão>.json`): `{ts, rate_limits:{five_hour, seven_day}}`. */
+/** Cache written by the `session-limit-guard` statusline hook (`<session>.json`): `{ts, rate_limits:{five_hour, seven_day}}`. */
 const cacheSchema = z.object({
   ts: z.number(),
   rate_limits: z.object({ five_hour: windowSchema, seven_day: windowSchema }).optional(),
 });
 
 export interface StatuslineSourceOptions {
-  /** Pasta `limit-guard` (normalmente `<home>/.claude/limit-guard`). */
+  /** `limit-guard` folder (normally `<home>/.claude/limit-guard`). */
   readonly limitGuardDir: string;
   readonly clock: ClockPort;
-  /** Cache mais velho que isto é ignorado (padrão 10 min, o mesmo "fresco" do limit_guard.py). */
+  /** A cache older than this is ignored (default 10 min). */
   readonly maxAgeMs?: number;
 }
 
 /**
- * Lê o uso gravado pela statusline do `session-limit-guard`. O hook grava sempre em `~/.claude/limit-guard`,
- * qualquer que seja a pasta da sessão, então o dado só pode ser atribuído à conta do slot padrão (configDir nulo);
- * para as outras contas a fonte devolve null.
+ * Reads the usage recorded by the `session-limit-guard` statusline hook. The hook always writes to
+ * `~/.claude/limit-guard`, whatever the session folder is, so the data can only be attributed to the default-slot
+ * account (configDir null); for the other accounts the source returns null.
  */
 export class StatuslineSource implements UsageSource {
   readonly kind: UsageSample["source"] = "statusline";
@@ -64,7 +64,7 @@ export class StatuslineSource implements UsageSource {
       names = (await readdir(this.options.limitGuardDir)).filter((name) => name.endsWith(".json"));
     } catch (error) {
       if (isNotFound(error)) return null;
-      throw new UsageSourceError("não consegui listar o cache da statusline");
+      throw new UsageSourceError("could not list the statusline cache");
     }
     const maxAge = this.options.maxAgeMs ?? DEFAULT_MAX_AGE_MS;
     const nowMs = this.options.clock.now().getTime();

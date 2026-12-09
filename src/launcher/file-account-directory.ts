@@ -21,9 +21,9 @@ const accountSchema = z.object({
 const registrySchema = z.object({ version: z.literal(1), accounts: z.array(accountSchema) });
 
 /**
- * Leitura somente leitura do `accounts.json` (contrato `Registry` de core/types), sem o estado do cofre. Foi a
- * ligação provisória da onda 2; desde a onda 4 o padrão é `IntegratedAccountDirectory` (src/integration), que também
- * entende o slot dinâmico. Mantida (e testada) como leitor simples; não escreve nada nem toca em ~/.claude.json.
+ * Read-only reader of `accounts.json` (the `Registry` contract from core/types), without the vault state. The default
+ * directory is `IntegratedAccountDirectory` (src/integration), which also understands the dynamic slot. This one is a
+ * simple reader; it writes nothing and never touches ~/.claude.json.
  */
 export class FileAccountDirectory implements AccountDirectory {
   constructor(private readonly registryFile: string) {}
@@ -38,7 +38,7 @@ export class FileAccountDirectory implements AccountDirectory {
     }
     const parsed = registrySchema.safeParse(JSON.parse(text));
     if (!parsed.success) {
-      throw new LauncherError(`O registro de contas (${this.registryFile}) está inválido.`);
+      throw new LauncherError(`The account registry (${this.registryFile}) is invalid.`);
     }
     return parsed.data.accounts.find((account) => account.id === id);
   }

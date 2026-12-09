@@ -1,24 +1,23 @@
 /**
- * Leitura da saída de `claude -p /usage`. O formato e a lógica de leitura vêm do the assistant
- * (`src/agent/usage-probe.ts`, `parseUsage`/`resetsPt`; ADR-153): linhas como
- * `Current session: 88% used · resets Dec 3 at 9:30am (America/Sao_Paulo)` e `Current week (all models): ...`.
- * Aqui a saída vira `UsageSample` (horários em ISO), e linha desconhecida é ignorada, como lá.
+ * Parser for the output of `claude -p /usage`, which prints lines such as
+ * `Current session: 88% used · resets Dec 3 at 9:30am (America/New_York)` and `Current week (all models): ...`.
+ * The output becomes a `UsageSample` (times in ISO); unknown lines are ignored.
  */
 import type { AccountId, UsageSample } from "../core/types.js";
 import { DEFAULT_TIME_ZONE, isValidTimeZone, type WallClock, wallClockOf, wallClockToDate } from "./time.js";
 
 export interface ParsedUsageLine {
-  /** `session` = janela de 5 horas; `week` = semana de todos os modelos; `week_model` = semana de um modelo. */
+  /** `session` = 5-hour window; `week` = weekly window for all models; `week_model` = weekly window for one model. */
   readonly kind: "session" | "week" | "week_model";
   readonly label: string;
   readonly usedPercent: number;
-  /** Texto do reset sem o fuso (`Dec 3 at 9:30am`). */
+  /** Reset text without the time zone (`Dec 3 at 9:30am`). */
   readonly resetText: string | null;
-  /** Fuso entre parênteses no fim do reset, quando presente. */
+  /** Time zone in parentheses at the end of the reset text, when present. */
   readonly timeZone: string | null;
 }
 
-/** Mesma expressão do the assistant (usage-probe.ts), formato de saída de programa, não linguagem natural. */
+/** Matches the program's fixed output format (not natural language). */
 const USAGE_LINE =
   /^\s*Current\s+(session|week)(?:\s*\(([^)]+)\))?\s*:\s*(\d{1,3})%\s*used(?:\s*[·•-]\s*resets\s+(.+?))?\s*$/i;
 const TRAILING_ZONE = /\s*\(([^)]*)\)\s*$/;
@@ -67,9 +66,9 @@ export function parseUsageOutput(output: string): ParsedUsageLine[] {
 }
 
 /**
- * `Dec 3 at 9:30am` (ou só `9:30am`) em um fuso vira instante. Sem ano na saída: vale a próxima ocorrência
- * (ou a de até 36 h atrás, para reset recém-passado). Sem hora: fim do dia, o lado conservador para "bloqueada".
- * Formato desconhecido devolve null.
+ * `Dec 3 at 9:30am` (or just `9:30am`) in a time zone becomes an instant. The output has no year, so the next
+ * occurrence wins (or one up to 36 h ago, for a reset that has just passed). Without a time: end of day, the
+ * conservative side for "blocked". An unknown format returns null.
  */
 export function parseResetText(text: string, now: Date, timeZone: string): Date | null {
   const today = wallClockOf(now, timeZone);
@@ -125,7 +124,7 @@ export interface UsageToSampleOptions {
   readonly defaultTimeZone?: string;
 }
 
-/** Converte as linhas lidas em amostra. Devolve null se não houver linha de sessão nem de semana. */
+/** Converts the parsed lines into a sample. Returns null when there is neither a session nor a week line. */
 export function usageLinesToSample(
   lines: readonly ParsedUsageLine[],
   options: UsageToSampleOptions,

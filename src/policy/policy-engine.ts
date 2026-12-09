@@ -6,13 +6,13 @@ import type { Allowed, Policy } from "./schema.js";
 
 export interface PolicyVerdict {
   readonly allowed: boolean;
-  /** Frase em português para o dono. */
+  /** Sentence explaining the decision, ready to show to the user. */
   readonly reason: string;
-  /** Glob da regra que decidiu; null = valeu o padrão (`defaultAllowed`). */
+  /** Glob of the rule that decided; null = the default (`defaultAllowed`) applied. */
   readonly matchedGlob: string | null;
 }
 
-/** Decide se a conta pode ser usada na pasta de trabalho. Pura: sem disco, sem relógio. */
+/** Decides whether the account may be used in the working folder. Pure: no disk, no clock. */
 export function checkFolderPolicy(
   policy: Policy,
   folder: string,
@@ -25,17 +25,17 @@ export function checkFolderPolicy(
   );
   const allowed = rule ? rule.allowed : policy.defaultAllowed;
   const permitted = isPermitted(allowed, account);
-  const scope = rule ? `a regra "${rule.glob}"` : "a regra padrão";
+  const scope = rule ? `the rule "${rule.glob}"` : "the default rule";
   if (permitted) {
     return {
       allowed: true,
-      reason: `Pode: ${scope} aceita a conta ${account.id}.`,
+      reason: `Allowed: ${scope} accepts account ${account.id}.`,
       matchedGlob: rule?.glob ?? null,
     };
   }
   return {
     allowed: false,
-    reason: `Não pode: ${scope} não aceita a conta ${account.id} (${describeAllowed(allowed)}).`,
+    reason: `Not allowed: ${scope} does not accept account ${account.id} (${describeAllowed(allowed)}).`,
     matchedGlob: rule?.glob ?? null,
   };
 }
@@ -47,8 +47,8 @@ export function isPermitted(allowed: Allowed, account: AccountRecord): boolean {
 function describeAllowed(allowed: Allowed): string {
   const parts: string[] = [];
   if (allowed.classes.length > 0) parts.push(`classes: ${allowed.classes.join(", ")}`);
-  if (allowed.ids.length > 0) parts.push(`contas: ${allowed.ids.join(", ")}`);
-  return parts.length > 0 ? `aceita ${parts.join("; ")}` : "não aceita nenhuma conta";
+  if (allowed.ids.length > 0) parts.push(`accounts: ${allowed.ids.join(", ")}`);
+  return parts.length > 0 ? `accepts ${parts.join("; ")}` : "accepts no account";
 }
 
 function expandHome(glob: string, userHome: string): string {

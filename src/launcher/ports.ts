@@ -1,12 +1,12 @@
 import type { AccountId, AccountRecord, Choice } from "../core/types.js";
 import type { LaunchUrgency } from "./constants.js";
 
-/** Escolha automática de conta (onda 1: `choose(folder, urgency)`). Injetada; o launcher não conhece a implementação. */
+/** Automatic account choice (`choose(folder, urgency)`). Injected; the launcher does not know the implementation. */
 export interface AccountChooser {
   choose(folder: string, urgency: LaunchUrgency): Promise<Choice>;
 }
 
-/** Leitura de uma conta do registro por id. Injetada. */
+/** Reads an account from the registry by id. Injected. */
 export interface AccountDirectory {
   get(id: AccountId): Promise<AccountRecord | undefined>;
 }
@@ -14,15 +14,15 @@ export interface AccountDirectory {
 export interface ProcessRequest {
   readonly command: string;
   readonly args: readonly string[];
-  /** Ambiente completo do processo filho (já sem as variáveis de conta herdadas). */
+  /** Complete environment of the child process (already without the inherited account variables). */
   readonly env: Readonly<Record<string, string>>;
   readonly cwd: string;
 }
 
-/** Executa um processo com stdio herdado e devolve o código de saída. Injetável para teste. */
+/** Runs a process with inherited stdio and returns the exit code. Injectable for tests. */
 export interface ProcessRunner {
   run(request: ProcessRequest): Promise<number>;
 }
 
-/** Pergunta de confirmação ao dono (sim/não). Injetável para teste. */
+/** Confirmation question for the user (yes/no). Injectable for tests. */
 export type ConfirmPrompt = (message: string) => Promise<boolean>;

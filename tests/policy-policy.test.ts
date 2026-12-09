@@ -8,23 +8,23 @@ const HOME = "/home/user";
 const work = makeAccount({ id: "work-a", class: "work" });
 const personal = makeAccount({ id: "personal", class: "personal" });
 
-describe("policy: glob de pasta", () => {
+describe("policy: folder glob", () => {
   it.each([
     ["**/work/**", "/home/user/work", true],
-    ["**/work/**", "/home/user/work/projeto/src", true],
-    ["**/work/**", "/home/user/Work/projeto", true],
-    ["**/work/**", "/home/user/personal/projeto", false],
+    ["**/work/**", "/home/user/work/project/src", true],
+    ["**/work/**", "/home/user/Work/project", true],
+    ["**/work/**", "/home/user/personal/project", false],
     ["**/*acme*/**", "/home/user/Projects/acme-api/src", true],
     ["/a/*/c", "/a/b/c", true],
     ["/a/*/c", "/a/b/d/c", false],
     ["/a/?/c", "/a/bb/c", false],
-  ])("dado o glob %s, quando casa %s, então %s", (glob, path, expected) => {
+  ])("given the glob %s, when it matches %s, then %s", (glob, path, expected) => {
     expect(matchesPathGlob(glob, path)).toBe(expected);
   });
 });
 
-describe("policy: regras de pasta", () => {
-  it("dado a proposta padrão, quando a pasta é de Trabalho, então só conta de trabalho passa", () => {
+describe("policy: folder rules", () => {
+  it("given the default proposal, when the folder is a work folder, then only a work account passes", () => {
     // When
     const withWork = checkFolderPolicy(PROPOSED_POLICY, `${HOME}/Documents/work/x`, work, HOME);
     const withPersonal = checkFolderPolicy(PROPOSED_POLICY, `${HOME}/Documents/work/x`, personal, HOME);
@@ -32,11 +32,11 @@ describe("policy: regras de pasta", () => {
     // Then
     expect(withWork.allowed).toBe(true);
     expect(withPersonal.allowed).toBe(false);
-    expect(withPersonal.reason).toContain("Não pode");
+    expect(withPersonal.reason).toContain("Not allowed");
     expect(withPersonal.matchedGlob).toBe("**/work/**");
   });
 
-  it("dado a proposta padrão, quando a pasta é qualquer outra, então qualquer conta passa", () => {
+  it("given the default proposal, when the folder is any other, then any account passes", () => {
     // When
     const verdict = checkFolderPolicy(PROPOSED_POLICY, `${HOME}/Projects/hobby`, personal, HOME);
 
@@ -44,32 +44,32 @@ describe("policy: regras de pasta", () => {
     expect(verdict).toMatchObject({ allowed: true, matchedGlob: null });
   });
 
-  it("dado regra por id, quando a conta está na lista, então passa mesmo sendo de outra classe", () => {
+  it("given a rule by id, when the account is in the list, then it passes even though it is of another class", () => {
     // Given
     const policy: Policy = {
       version: 1,
       defaultAllowed: { classes: ["work", "personal"], ids: [] },
-      folderRules: [{ glob: "~/Cliente/**", allowed: { classes: [], ids: ["personal"] } }],
+      folderRules: [{ glob: "~/Client/**", allowed: { classes: [], ids: ["personal"] } }],
     };
 
     // When / Then
-    expect(checkFolderPolicy(policy, `${HOME}/Cliente/app`, personal, HOME).allowed).toBe(true);
-    expect(checkFolderPolicy(policy, `${HOME}/Cliente/app`, work, HOME).allowed).toBe(false);
+    expect(checkFolderPolicy(policy, `${HOME}/Client/app`, personal, HOME).allowed).toBe(true);
+    expect(checkFolderPolicy(policy, `${HOME}/Client/app`, work, HOME).allowed).toBe(false);
   });
 
-  it("dado várias regras que casam, quando decide, então vence a primeira", () => {
+  it("given several matching rules, when it decides, then the first one wins", () => {
     // Given
     const policy: Policy = {
       version: 1,
       defaultAllowed: { classes: [], ids: [] },
       folderRules: [
-        { glob: "**/work/livre/**", allowed: { classes: ["work", "personal"], ids: [] } },
+        { glob: "**/work/free/**", allowed: { classes: ["work", "personal"], ids: [] } },
         { glob: "**/work/**", allowed: { classes: ["work"], ids: [] } },
       ],
     };
 
     // When / Then
-    expect(checkFolderPolicy(policy, `${HOME}/work/livre/x`, personal, HOME).allowed).toBe(true);
-    expect(checkFolderPolicy(policy, `${HOME}/work/outro`, personal, HOME).allowed).toBe(false);
+    expect(checkFolderPolicy(policy, `${HOME}/work/free/x`, personal, HOME).allowed).toBe(true);
+    expect(checkFolderPolicy(policy, `${HOME}/work/other`, personal, HOME).allowed).toBe(false);
   });
 });

@@ -4,7 +4,7 @@ import { FakeClock, makeSandbox, NOW, type Sandbox } from "./registry-support.js
 
 const MINUTE = 60_000;
 
-describe("registry: reservas", () => {
+describe("registry: reservations", () => {
   let box: Sandbox;
   let clock: FakeClock;
   let store: ReservationStore;
@@ -17,12 +17,12 @@ describe("registry: reservas", () => {
     await box.cleanup();
   });
 
-  it("dado reserva feita, quando lista, então devolve a reserva vigente com validade pelo relógio injetado", async () => {
+  it("given a reservation was made, when listing, then it returns the active reservation with expiry from the injected clock", async () => {
     // When
     await store.reserve({
       accountId: "a",
       holder: "owner-session",
-      reason: "sessão do dono",
+      reason: "user session",
       ttlMs: 30 * MINUTE,
     });
 
@@ -31,15 +31,15 @@ describe("registry: reservas", () => {
       {
         accountId: "a",
         holder: "owner-session",
-        reason: "sessão do dono",
+        reason: "user session",
         expiresAt: "2026-12-07T15:30:00.000Z",
       },
     ]);
   });
 
-  it("dado reserva vencida, quando o relógio passa da validade, então ela some sozinha do arquivo", async () => {
+  it("given an expired reservation, when the clock passes its expiry, then it disappears from the file by itself", async () => {
     // Given
-    await store.reserve({ accountId: "a", holder: "assistant", reason: "turno", ttlMs: 10 * MINUTE });
+    await store.reserve({ accountId: "a", holder: "assistant", reason: "turn", ttlMs: 10 * MINUTE });
 
     // When
     clock.advance(11 * MINUTE);
@@ -50,25 +50,25 @@ describe("registry: reservas", () => {
     expect(JSON.parse(await readFile(box.paths.reservationsFile, "utf8")).reservations).toEqual([]);
   });
 
-  it("dado reserva de outro titular, quando tenta reservar, então conflito com texto em português", async () => {
+  it("given a reservation held by another holder, when trying to reserve, then it fails with a conflict message", async () => {
     // Given
-    await store.reserve({ accountId: "a", holder: "assistant", reason: "turno", ttlMs: 10 * MINUTE });
+    await store.reserve({ accountId: "a", holder: "assistant", reason: "turn", ttlMs: 10 * MINUTE });
 
     // When
     const attempt = store.reserve({ accountId: "a", holder: "owner-session", reason: "x", ttlMs: MINUTE });
 
     // Then
     await expect(attempt).rejects.toBeInstanceOf(ReservationConflictError);
-    await expect(attempt).rejects.toThrow("já está reservada por assistant");
+    await expect(attempt).rejects.toThrow("is already reserved by assistant");
   });
 
-  it("dado o mesmo titular, quando reserva de novo, então renova a validade sem duplicar", async () => {
+  it("given the same holder, when reserving again, then it renews the expiry without duplicating", async () => {
     // Given
-    await store.reserve({ accountId: "a", holder: "assistant", reason: "turno", ttlMs: 10 * MINUTE });
+    await store.reserve({ accountId: "a", holder: "assistant", reason: "turn", ttlMs: 10 * MINUTE });
     clock.advance(5 * MINUTE);
 
     // When
-    await store.reserve({ accountId: "a", holder: "assistant", reason: "turno", ttlMs: 10 * MINUTE });
+    await store.reserve({ accountId: "a", holder: "assistant", reason: "turn", ttlMs: 10 * MINUTE });
 
     // Then
     const reservations = await store.list();
@@ -76,9 +76,9 @@ describe("registry: reservas", () => {
     expect(reservations[0]?.expiresAt).toBe("2026-12-07T15:15:00.000Z");
   });
 
-  it("dado reserva vencida de outro titular, quando reserva, então não há conflito", async () => {
+  it("given an expired reservation of another holder, when reserving, then there is no conflict", async () => {
     // Given
-    await store.reserve({ accountId: "a", holder: "assistant", reason: "turno", ttlMs: MINUTE });
+    await store.reserve({ accountId: "a", holder: "assistant", reason: "turn", ttlMs: MINUTE });
     clock.advance(2 * MINUTE);
 
     // When
@@ -93,9 +93,9 @@ describe("registry: reservas", () => {
     expect(reservation.holder).toBe("owner-session");
   });
 
-  it("dado reserva, quando libera, então some; liberar de novo diz que não havia; titular errado é recusado", async () => {
+  it("given a reservation, when releasing, then it disappears; releasing again reports there was none; a wrong holder is refused", async () => {
     // Given
-    await store.reserve({ accountId: "a", holder: "assistant", reason: "turno", ttlMs: 10 * MINUTE });
+    await store.reserve({ accountId: "a", holder: "assistant", reason: "turn", ttlMs: 10 * MINUTE });
 
     // When / Then
     await expect(store.release("a", "launcher")).rejects.toBeInstanceOf(ReservationConflictError);
