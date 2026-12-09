@@ -386,7 +386,8 @@ export function describeRunwayMinutes(minutes: number): string {
 
 /** Where an estimated (not measured) load comes from, for a sentence; null = measured. */
 export function describeLoadBasis(runway: RunwayEstimate): string | null {
-  const rate = `${Math.round(runway.loadPerMinute * 10) / 10} points per minute`;
+  const perMinute = Math.round(runway.loadPerMinute * 10) / 10;
+  const rate = `${perMinute} ${perMinute === 1 ? "point" : "points"} per minute`;
   if (runway.loadSource === LoadSource.CandidateProfile) {
     return `estimated from its own recent burn (about ${rate})`;
   }

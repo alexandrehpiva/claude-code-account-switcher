@@ -12,7 +12,7 @@ import { readJsonIfExists } from "../registry/atomic-file.js";
 import { UserFacingError } from "../registry/user-error.js";
 import { type AutoConfig, AutoConfigStore, defaultAutoConfig } from "./auto-config.js";
 import { AutoStateStore } from "./auto-state.js";
-import { describeRunwayMinutes, type RunwayEstimate } from "./capacity.js";
+import { describeRunwayMinutes, LoadSource, type RunwayEstimate } from "./capacity.js";
 import type { CommandRunner } from "./command-runner.js";
 import { labelOf } from "./messages.js";
 import { discoverOpenFolders } from "./open-folders.js";
@@ -191,7 +191,11 @@ function planLines(plan: ExitPlan, timeZone: string): string[] {
 function runwayClause(runway: RunwayEstimate | null | undefined): string {
   if (runway === null || runway === undefined) return "";
   const lasts = runway.minutes === null ? "not expected to run out" : describeRunwayMinutes(runway.minutes);
-  return `; runway ${lasts} under the current load (size ratio ${round2(runway.ratio)}, ${runway.source})`;
+  const load =
+    runway.loadSource === LoadSource.Measured
+      ? "under the current load"
+      : `at an estimated load (${runway.loadSource}, ${round2(runway.loadPerMinute)} points per minute)`;
+  return `; runway ${lasts} ${load} (size ratio ${round2(runway.ratio)}, ${runway.source})`;
 }
 
 function ageText(age: MeasurementAge): string {
@@ -333,7 +337,10 @@ function timelineStepLines(step: TimelineStep): string[] {
       (entry) =>
         `${entry.accountId} ${entry.runway?.minutes === null ? "not expected to run out" : describeRunwayMinutes(entry.runway?.minutes ?? 0)}`,
     );
-    lines.push(`  Runway under the current load: ${runways.join("; ")}.`);
+    const estimated = ranking.some((entry) => entry.runway?.loadSource !== LoadSource.Measured);
+    lines.push(
+      `  Runway ${estimated ? "at the estimated load" : "under the current load"}: ${runways.join("; ")}.`,
+    );
   }
   return lines;
 }
