@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { createInterface } from "node:readline/promises";
 import type { Command } from "commander";
+import { autoConfigSchema } from "../auto/auto-config.js";
 import { type CcaEnv, resolvePaths } from "../core/paths.js";
 import { type ClockPort, systemClock } from "../core/types.js";
 import { createKeychain } from "../keychain/factory.js";
@@ -77,6 +79,24 @@ export interface SwapRuntime {
   show(report: SwapReport): void;
 }
 
+/**
+ * The recent-write window of an urgent swap, from `auto.json`. The swapper is built synchronously and by every
+ * command, so this reads the file synchronously and only that one field. A missing, unreadable or invalid file
+ * leaves the engine default in place: a bad auto.json must not stop a manual swap.
+ */
+function urgentWindowFromConfig(file: string): number | undefined {
+  try {
+    const raw: unknown = JSON.parse(readFileSync(file, "utf8"));
+    if (typeof raw !== "object" || raw === null) return undefined;
+    const parsed = autoConfigSchema.shape.urgentRecentWriteMs.safeParse(
+      (raw as { urgentRecentWriteMs?: unknown }).urgentRecentWriteMs,
+    );
+    return parsed.success ? parsed.data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function createSwapRuntime(deps: SwapCliDeps = {}): SwapRuntime {
   const io = deps.io ?? defaultIo;
   const setExitCode =
@@ -90,12 +110,14 @@ export function createSwapRuntime(deps: SwapCliDeps = {}): SwapRuntime {
     const selection = createKeychain(deps.env);
     const touchesReal = selection.backend === "keychain" || paths.userHome === (deps.realHome ?? homedir());
     const keychainAccount = deps.keychainAccount ?? userInfo().username;
+    const urgentWindowMs = urgentWindowFromConfig(paths.autoConfigFile);
     const config = {
       paths,
       keychain: selection.keychain,
       keychainAccount,
       clock: deps.clock ?? systemClock,
       ...(recentWriteWindowMs === undefined ? {} : { recentWriteWindowMs }),
+      ...(urgentWindowMs === undefined ? {} : { urgentRecentWriteWindowMs: urgentWindowMs }),
     };
     const swapper = deps.createSwapper === undefined ? new HotSwapper(config) : deps.createSwapper(config);
     return { paths, swapper, touchesReal, keychain: selection.keychain, keychainAccount };
