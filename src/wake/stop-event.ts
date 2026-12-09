@@ -9,8 +9,8 @@ export interface StopEvent {
 const MAX_RAW_BYTES = 1024 * 1024;
 const MAX_PATH_LENGTH = 4096;
 const MAX_ERROR_LENGTH = 64;
-/** Session ids are UUIDs in practice; anything else with odd characters is not trusted as an identifier. */
-const SESSION_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
+/** Session ids are UUIDs in practice; anything else with odd characters (or a leading dash, which could pass for an option) is not trusted as an identifier. */
+const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const ERROR_PATTERN = /^[A-Za-z0-9_.:-]+$/;
 /** Where an error kind may appear, in order of preference. The text of a message is never read. */
 const ERROR_FIELDS = ["error_type", "errorType", "error", "reason", "matcher"] as const;

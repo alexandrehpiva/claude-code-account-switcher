@@ -43,6 +43,17 @@ export const DEFAULT_MIN_MEASURE_SECONDS = 30;
 export const DEFAULT_MIN_RUNWAY_MINUTES = 15;
 const MAX_PERCENT = 100;
 
+// Waking sessions that a usage limit stopped (`cca wake`); see docs/SMART-SWAP.md, "Waking stopped sessions".
+export const WAKE_MODES = ["off", "notify", "resume"] as const;
+export type WakeMode = (typeof WAKE_MODES)[number];
+/** Default: tell you which sessions stopped and ask you to send "continue"; nothing is typed for you. */
+export const DEFAULT_WAKE_MODE: WakeMode = "notify";
+export const DEFAULT_WAKE_PROMPT = "continue";
+/** Sessions handled by one wake run; the rest wait for the next one. */
+export const DEFAULT_WAKE_MAX_SESSIONS = 5;
+const MAX_WAKE_SESSIONS = 50;
+const MAX_WAKE_PROMPT_LENGTH = 500;
+
 // Swap delivery (persistence and single-flight); see docs/SMART-SWAP.md, "Swap delivery".
 /** An urgent swap keeps retrying for this long (min) before it is left to the next run; 0 turns persistence off. */
 export const DEFAULT_SWAP_PERSIST_MINUTES = 5;
@@ -61,6 +72,25 @@ export const DEFAULT_SWAP_SLOW_NOTIFY_SECONDS = 30;
  * (the default), notifications go through the WhatsApp Agent Assistant when it is installed.
  */
 const notifySchema = z.strictObject({ command: z.array(z.string().min(1)).min(1) });
+
+/**
+ * `off`: never wake. `notify`: one message listing the stopped sessions. `resume`: also resume, with `claude --resume`,
+ * the sessions whose process is gone (a session still open is only notified: a second process on the same session
+ * would corrupt it).
+ */
+export const wakeConfigSchema = z.strictObject({
+  mode: z.enum(WAKE_MODES).default(DEFAULT_WAKE_MODE),
+  prompt: z.string().min(1).max(MAX_WAKE_PROMPT_LENGTH).default(DEFAULT_WAKE_PROMPT),
+  maxSessions: z.number().int().min(1).max(MAX_WAKE_SESSIONS).default(DEFAULT_WAKE_MAX_SESSIONS),
+});
+export type WakeConfig = z.infer<typeof wakeConfigSchema>;
+export function defaultWakeConfig(): WakeConfig {
+  return {
+    mode: DEFAULT_WAKE_MODE,
+    prompt: DEFAULT_WAKE_PROMPT,
+    maxSessions: DEFAULT_WAKE_MAX_SESSIONS,
+  };
+}
 
 const autoConfigShape = z.strictObject({
   version: z.literal(1),
@@ -103,6 +133,8 @@ const autoConfigShape = z.strictObject({
   minRunwayMinutes: z.number().min(0).default(DEFAULT_MIN_RUNWAY_MINUTES),
   /** Optional relative window size per account id (tokens per percentage point); overrides the plan prior and the learned ratio. */
   capacityWeights: z.record(z.string().min(1), z.number().positive()).default({}),
+  /** What to do with the Claude Code sessions a limit stopped, after a swap. */
+  wake: wakeConfigSchema.default(defaultWakeConfig()),
 });
 export const autoConfigSchema = autoConfigShape
   .refine((config) => config.checkMinSeconds <= config.checkMaxSeconds, {

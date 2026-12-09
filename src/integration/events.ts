@@ -137,3 +137,39 @@ export async function appendGuardEvent(
 ): Promise<void> {
   await appendEventLine(file, JSON.stringify(event), retention);
 }
+
+/** Result of a wake run (`wake.run`). Counts and cca text only: no session id, folder or conversation content. */
+export interface WakeEvent {
+  readonly version: 1;
+  readonly at: string; // ISO
+  readonly type: "wake.run";
+  /** `done`, `none` (nothing eligible), `off`, `busy` (another run holds the lock), `failed`. */
+  readonly action: string;
+  /** What started it: `manual` (cca wake run), `swap` (after a committed swap), `recovered` (the active account has headroom again). */
+  readonly trigger: string;
+  readonly origin?: OriginName;
+  readonly mode: string;
+  /** Sessions looked at (not yet woken). */
+  readonly considered: number;
+  /** Sessions that met the rule (account changed since they stopped, or --force). */
+  readonly eligible: number;
+  /** Sessions named in the notification. */
+  readonly notified: number;
+  /** Sessions resumed with `claude --resume`. */
+  readonly resumed: number;
+  /** Sessions whose process is still open: only notified, never resumed. */
+  readonly stillOpen: number;
+  /** Eligible sessions left for the next run (over `maxSessions`). */
+  readonly deferred: number;
+  /** Sessions that could not be handled (a failed launch or notification). */
+  readonly failed: number;
+  readonly message: string;
+}
+
+export async function appendWakeEvent(
+  file: string,
+  event: WakeEvent,
+  retention: EventRetention = {},
+): Promise<void> {
+  await appendEventLine(file, JSON.stringify(event), retention);
+}

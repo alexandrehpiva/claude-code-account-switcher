@@ -24,8 +24,13 @@ import {
   DEFAULT_SWAP_PERSIST_MINUTES,
   DEFAULT_THRESHOLD_PERCENT,
   DEFAULT_URGENT_RECENT_WRITE_MS,
+  DEFAULT_WAKE_MAX_SESSIONS,
+  DEFAULT_WAKE_MODE,
   defaultAutoConfig,
   isUnattendedAllowed,
+  WAKE_MODES,
+  type WakeMode,
+  wakeConfigSchema,
 } from "../auto/auto-config.js";
 import { type CommandRunner, realCommandRunner } from "../auto/command-runner.js";
 import { trimLogFile } from "../auto/log-retention.js";
@@ -552,6 +557,14 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
     option: new Option(parameter.flag, parameter.description),
   }));
   for (const { option } of smartSwapOptions) enable.addOption(option);
+  enable
+    .addOption(
+      new Option("--wake-mode <mode>", "what to do with sessions a limit stopped, after a swap").choices(
+        WAKE_MODES,
+      ),
+    )
+    .option("--wake-prompt <text>", "message sent to a resumed session (wake mode resume)")
+    .option("--wake-max-sessions <n>", "sessions handled by one wake run");
   enable.action(async (options: { threshold?: string; authorizedBy?: string } & Record<string, unknown>) => {
     const store = configStore();
     let current: AutoConfig;
@@ -589,6 +602,18 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       }
       smart[parameter.key] = value;
     }
+    const wake = { ...current.wake };
+    if (typeof options.wakeMode === "string") wake.mode = options.wakeMode as WakeMode;
+    if (typeof options.wakePrompt === "string") wake.prompt = options.wakePrompt;
+    if (typeof options.wakeMaxSessions === "string") wake.maxSessions = Number(options.wakeMaxSessions);
+    const wakeCheck = wakeConfigSchema.safeParse(wake);
+    if (!wakeCheck.success) {
+      io.err(
+        "the wake options are invalid: --wake-prompt needs 1 to 500 characters and --wake-max-sessions a whole number from 1 to 50",
+      );
+      setExitCode(2);
+      return;
+    }
     const merged = { ...current, ...smart };
     if (merged.checkMinSeconds > merged.checkMaxSeconds) {
       io.err("--check-min-seconds must not be greater than --check-max-seconds");
@@ -603,6 +628,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
     const next: AutoConfig = {
       ...current,
       ...smart,
+      wake: wakeCheck.data,
       enabled: true,
       unattended: true,
       authorizedBy: options.authorizedBy ?? current.authorizedBy ?? "the user, via cca auto enable",
@@ -796,6 +822,7 @@ function describeConfig(config: AutoConfig): string {
     `Absolute ceiling: any window at or above ${config.ceilingPercent}% (default ${DEFAULT_CEILING_PERCENT}%) leaves at once, skipping the minimum interval between swaps`,
     `Check interval: ${config.checkMinSeconds}-${config.checkMaxSeconds} s (default ${DEFAULT_CHECK_MIN_SECONDS}-${DEFAULT_CHECK_MAX_SECONDS}), at least ${config.minMeasureSeconds} s between real measurements (default ${DEFAULT_MIN_MEASURE_SECONDS})`,
     `Swap delivery: an urgent swap retries for up to ${config.swapPersistMinutes} min (default ${DEFAULT_SWAP_PERSIST_MINUTES}; 0 = few attempts only), waiting ${config.swapRetryInitialMs}-${config.swapRetryMaxMs} ms between attempts, with a ${config.urgentRecentWriteMs} ms recent-write window (default ${DEFAULT_URGENT_RECENT_WRITE_MS}); a run that loses the single-flight lock waits up to ${config.runLockWaitSeconds} s; the notification mentions a swap that needed ${config.swapSlowNotifySeconds} s or more`,
+    `Waking stopped sessions: mode ${config.wake.mode} (default ${DEFAULT_WAKE_MODE}; off, notify or resume), prompt "${config.wake.prompt}" for resumed sessions, up to ${config.wake.maxSessions} sessions per run (default ${DEFAULT_WAKE_MAX_SESSIONS}); see cca wake list`,
     `Harvest: another account's week resetting within ${config.harvestWeekHours} h (default ${DEFAULT_HARVEST_WEEK_HOURS}) with at least ${config.harvestMinSlackPercent}% leftover (default ${DEFAULT_HARVEST_MIN_SLACK_PERCENT}%)`,
   ];
   return lines.join("\n");
