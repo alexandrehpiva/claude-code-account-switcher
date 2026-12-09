@@ -121,30 +121,31 @@ Commands that touch your real login (`--live`) need an interactive terminal, you
 
 ## Usage
 
-| Command                                                                                 | What it does                                                                                                         |
-| --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `cca status [--live] [--json]`                                                          | Usage, headroom, active account and vault state of each account. `--live` measures now, otherwise it uses the cache. |
-| `cca accounts list`                                                                     | Lists the registered accounts.                                                                                       |
-| `cca accounts set-class <id> work\|personal`                                            | Sets the class that the folder policy uses.                                                                          |
-| `cca discover --folder <dir...> [--default-slot] [--save]`                              | Reads the identity (only the `oauthAccount` key) of account folders.                                                 |
-| `cca policy init [--force]` / `show` / `check <folder> <id>`                            | Writes the default policy, shows it, tells whether an account may use a folder.                                      |
-| `cca choose <folder>`                                                                   | Says which account to use for a folder and why the others were left out.                                             |
-| `cca reserve <id> [--minutes N]` / `cca release <id>`                                   | Holds or frees an account.                                                                                           |
-| `cca run [--account <id> \| --auto] -- claude`                                          | Runs a command in an account (sets `CLAUDE_CONFIG_DIR`); `--auto` picks the best one.                                |
-| `cca env <id>`                                                                          | Prints shell lines: `eval "$(cca env work-a)"`.                                                                      |
-| `cca vscode-setting <id> [--folder <dir>] [--write]`                                    | Prints the VS Code settings snippet for a folder.                                                                    |
-| `cca vault login <id> --live`                                                           | New independent login, stored in the vault.                                                                          |
-| `cca vault import <id> --from slot --live`                                              | Stores the account that is logged in on the default login.                                                           |
-| `cca vault list`                                                                        | Vault contents: who is active, who is parked.                                                                        |
-| `cca swap <id> --dry-run`                                                               | Prints the swap plan; your login and the Keychain are not touched.                                                   |
-| `cca swap <id> --live`                                                                  | Swaps the default login to that account.                                                                             |
-| `cca swap --undo --live`                                                                | Reverts the last swap.                                                                                               |
-| `cca swap-log [--json]`                                                                 | Journal of every swap, without secrets.                                                                              |
-| `cca auto [--measure] [--apply --live]`                                                 | Decides whether the active account should be swapped and shows the plan; `--apply` executes it.                      |
-| `cca auto enable \| disable \| config \| simulate`                                      | Authorizes or stops unattended swaps, shows the settings, previews the next decision.                                |
-| `cca auto install-schedule \| uninstall-schedule`                                       | Adds or removes the launchd job.                                                                                     |
-| `cca guard check \| status \| resume \| heal \| install-schedule \| uninstall-schedule` | Version watcher.                                                                                                     |
-| `cca router install \| status \| start \| stop \| uninstall \| serve`                   | Optional local router for Claude Code (see [Local router](#local-router)).                                           |
+| Command                                                                                 | What it does                                                                                                                   |
+| --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `cca status [--live] [--json]`                                                          | Usage, headroom, active account and vault state of each account. `--live` measures now, otherwise it uses the cache.           |
+| `cca accounts list`                                                                     | Lists the registered accounts.                                                                                                 |
+| `cca accounts set-class <id> work\|personal`                                            | Sets the class that the folder policy uses.                                                                                    |
+| `cca discover --folder <dir...> [--default-slot] [--save]`                              | Reads the identity (only the `oauthAccount` key) of account folders.                                                           |
+| `cca policy init [--force]` / `show` / `check <folder> <id>`                            | Writes the default policy, shows it, tells whether an account may use a folder.                                                |
+| `cca choose <folder>`                                                                   | Says which account to use for a folder and why the others were left out.                                                       |
+| `cca reserve <id> [--minutes N]` / `cca release <id>`                                   | Holds or frees an account.                                                                                                     |
+| `cca run [--account <id> \| --auto] -- claude`                                          | Runs a command in an account (sets `CLAUDE_CONFIG_DIR`); `--auto` picks the best one.                                          |
+| `cca env <id>`                                                                          | Prints shell lines: `eval "$(cca env work-a)"`.                                                                                |
+| `cca vscode-setting <id> [--folder <dir>] [--write]`                                    | Prints the VS Code settings snippet for a folder.                                                                              |
+| `cca vault login <id> --live`                                                           | New independent login, stored in the vault.                                                                                    |
+| `cca vault import <id> --from slot --live`                                              | Stores the account that is logged in on the default login.                                                                     |
+| `cca vault list`                                                                        | Vault contents: who is active, who is parked.                                                                                  |
+| `cca swap <id> --dry-run`                                                               | Prints the swap plan; your login and the Keychain are not touched.                                                             |
+| `cca swap <id> --live`                                                                  | Swaps the default login to that account.                                                                                       |
+| `cca swap --undo --live`                                                                | Reverts the last swap.                                                                                                         |
+| `cca swap-log [--json]`                                                                 | Journal of every swap, without secrets, with who triggered it (`origin`).                                                      |
+| `cca auto [--measure] [--apply --live]`                                                 | Decides whether the active account should be swapped and shows the plan; `--apply` executes it.                                |
+| `cca auto enable \| disable \| config \| simulate`                                      | Authorizes or stops unattended swaps, shows the settings, previews the next decision.                                          |
+| `cca auto install-schedule \| uninstall-schedule`                                       | Adds or removes the launchd job.                                                                                               |
+| `cca wake list \| run [--force] [--dry-run] \| clear`                                   | Sessions a limit stopped: what is on record, wake them after a swap (see [Waking stopped sessions](#waking-stopped-sessions)). |
+| `cca guard check \| status \| resume \| heal \| install-schedule \| uninstall-schedule` | Version watcher.                                                                                                               |
+| `cca router install \| status \| start \| stop \| uninstall \| serve`                   | Optional local router for Claude Code (see [Local router](#local-router)).                                                     |
 
 Example of a decision without applying it:
 
@@ -184,7 +185,7 @@ Each of these has a flag on `cca auto enable` (`--ceiling`, `--safety-margin`, `
 
 Each run syncs with the default login, measures usage, decides, and swaps if needed. A manual or non-urgent swap is refused while something wrote to the default login in the last 10 seconds (a running Claude Code may be renewing its token); the run retries up to 4 times, 15 seconds apart. An urgent swap (the account is blocked, at the ceiling, projected to run out or at the threshold) uses a 2 second window and keeps retrying with a short backoff for up to 5 minutes, and only one process delivers a swap at a time (see [docs/SMART-SWAP.md](docs/SMART-SWAP.md), section 9).
 
-To react the moment a limit is hit, add a Claude Code `StopFailure` hook that runs [scripts/on-limit-hook.sh](scripts/on-limit-hook.sh) (it launches `cca auto --apply --unattended --limit-hit` in the background; that run measures fresh and ignores both the wait for the next check and the minimum interval between swaps):
+To react the moment a limit is hit, add a Claude Code `StopFailure` hook that runs [scripts/on-limit-hook.sh](scripts/on-limit-hook.sh) (it does two things in the background and never holds Claude Code up: it hands the event JSON to `cca wake record`, which notes the stopped session, and it launches `cca auto --apply --unattended --limit-hit`; that run measures fresh and ignores both the wait for the next check and the minimum interval between swaps):
 
 ```json
 {
@@ -200,7 +201,22 @@ To react the moment a limit is hit, add a Claude Code `StopFailure` hook that ru
 }
 ```
 
-Put this in `~/.claude/settings.json`. Remove the hook to turn the instant run off.
+Put this in `~/.claude/settings.json`. Remove the hook to turn the instant run off. If you installed the hook before the wake feature existed, nothing has to change in `settings.json`: the script is the same file, and an updated checkout (plus `pnpm build`) is enough.
+
+### Waking stopped sessions
+
+When an account hits its limit, every Claude Code session on it stops, and swapping the login does not restart them. `cca` keeps track of them and brings them back:
+
+1. The `StopFailure` hook calls `cca wake record`, which stores the session id, the folder, the transcript path, the `claude` process id, the account that was active and the time in `~/.claude-accounts/stalled-sessions.json` (mode 0600; no conversation text; one entry per session, 50 at most, forgotten after 24 h).
+2. After a committed swap, and also when the active account is back within its limit while sessions from an earlier account are still waiting, the auto run wakes the sessions whose account differs from the active one. `cca wake run [--force] [--dry-run]` does the same by hand (`--force` also takes sessions that stopped on the account that is active now); `cca wake list` shows what is on record and `cca wake clear` forgets it. Each wake is a `wake.run` event with counts.
+3. What "wake" means is `wake.mode` in `auto.json` (shown by `cca auto config`, set with `cca auto enable --wake-mode ...`):
+   - `notify` (the default): one message through the usual notifier that lists the sessions (folder name and age, nothing else) and asks you to send "continue" in each.
+   - `resume`: a session whose process is gone is also resumed with a detached `claude --resume <id> -p "<wake.prompt>"` in its folder, with the credential of the account that is now active (`CLAUDE_CONFIG_DIR` is removed from its environment) and a 15 minute timeout.
+   - `off`: nothing is woken.
+
+   `wake.prompt` (default `continue`) and `wake.maxSessions` (default 5 per run; the rest go on the next run) complete the block.
+
+**The limit.** `cca` cannot type into a terminal where a session is still open: a second `claude --resume` on the same session would corrupt the conversation. So a session whose process is still alive (or whose process id is unknown) is only notified, even in `resume` mode; you send "continue" yourself. Only closed sessions are resumed automatically. A session that stopped on the account that is still active is left alone unless you use `--force`.
 
 **Smart swap.** The rule aims to use as much of every account's limit as possible. In short:
 
@@ -212,7 +228,7 @@ Put this in `~/.claude/settings.json`. Remove the hook to turn the instant run o
 
 The full algorithm, parameters and rationale are in [docs/SMART-SWAP.md](docs/SMART-SWAP.md).
 
-Logs: `~/.claude-accounts/auto.log` (scheduled runs), `~/.claude-accounts/events.jsonl` (decisions, swaps, notifications), `cca swap-log` (journal).
+Logs: `~/.claude-accounts/auto.log` (scheduled runs), `~/.claude-accounts/events.jsonl` (decisions, swaps, notifications, wakes), `cca swap-log` (journal). Every decision, swap and notification event, every journal and every `auto.log` line carries an `origin` that says who triggered it: `scheduled` (the launchd job), `limit-hook` (the `StopFailure` hook), `manual-auto` (`cca auto` run by hand), `manual-swap` (`cca swap`, `--undo`, `--restore`) or `external` (a switch of the default login that `cca` did not make, such as a `/login`; it is an `auto.swap` event with action `detected`). Files written before this field existed simply have none.
 
 ## Notifications
 
