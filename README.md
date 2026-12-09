@@ -168,7 +168,7 @@ cca auto install-schedule        # launchd tick every 60 seconds; --every change
 cca auto config                  # shows the authorization and parameters
 cca auto status                  # last scheduled tick, next check; warns when the monitor is silent
 cca auto simulate                # what it would do now and why; changes nothing
-cca auto simulate --scenario parallel-agents   # also: near-ceiling, blocked, incident-90-to-100, pro-exhausting, rising-43, incident-all-blocked-then-restore, candidate-ignored-before-block (fictional accounts)
+cca auto simulate --scenario parallel-agents   # also: near-ceiling, blocked, incident-90-to-100, pro-exhausting, rising-43, incident-all-blocked-then-restore, candidate-ignored-before-block, pro-burst-after-swap (fictional accounts)
 ```
 
 Turn it off with `cca auto disable` (the schedule keeps running but does nothing) and remove the job with `cca auto uninstall-schedule`. Undo the last swap with `cca swap --undo --live`.

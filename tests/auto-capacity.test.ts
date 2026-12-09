@@ -9,8 +9,12 @@ import {
   describeRunwayMinutes,
   estimateRunway,
   freshProfile,
+  LoadSource,
   lastsLongEnough,
   learnBurnProfile,
+  loadForCandidate,
+  MIN_ACTIVE_PROFILE_OBSERVATIONS,
+  MIN_CANDIDATE_PROFILE_OBSERVATIONS,
   MIN_PROFILE_OBSERVATIONS,
   mergeBurnProfile,
   orderByRunway,
@@ -215,39 +219,103 @@ describe("activeLoadOf", () => {
     const history = rising(50, 2, 10);
     const current = history.at(-1) as UsageSample;
     // When
-    const load = activeLoadOf(current, history, PARAMS, new Date(NOW), null);
+    const load = activeLoadOf(current, history, PARAMS, new Date(NOW));
     // Then
     expect(load?.source).toBe("measured");
     expect(load?.fiveHour).toBeCloseTo(2.5, 5);
   });
 
-  it("given an idle account with a burn profile, when it reads the load, then the profile's p90 stands in", () => {
+  it("given an idle account, when it reads the load, then the rate is zero and still measured", () => {
     // Given
     const history = rising(50, 0, 10);
     const current = history.at(-1) as UsageSample;
     // When
-    const load = activeLoadOf(current, history, PARAMS, new Date(NOW), profile(3));
-    // Then
-    expect(load).toEqual({ fiveHour: 3, week: expect.anything(), source: "profile" });
+    const load = activeLoadOf(current, history, PARAMS, new Date(NOW));
+    // Then: a profile no longer stands in here; loadForCandidate decides what to assume
+    expect(load).toMatchObject({ fiveHour: 0, source: LoadSource.Measured });
   });
 
-  it("given no history and no profile, when it reads the load, then it is unknown", () => {
+  it("given no history, when it reads the load, then it is unknown", () => {
     const current = sample("a", { five: 50, fiveReset: FIVE_RESET, week: 10, weekReset: at(24 * HOUR) });
-    expect(activeLoadOf(current, [], PARAMS, new Date(NOW), null)).toBeNull();
+    expect(activeLoadOf(current, [], PARAMS, new Date(NOW))).toBeNull();
+  });
+});
+
+describe("loadForCandidate", () => {
+  const ratio = { ratio: 0.2, source: RatioSource.PlanPrior };
+  const base = (extra: Partial<Parameters<typeof loadForCandidate>[1]> = {}) => ({
+    active: capacity("active"),
+    candidate: capacity("candidate"),
+    ratio,
+    floorPerMinute: 1,
+    sessionsOpen: true,
+    ...extra,
   });
 
-  it("given no history and a profile, when it reads the load, then the profile gives the 5 h load", () => {
-    const current = sample("a", { five: 50, fiveReset: FIVE_RESET });
-    expect(activeLoadOf(current, [], PARAMS, new Date(NOW), profile(2))).toEqual({
-      fiveHour: 2,
-      week: null,
-      source: "profile",
-    });
+  it("given a measured rising load, when the fallback is consulted, then the measured load is kept", () => {
+    // Given
+    const measured: ActiveLoad = { fiveHour: 2, week: 0.1, source: LoadSource.Measured };
+    // When
+    const load = loadForCandidate(
+      measured,
+      base({ candidate: capacity("candidate", { profile: profile(9) }) }),
+    );
+    // Then
+    expect(load).toBe(measured);
+  });
+
+  it("given an unknown load and a candidate with its own profile, when it resolves, then the candidate's p90 is used in its own points", () => {
+    // Given: the candidate burned 8 points per minute in the past; the ratio of 0.2 must not shrink it
+    const candidate = capacity("candidate", { profile: profile(8, MIN_CANDIDATE_PROFILE_OBSERVATIONS) });
+    // When
+    const load = loadForCandidate(
+      null,
+      base({ candidate, active: capacity("active", { profile: profile(1) }) }),
+    );
+    // Then: the load is expressed in the active's points so that load * ratio is the candidate's 8
+    expect(load?.source).toBe(LoadSource.CandidateProfile);
+    expect((load?.fiveHour ?? 0) * ratio.ratio).toBeCloseTo(8, 5);
+  });
+
+  it("given a candidate profile with only two observations, when it resolves, then it is not trusted and the active profile is next", () => {
+    // Given
+    const candidate = capacity("candidate", { profile: profile(8, MIN_CANDIDATE_PROFILE_OBSERVATIONS - 1) });
+    const active = capacity("active", { profile: profile(3, MIN_ACTIVE_PROFILE_OBSERVATIONS) });
+    // When
+    const load = loadForCandidate(null, base({ candidate, active }));
+    // Then: the active profile is in the active's own points, converted later by the ratio
+    expect(load).toEqual({ fiveHour: 3, week: null, source: LoadSource.ActiveProfile });
+  });
+
+  it("given an active profile with one observation, when it resolves with sessions open, then the floor applies", () => {
+    // Given
+    const active = capacity("active", { profile: profile(3, MIN_ACTIVE_PROFILE_OBSERVATIONS - 1) });
+    // When
+    const load = loadForCandidate({ fiveHour: 0, week: 0.2, source: LoadSource.Measured }, base({ active }));
+    // Then: 1 point per minute in the candidate's points, and the weekly rate stays
+    expect(load?.source).toBe(LoadSource.DefaultFloor);
+    expect((load?.fiveHour ?? 0) * ratio.ratio).toBeCloseTo(1, 5);
+    expect(load?.week).toBe(0.2);
+  });
+
+  it("given nothing known and no open sessions, when it resolves, then no floor is invented", () => {
+    // When
+    const load = loadForCandidate(
+      { fiveHour: 0, week: null, source: LoadSource.Measured },
+      base({ sessionsOpen: false }),
+    );
+    // Then
+    expect(load).toEqual({ fiveHour: 0, week: null, source: LoadSource.Measured });
+    expect(loadForCandidate(null, base({ sessionsOpen: false }))).toBeNull();
+  });
+
+  it("given a floor of zero, when it resolves with sessions open, then the floor is off", () => {
+    expect(loadForCandidate(null, base({ floorPerMinute: 0 }))).toBeNull();
   });
 });
 
 describe("estimateRunway", () => {
-  const load: ActiveLoad = { fiveHour: 4, week: null, source: "measured" };
+  const load: ActiveLoad = { fiveHour: 4, week: null, source: LoadSource.Measured };
   const ratio = { ratio: 1, source: RatioSource.Assumed };
 
   it("given 60% used and a load of 4 points per minute, when it estimates, then it lasts 10 min on the 5 h window", () => {
@@ -289,7 +357,7 @@ describe("estimateRunway", () => {
     const runway = estimateRunway(
       candidate,
       new Date(NOW),
-      { fiveHour: 1, week: 0.5, source: "measured" },
+      { fiveHour: 1, week: 0.5, source: LoadSource.Measured },
       ratio,
     );
     // Then: 10/0.5 = 20 min on the week against 90 min on the 5 h window
@@ -302,7 +370,7 @@ describe("estimateRunway", () => {
     const runway = estimateRunway(
       candidate,
       new Date(NOW),
-      { fiveHour: 0, week: null, source: "measured" },
+      { fiveHour: 0, week: null, source: LoadSource.Measured },
       ratio,
     );
     expect(runway).toMatchObject({ minutes: null, window: null, loadPerMinute: 0 });
@@ -316,7 +384,8 @@ describe("estimateRunway", () => {
   it("given a window with an unknown reset and one that was not measured, when it estimates, then the known one decides", () => {
     const candidate = sample("b", { five: 60, week: null });
     expect(
-      estimateRunway(candidate, new Date(NOW), { fiveHour: 4, week: 1, source: "measured" }, ratio).minutes,
+      estimateRunway(candidate, new Date(NOW), { fiveHour: 4, week: 1, source: LoadSource.Measured }, ratio)
+        .minutes,
     ).toBeCloseTo(10, 5);
   });
 });
@@ -327,7 +396,14 @@ describe("ordering by runway", () => {
     runway:
       minutes === undefined
         ? null
-        : { minutes, window: null, loadPerMinute: 1, ratio: 1, source: RatioSource.Assumed },
+        : {
+            minutes,
+            window: null,
+            loadPerMinute: 1,
+            ratio: 1,
+            source: RatioSource.Assumed,
+            loadSource: LoadSource.Measured,
+          },
   });
 
   it("given a runway above the minimum, unbounded or unknown, when checked, then it lasts long enough", () => {
@@ -373,7 +449,14 @@ describe("runway wording", () => {
   });
 
   it("given a runway, when described, then the sentence names the current load", () => {
-    const runway = { minutes: 7, window: null, loadPerMinute: 1, ratio: 1, source: RatioSource.Assumed };
+    const runway = {
+      minutes: 7,
+      window: null,
+      loadPerMinute: 1,
+      ratio: 1,
+      source: RatioSource.Assumed,
+      loadSource: LoadSource.Measured,
+    };
     expect(describeRunway(runway)).toBe("it should last about 7 min under the current load");
     expect(describeRunway(runway, "will")).toBe("it will last about 7 min under the current load");
     expect(describeRunway({ ...runway, minutes: null })).toBe(

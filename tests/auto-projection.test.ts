@@ -342,6 +342,7 @@ describe("synthetic scenarios (cca auto simulate --scenario)", () => {
       "incident-all-blocked-then-restore",
       "near-ceiling",
       "parallel-agents",
+      "pro-burst-after-swap",
       "pro-exhausting",
       "rising-43",
     ]);

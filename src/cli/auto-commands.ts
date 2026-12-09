@@ -23,6 +23,7 @@ import {
   DEFAULT_SAFETY_MARGIN_PERCENT,
   DEFAULT_SWAP_PERSIST_MINUTES,
   DEFAULT_THRESHOLD_PERCENT,
+  DEFAULT_UNKNOWN_LOAD_PERCENT_PER_MINUTE,
   DEFAULT_URGENT_RECENT_WRITE_MS,
   defaultAutoConfig,
   isUnattendedAllowed,
@@ -129,7 +130,8 @@ interface SmartSwapParameter {
     | "swapRetryMaxMs"
     | "urgentRecentWriteMs"
     | "runLockWaitSeconds"
-    | "swapSlowNotifySeconds";
+    | "swapSlowNotifySeconds"
+    | "unknownLoadPercentPerMinute";
   readonly min: number;
   /** null = no ceiling (minutes and hours). */
   readonly max: number | null;
@@ -250,6 +252,14 @@ const SMART_SWAP_PARAMETERS: readonly SmartSwapParameter[] = [
     flag: "--min-measure-seconds <seconds>",
     description: "minimum time between two real measurements (a due check closer than this reuses the cache)",
     key: "minMeasureSeconds",
+    min: 0,
+    max: null,
+  },
+  {
+    flag: "--unknown-load-pp-min <points>",
+    description:
+      "pace (points per minute of the candidate's 5 h window) assumed for a destination when no load is known and sessions are open (0 = no floor)",
+    key: "unknownLoadPercentPerMinute",
     min: 0,
     max: null,
   },
@@ -846,6 +856,7 @@ function describeConfig(config: AutoConfig): string {
     `Absolute ceiling: any window at or above ${config.ceilingPercent}% (default ${DEFAULT_CEILING_PERCENT}%) leaves at once, skipping the minimum interval between swaps`,
     `Check interval: ${config.checkMinSeconds}-${config.checkMaxSeconds} s (default ${DEFAULT_CHECK_MIN_SECONDS}-${DEFAULT_CHECK_MAX_SECONDS}), at least ${config.minMeasureSeconds} s between real measurements (default ${DEFAULT_MIN_MEASURE_SECONDS})`,
     `Swap delivery: an urgent swap retries for up to ${config.swapPersistMinutes} min (default ${DEFAULT_SWAP_PERSIST_MINUTES}; 0 = few attempts only), waiting ${config.swapRetryInitialMs}-${config.swapRetryMaxMs} ms between attempts, with a ${config.urgentRecentWriteMs} ms recent-write window (default ${DEFAULT_URGENT_RECENT_WRITE_MS}); a run that loses the single-flight lock waits up to ${config.runLockWaitSeconds} s; the notification mentions a swap that needed ${config.swapSlowNotifySeconds} s or more`,
+    `Unknown load: when the active account shows no load and sessions are open, a destination is judged at its own recent burn, then the active account's, then a floor of ${config.unknownLoadPercentPerMinute} points per minute (default ${DEFAULT_UNKNOWN_LOAD_PERCENT_PER_MINUTE}; 0 = no floor)`,
     `Harvest: another account's week resetting within ${config.harvestWeekHours} h (default ${DEFAULT_HARVEST_WEEK_HOURS}) with at least ${config.harvestMinSlackPercent}% leftover (default ${DEFAULT_HARVEST_MIN_SLACK_PERCENT}%)`,
   ];
   return lines.join("\n");

@@ -15,8 +15,10 @@ import {
   describeRunwayMinutes,
   estimateRunway,
   freshProfile,
+  LoadSource,
   lastsLongEnough,
   learnBurnProfile,
+  loadForCandidate,
   orderByRunway,
   type RunwayEstimate,
 } from "./capacity.js";
@@ -672,8 +674,9 @@ function capacityText(
 ): string {
   const parts: string[] = [];
   if (capacity.noneLasts && best.runway?.minutes != null) {
+    const measured = best.runway.loadSource === LoadSource.Measured;
     parts.push(
-      `Warning: no candidate lasts ${minRunwayMinutes} min under the current load; ${best.accountId} lasts the longest and ${describeRunway(best.runway, "will")}. Checking again soon.`,
+      `Warning: no candidate ${measured ? "lasts" : "is estimated to last"} ${minRunwayMinutes} min${measured ? " under the current load" : ""}; ${best.accountId} ${measured ? "lasts" : "is estimated to last"} the longest and ${describeRunway(best.runway, "will")}. Checking again soon.`,
     );
   } else {
     const sentence = describeRunway(best.runway);
@@ -681,10 +684,13 @@ function capacityText(
   }
   const skipped = capacity.skipped.filter((entry) => entry.accountId !== best.accountId);
   if (skipped.length > 0) {
+    const estimated = skipped.some((entry) => entry.runway?.loadSource !== LoadSource.Measured);
     const named = skipped
       .map((entry) => `${entry.accountId} (${describeRunwayMinutes(entry.runway?.minutes ?? 0)})`)
       .join(", ");
-    parts.push(`Skipped for a short runway under the current load: ${named}.`);
+    parts.push(
+      `Skipped for a short runway ${estimated ? "at the estimated load" : "under the current load"}: ${named}.`,
+    );
   }
   return parts.length === 0 ? "" : ` ${parts.join(" ")}`;
 }
@@ -707,13 +713,14 @@ function assessCandidates(
   const limited: { accountId: AccountId; worst: WorstUsage; sample: UsageSample }[] = [];
   const ranking: DestinationView[] = [];
   const activeCapacity = capacityOf(input, activeView);
-  const load = activeLoadOf(
+  const measuredLoad = activeLoadOf(
     activeSample,
     input.history?.get(activeView.account.id) ?? [],
     config,
     now,
-    activeCapacity.profile,
   );
+  // Sessions are open when folders were seen or could not be listed; with none, an idle account invents no risk.
+  const sessionsOpen = input.folders.length > 0 || input.foldersUnknown;
   for (const view of input.views) {
     const account = view.account;
     if (account.id === activeView.account.id) continue;
@@ -779,10 +786,16 @@ function assessCandidates(
       continue;
     }
     const destination = destinationOf(account.id, account.class, sample, worst, config, now);
-    const runway =
-      load === null
-        ? null
-        : estimateRunway(sample, now, load, capacityRatio(activeCapacity, capacityOf(input, view)));
+    const candidateCapacity = capacityOf(input, view);
+    const ratio = capacityRatio(activeCapacity, candidateCapacity);
+    const load = loadForCandidate(measuredLoad, {
+      active: activeCapacity,
+      candidate: candidateCapacity,
+      ratio,
+      floorPerMinute: config.unknownLoadPercentPerMinute,
+      sessionsOpen,
+    });
+    const runway = load === null ? null : estimateRunway(sample, now, load, ratio);
     ranking.push({ ...destination, runway });
   }
   ranking.sort(compareDestinations(config.preferClass));

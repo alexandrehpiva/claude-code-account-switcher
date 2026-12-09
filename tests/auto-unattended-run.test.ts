@@ -647,6 +647,31 @@ describe("cca auto enable: smart-swap parameters", () => {
     expect(JSON.parse(shownJson.out.join("\n"))).toMatchObject({ harvestMinSlackPercent: 7 });
   });
 
+  it("given the unknown-load floor option, when it turns on and the config is shown, then the floor is stored, validated and listed", async () => {
+    // Given
+    const lab = await setup([{ id: "a", cls: "work" }]);
+    const commands = new FakeCommands();
+    // When
+    await enable(lab, commands, ["--unknown-load-pp-min", "2.5"]);
+    const shown = await runCca(lab, commands, ["config"]);
+    const rejected = await runCca(lab, commands, [
+      "enable",
+      "--authorized-by",
+      "test",
+      "--unknown-load-pp-min",
+      "-1",
+    ]);
+    // Then
+    expect(await new AutoConfigStore(lab.paths.autoConfigFile).load()).toMatchObject({
+      unknownLoadPercentPerMinute: 2.5,
+    });
+    expect(shown.out.join("\n")).toContain("a floor of 2.5 points per minute (default 1; 0 = no floor)");
+    expect(rejected.exitCode).toBe(2);
+    expect(rejected.err.join("\n")).toContain(
+      "--unknown-load-pp-min must be a number greater than or equal to 0",
+    );
+  });
+
   it("given a current value, when it turns on again without the option, then it keeps the current value", async () => {
     // Given
     const lab = await setup([{ id: "a", cls: "work" }]);
