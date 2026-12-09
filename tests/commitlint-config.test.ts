@@ -9,7 +9,9 @@ function lint(message: string): { status: number | null; output: string } {
   return { status: run.status, output: `${run.stdout}${run.stderr}` };
 }
 
-describe("commit message rules", () => {
+const SPAWN_TIMEOUT_MS = 60_000;
+
+describe("commit message rules", { timeout: SPAWN_TIMEOUT_MS }, () => {
   it("given a clean conventional message, when linted, then it is accepted", () => {
     expect(
       lint("feat(auto): add a preventive exit\n\nThe projection avoids hitting the limit.\n").status,
