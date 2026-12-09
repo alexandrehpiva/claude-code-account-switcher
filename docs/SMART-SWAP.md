@@ -141,7 +141,48 @@ Without the projection, the `parallel-agents` account would leave only at 90%, a
 
 ## 8. Unchanged behaviour
 
-Minimum interval between swaps (except for urgent exits), reservations, the folder policy, stale vault copies, "never swap to an unmeasured account", the single "no candidate" notification, and the refusal to swap right after a write to the default login. A swap refused for a recent write is retried in the same run (up to 4 attempts, 15 seconds apart) and, if all fail, repeated on the next run.
+Minimum interval between swaps (except for urgent exits), reservations, the folder policy, stale vault copies, "never swap to an unmeasured account", the single "no candidate" notification, and the refusal to swap right after a write to the default login. A swap that is not urgent and is refused for a recent write is retried in the same run (up to 4 attempts, 15 seconds apart) and, if all fail, repeated on the next run. An urgent swap is delivered persistently, as described in the next section.
+
+## 9. Swap delivery: persistence and single-flight
+
+Deciding to leave an account is only half of it: the swap has to be delivered. With many Claude Code processes running, the default login is rewritten every few seconds (each process refreshes its token on its own schedule), so a swap that refuses whenever the login was written in the last 10 seconds can be refused again and again while the account fills up, and a swap that is simply retried by every process that notices the problem turns into a storm of attempts that block each other. Two rules prevent both.
+
+### Urgent swaps are persistent
+
+A swap is **urgent** when the exit reason is `exit-blocked`, `exit-ceiling`, `exit-projected` or `exit-threshold` (the active account is blocked, at or above the ceiling, projected to run out, or at or above the threshold). Any other swap (`return-preferred`, `harvest-expiring`, `harvest-return`) and every manual `cca swap` is not urgent.
+
+- **It cannot be given up until the next run.** The process that delivers an urgent swap stays alive and retries until the swap commits or `swapPersistMinutes` (default 5) pass. The wait between attempts starts at `swapRetryInitialMs` (2 s) and grows by half each time up to `swapRetryMaxMs` (5 s): 2, 3, 4.5, 5, 5... seconds. There is no random jitter; the waits are the same every time, which keeps runs reproducible. With `swapPersistMinutes` set to 0 an urgent swap behaves like a non-urgent one.
+- **It defers the minimum.** The recent-write guard exists to avoid overwriting a token that Claude Code has just refreshed. An urgent swap uses a much shorter window, `urgentRecentWriteMs` (2 s), and relies on the other protections: the exclusive swap lock, the atomic writes, and the checks around the write. A non-urgent or manual swap keeps the strict 10 s window (`--recent-window-ms` on `cca swap` and `cca auto`; when it is smaller than the urgent window, the smaller one applies).
+- **A swap lock that is busy is queued, not refused.** While delivering an urgent swap each attempt waits up to 3 s for the swap lock, polling every 100 ms, instead of failing at once with "another swap is in progress". Manual swaps can ask for the same with `cca swap <id> --wait <seconds>` (default 0: refuse at once).
+- **What is retried.** A refusal for a recent write, a busy lock, and a swap that rolled back because the check after the write found the slot overwritten by another process (at most 3 times). Everything else (a stored account that disagrees with the state, an incoherent slot, a failed restore) is not retried, because waiting does not fix it.
+- **The run stops pushing when it is no longer needed.** Before each retry it reads the state: if the active account is no longer the one the decision left (another process or a manual swap acted), it stops.
+
+The checks around the write, so that the short window does not make the swap unsafe:
+
+1. Backup of the slot item and the `oauthAccount` block in the vault, before anything is written.
+2. Just before the credential is written the slot is read once more. If Claude Code refreshed the outgoing account's token after the backup, the newer credential replaces the backup copy and the vault copy of the outgoing account, so neither the restore nor a later swap back uses a spent refresh token. If the identity changed meanwhile (a switch made outside `cca`), the swap stops without writing.
+3. After the credential and identity are written they are read back and compared with what was written. If something else overwrote the slot in between, that is detected, the previous state is restored from the backup, and (for an urgent swap) the swap is retried.
+
+**Residual race.** `cca` cannot take Claude Code's own lock (its path is not known), so a Claude Code process that read the old credential before the swap and writes its refreshed token after the verification can still put the outgoing account's token next to the new identity. The window is the time between the last read of the verification and the end of the swap, a few milliseconds, instead of the 10 s the strict guard tried to cover and could not. It is acceptable because the consequence is bounded and self-correcting: Claude Code's next request fails authentication or sees the other account, it refreshes or reads the slot again, and the next run of the swap (which compares the hash of the credential and the identity against the state) reconciles it. The alternative, refusing for 10 s after every write, leaves sessions on an exhausted account for minutes, which costs far more. The invariants do not change: credential and identity are swapped together, the backup is written before any write, a failure restores it, and no secret reaches a log.
+
+### One swap at a time across processes
+
+Scheduled runs, the limit hook and manual `cca auto --apply` can all notice the same problem at the same moment (when an account fills up, every session that fails fires the hook). A **run lock** (`auto-run.lock` in the `cca` state folder; the pid, a random token, the start time and a label of the holder) makes the delivery single-flight:
+
+- The process that creates the file holds it while it delivers the swap. Creation is atomic (`O_EXCL`).
+- A process that does not win the lock **does not try again by itself**. It waits (polling every 250 ms, at most `runLockWaitSeconds`, default 30) for the holder to finish, then reads the state: if the active account is no longer the one it meant to leave, the swap already happened and its decision is a no-op (`run-lock-superseded`); otherwise it takes over and delivers it. If the holder is still working when the wait ends the process leaves it to the holder (`run-lock-busy`); the next scheduled tick does not stack, because the holder is still alive and still holds the lock.
+- A lock whose process is dead, or which is older than `swapPersistMinutes` plus two minutes, is stale and is taken over. Takeovers are serialised by an atomic gate, so two takers cannot delete each other's fresh lock.
+- The swap lock (`swap.lock`) still serialises the swap itself, including manual swaps, which do not take the run lock.
+- `scripts/on-limit-hook.sh` skips launching a new process when one was launched in the last 3 seconds (`CCA_HOOK_DEBOUNCE_SECONDS`); this only saves processes, the lock is what guarantees one swap at a time.
+
+### Events and notification
+
+Each attempt is an `auto.swap` event whose `reason` is a stable code: `swap-committed`, `swap-refused-recent-write`, `swap-refused-lock-busy`, `swap-rolled-back-overwritten`, `swap-rolled-back`, `swap-restore-failed`, `swap-refused`, `swap-noop`, `swap-deadline`, and for the run lock `run-lock-wait`, `run-lock-busy`, `run-lock-superseded`. To avoid flooding, an attempt gets an event and a log line only if it is one of the first three, every tenth after that, or the last; a storm of 60 attempts writes about 10 events.
+
+A notification is sent (once, through the same notifier as the other notices; a failure to send never blocks anything):
+
+- when an urgent swap commits after `swapSlowNotifySeconds` (default 30) or more: the usual "swapped" message gets one more sentence with the time and the number of attempts;
+- when an urgent swap reaches its deadline without committing: a message that names the accounts, says the account may be at its limit, and gives the manual command. It is sent once per pair of accounts, not on every run; a later run that commits clears the record.
 
 ## Parameters
 
@@ -165,6 +206,12 @@ All parameters live in `auto.json` with defaults; `cca auto enable` changes them
 | `--check-min-seconds`        | `checkMinSeconds`           | 30      | Shortest wait between checks (near an exit or rising fast)                                  |
 | `--check-max-seconds`        | `checkMaxSeconds`           | 300     | Longest wait between checks (idle)                                                          |
 | `--min-measure-seconds`      | `minMeasureSeconds`         | 30      | Minimum time between two real measurements                                                  |
+| `--swap-persist-min`         | `swapPersistMinutes`        | 5       | An urgent swap retries for this long (minutes); 0 turns persistence off                     |
+| `--swap-retry-initial-ms`    | `swapRetryInitialMs`        | 2000    | First wait between attempts of a persistent swap                                            |
+| `--swap-retry-max-ms`        | `swapRetryMaxMs`            | 5000    | Longest wait between attempts (the wait grows by half each time)                            |
+| `--urgent-recent-write-ms`   | `urgentRecentWriteMs`       | 2000    | Recent-write window of an urgent swap (the strict window is 10 s)                           |
+| `--run-lock-wait-seconds`    | `runLockWaitSeconds`        | 30      | How long a run that lost the run lock waits for the holder                                  |
+| `--swap-slow-notify-seconds` | `swapSlowNotifySeconds`     | 30      | An urgent swap this slow is mentioned in the notification                                   |
 |                              | `minMinutesBetweenSwaps`    | 30      | Minimum interval between swaps; edit the file to change it                                  |
 |                              | `preferClass`               | `work`  | Preferred class; edit the file to change it                                                 |
 |                              | `returnMarginPercent`       | 20      | Margin below the threshold for returning to the preferred class; edit the file to change it |

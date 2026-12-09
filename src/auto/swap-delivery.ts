@@ -169,6 +169,11 @@ export async function deliverSwap(params: DeliveryParams): Promise<DeliveryResul
     if (handle !== null) {
       try {
         if (await moved(params)) {
+          await params.onWait({
+            code: DeliveryCode.RunLockSuperseded,
+            message: "the active account already changed; nothing left to do",
+            waitedMs,
+          });
           return { kind: "superseded", waitedMs };
         }
         return await persist(params, to);
