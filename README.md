@@ -202,9 +202,9 @@ Logs: `~/.claude-accounts/auto.log` (scheduled runs), `~/.claude-accounts/events
 
 ## Notifications
 
-`cca` can tell you about each unattended swap, about a refused or failed swap, and about a guard pause. It does this through the [WhatsApp Agent Assistant](docs/INTEGRATIONS.md): if the `wa` command is installed and its WhatsApp session is connected, the switcher sends a short text with `wa notify`. It does not ask for another number or another session.
+`cca` can tell you about each unattended swap, about a refused or failed swap, and about a guard pause. It does this through the [WhatsApp Agent Assistant](docs/INTEGRATIONS.md): if the `wa` command is on your `PATH` and its WhatsApp session is connected, the switcher sends a short text with `wa notify`. There is nothing to configure: it does not ask for a phone number or start another session, and `cca auto config` shows `Notification: WhatsApp Agent Assistant (auto-detected), fallback terminal/log`.
 
-If `wa` is missing or not connected, `cca` works exactly the same and shows the message in the terminal and the log instead. A failed notification never undoes a swap. Messages carry account labels only, never email addresses. The contract between the two tools is in [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
+If `wa` is missing, not connected or fails, `cca` works exactly the same and shows the message in the terminal and in the log of the run instead. A failed notification never undoes a swap. Messages carry account labels only, never email addresses. After installing `wa`, run `cca auto install-schedule` and `cca guard install-schedule` again so the scheduled jobs can find it. Advanced: a custom program can replace `wa` through `notify.command` in `auto.json` (argv, message on standard input). The contract between the two tools is in [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
 
 ## Guard
 

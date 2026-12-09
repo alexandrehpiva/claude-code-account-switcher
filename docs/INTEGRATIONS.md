@@ -28,15 +28,18 @@ Details:
 unattended run / guard
         |  text
         v
-   Notifier (port)  ---------------------------+
-        |                                      |
- WhatsAppNotifier                       fallback notifier
- (wa status --json, then wa notify)     (terminal and log)
+   Notifier (port)  ->  channel: whatsapp | command | fallback
+        |
+ notify.command in auto.json?
+   yes -> CommandNotifier (argv, text on stdin)
+   no  -> automatic mode:
+            wa on PATH? -> WhatsAppNotifier (wa status --json, then wa notify)
+            otherwise, or on any failure -> fallback notifier (terminal and log)
 ```
 
-- `Notifier` is a port with one operation, `send(text)`. Callers do not know which adapter is behind it.
-- `WhatsAppNotifier` is the adapter for the contract above. It checks that `wa` is installed and connected, then sends. A new check is made for every notification: no state is cached, so installing or connecting the assistant later starts working on its own.
-- When `wa` is not installed, not connected, or the send fails, the fallback adapter writes the message to the terminal (when there is one) and to the log of the scheduled run (`auto.log` or `guard.log`), and the attempt is recorded as an event.
+- `Notifier` is a port with one operation, `send(text)`, which returns the channel that handled the message (`whatsapp`, `command` or `fallback`) and throws on failure. Callers do not know which adapter is behind it. The code is in `src/notify`.
+- `WhatsAppNotifier` is the adapter for the contract above. It checks that `wa` is connected, then sends. A new check is made for every notification, and `wa` is looked up again each time: no state is cached, so installing or connecting the assistant later starts working on its own. When it fails it throws a typed error (`not-installed`, `status-failed`, `not-connected`, `send-failed`) with a fixed message; the error output of `wa` is discarded.
+- When `wa` is not installed, not connected, or the send fails, the fallback adapter writes the message to the terminal (when stderr is a terminal) and to the log of the run (`auto.log` or `guard.log` for scheduled runs). The fallback counts as handled, so a situation is not notified again and nothing retries in a loop.
 - The switcher works the same without the assistant. Nothing in swapping, measuring or the guard depends on a notification being delivered.
 
 ### Configuration
@@ -45,15 +48,19 @@ There is nothing to configure in the switcher for notifications. To enable them:
 
 1. Install the WhatsApp Agent Assistant and make sure `wa` is on your `PATH`.
 2. Link WhatsApp (`wa login`) and check that `wa status` reports `connected`.
-3. Run `cca auto install-schedule` and `cca guard install-schedule` again after installing `wa`, so the scheduled jobs get a `PATH` that includes it. (The jobs use the `PATH` they were installed with.)
+3. Run `cca auto install-schedule` and `cca guard install-schedule` again after installing `wa`, so the scheduled jobs get a `PATH` that includes it. (The jobs use the `PATH` they were installed with.) A missing `wa` is not a warning.
 
-To stop notifications, uninstall `wa` or log it out; no switcher setting is involved.
+`cca auto config` shows the channel in use: `Notification: WhatsApp Agent Assistant (auto-detected), fallback terminal/log`.
+
+To stop WhatsApp notifications, uninstall `wa` or log it out; the messages then appear in the terminal and the log.
+
+**Advanced override.** `notify.command` in `auto.json` (an array: program and arguments, run without a shell, message on standard input) replaces the assistant. It is not written by any command; add it by hand. A failing custom command is not replaced by the fallback: the event says `failed`. If its program is not on the `PATH` when scheduling, `install-schedule` warns, as it always did.
 
 ### Failure behaviour
 
 - A failed or skipped notification **never undoes or blocks a swap.** The swap is already committed and journaled when the message is sent.
-- Failures are recorded as `auto.notify` events (`sent`, `failed`, `skipped`) or `guard.notify` events with a fixed text. The notifier's error output is discarded, because it can contain command arguments.
-- Notifications that describe a situation (no account with headroom, a refused swap, a guard pause) are sent once per situation, not on every run, so a failure to deliver is not retried in a loop. A repeated situation is notified again only after it has ended and come back.
+- Every attempt is recorded as an `auto.notify` or `guard.notify` event. The action is `sent` (delivered by `wa` or a custom command), `fallback` (shown in the terminal and the log) or `failed` (only with a custom command), and the `channel` field says `whatsapp`, `command` or `fallback`. The text of a `failed` event is fixed, because the error output of a program can contain its arguments.
+- Notifications that describe a situation (no account with headroom, a refused swap, a guard pause) are sent once per situation, not on every run, and the fallback counts as handled, so a failure to deliver is not retried in a loop. A repeated situation is notified again only after it has ended and come back.
 
 ### Privacy
 
