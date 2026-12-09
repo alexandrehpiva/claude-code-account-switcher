@@ -5,6 +5,7 @@ import {
   describeLeave,
   describeStay,
   destinationOf,
+  percentLabel,
   pickDestination,
   planExit,
 } from "../auto/smart-swap.js";
@@ -117,7 +118,7 @@ export function decideAuto(input: AutoInput): AutoDecision {
       message: `The active account's (${input.activeAccountId}) usage was not measured; not swapping blindly. Run \`cca status --live\` and try again.`,
     };
   }
-  const percent = Math.round(worst.percent);
+  const percent = percentLabel(worst.percent);
   const verdict = exitVerdict(plan, worst, block.blocked);
   const leaving = verdict !== null;
   if (!leaving) {

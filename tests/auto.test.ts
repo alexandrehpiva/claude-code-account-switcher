@@ -595,3 +595,23 @@ describe("recent-write window of the swap", () => {
     expect(report.messages.join(" ")).toMatch(/the slot was written 5 s ago \(window of 10 s\)/);
   });
 });
+
+describe("cca auto decision: absolute ceiling", () => {
+  it("given A at 99.6% in the 5 h window with the reset far away, when it decides, then it proposes the swap to the best alternative and says 99.6%", () => {
+    // When
+    const decision = decide({ usage: [sample("a", 99.6), sample("b", 10)] });
+    // Then
+    expect(decision.action).toBe(AutoAction.Swap);
+    expect(decision.to).toBe("b");
+    expect(decision.message).toContain("reached 99.6%");
+  });
+
+  it("given a threshold of 100% and A at 98%, when it decides, then the ceiling proposes the swap", () => {
+    // When
+    const decision = decide({ usage: [sample("a", 98), sample("b", 10)], threshold: 100 });
+    // Then
+    expect(decision.action).toBe(AutoAction.Swap);
+    expect(decision.reason).toBe(AutoReason.ActiveAtCeiling);
+    expect(decision.message).toContain("at or above the 97% ceiling");
+  });
+});

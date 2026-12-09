@@ -26,6 +26,8 @@ import {
   UnattendedAction,
   type UnattendedDecision,
   UnattendedReason,
+  WorstWindow,
+  worstUsage,
 } from "./unattended-decision.js";
 import { UsageHistoryStore } from "./usage-history.js";
 
@@ -88,13 +90,40 @@ export interface UnattendedResult {
 /** A scheduled run may start this much (ms) before `nextCheckAt`: launchd ticks do not land on the exact second. */
 export const CHECK_SLACK_MS = 10_000;
 
+export interface DueContext {
+  readonly paths: CcaPaths;
+  readonly config: AutoConfig;
+  readonly clock: ClockPort;
+  readonly meterRunner: ProcessRunner;
+  readonly claudeCommand: string;
+  readonly timeZone: string;
+}
+
 /**
- * Is a scheduled run due? The run measures only from `nextCheckAt` on (see `checkIntervalAfter`); the ticks before
- * it exit at once without measuring, deciding or logging. No recorded time = due.
+ * Is a scheduled run due? The run measures from `nextCheckAt` on (see `checkIntervalAfter`); the ticks before it
+ * exit at once without measuring, deciding or logging. No recorded time = due. Even before `nextCheckAt` the run
+ * becomes due when the files that Claude Code itself keeps current (statusline, rate-limit headers; no process is
+ * started) already show the active account blocked or at the ceiling: a limit that appears between two checks does
+ * not wait for the next one.
  */
-export async function isCheckDue(paths: CcaPaths, clock: ClockPort): Promise<boolean> {
+export async function isCheckDue(context: DueContext): Promise<boolean> {
+  const { paths, clock, config } = context;
   const { nextCheckAt } = await new AutoStateStore(paths.autoStateFile).load();
-  return nextCheckAt === null || clock.now().getTime() >= Date.parse(nextCheckAt) - CHECK_SLACK_MS;
+  if (nextCheckAt === null || clock.now().getTime() >= Date.parse(nextCheckAt) - CHECK_SLACK_MS) return true;
+  const snapshot = await new AccountSource(paths).load();
+  const active = snapshot.views.find((view) => view.account.id === snapshot.state.activeAccountId);
+  if (active === undefined || !isAnthropicMeasurable(active)) return false;
+  const meter = createDefaultMeter({
+    paths,
+    clock,
+    runner: context.meterRunner,
+    claudeCommand: context.claudeCommand,
+    timeZone: context.timeZone,
+  });
+  const [reading] = await meter.measure([active.account], { live: false, fresh: true });
+  if (reading === undefined || !reading.measured) return false;
+  const worst = worstUsage(reading.sample, clock.now());
+  return worst !== null && (worst.window === WorstWindow.Blocked || worst.percent >= config.ceilingPercent);
 }
 
 /**

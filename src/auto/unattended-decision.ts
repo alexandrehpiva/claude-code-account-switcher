@@ -16,6 +16,7 @@ import {
   describeStay,
   destinationOf,
   expiresNotAfter,
+  percentLabel,
   pickDestination,
   planExit,
   projectsOverflow,
@@ -240,7 +241,7 @@ export function decideUnattended(input: UnattendedInput): UnattendedDecision {
     ranking: assessment.ranking,
     excluded: assessment.excluded,
   };
-  const percent = Math.round(activeWorst.percent);
+  const percent = percentLabel(activeWorst.percent);
   const heldBy = heldByOther(input.reservations, activeView, input.views, now);
   const intervalHolds =
     !blocked &&
@@ -424,7 +425,7 @@ function activeEvidence(input: UnattendedInput, activeId: AccountId): ActiveEvid
 
 interface ExitContext {
   readonly activeId: AccountId;
-  readonly percent: number;
+  readonly percent: string;
   readonly plan: ExitPlan;
   readonly params: SmartSwapParams;
   readonly now: Date;

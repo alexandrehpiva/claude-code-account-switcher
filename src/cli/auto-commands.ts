@@ -25,6 +25,7 @@ import {
   isUnattendedAllowed,
 } from "../auto/auto-config.js";
 import { type CommandRunner, realCommandRunner } from "../auto/command-runner.js";
+import { SCENARIO_NAMES, type ScenarioName } from "../auto/scenarios.js";
 import {
   DEFAULT_INTERVAL_SECONDS,
   executableFinder,
@@ -34,7 +35,13 @@ import {
   type ScheduleContext,
   uninstallSchedule,
 } from "../auto/schedule.js";
-import { formatSimulation, simulateUnattended, simulationJson } from "../auto/simulate.js";
+import {
+  formatScenario,
+  formatSimulation,
+  simulateScenario,
+  simulateUnattended,
+  simulationJson,
+} from "../auto/simulate.js";
 import { isCheckDue, runUnattendedCycle, type Sleep } from "../auto/unattended-run.js";
 import { resolvePaths, searchPathOf } from "../core/paths.js";
 import { systemClock } from "../core/types.js";
@@ -423,7 +430,15 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
     }
     const stamp = (line: string): void => io.out(`[${clock.now().toISOString()}] ${line}`);
     const forced = options.fresh === true || options.limitHit === true;
-    if (options.scheduled === true && !forced && !(await isCheckDue(paths, clock))) {
+    const due = {
+      paths,
+      config: config ?? defaultAutoConfig(),
+      clock,
+      meterRunner: deps.meterRunner ?? realProcessRunner,
+      claudeCommand: deps.claudeCommand ?? "claude",
+      timeZone: deps.timeZone ?? DEFAULT_TIME_ZONE,
+    };
+    if (options.scheduled === true && !forced && !(await isCheckDue(due))) {
       if (options.json === true) io.out(JSON.stringify({ version: 1, skipped: true }, null, JSON_INDENT));
       return;
     }
@@ -573,9 +588,22 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
     .description(
       "Shows what auto-swap would do now, over the current state, and why. Read-only: it does not measure, swap or write anything.",
     )
+    .addOption(
+      new Option(
+        "--scenario <name>",
+        "run a synthetic scenario (fictional accounts, fast-moving usage) instead of the current state",
+      ).choices(SCENARIO_NAMES),
+    )
     .option("--json", "stable JSON output")
-    .action(async (options: { json?: boolean }) => {
+    .action(async (options: { json?: boolean; scenario?: ScenarioName }) => {
       try {
+        if (options.scenario !== undefined) {
+          const timeZone = deps.timeZone ?? DEFAULT_TIME_ZONE;
+          const scenario = await simulateScenario({ paths: resolvePaths(deps.env), clock }, options.scenario);
+          if (options.json === true) io.out(JSON.stringify(scenario, null, JSON_INDENT));
+          else for (const line of formatScenario(scenario, timeZone)) io.out(line);
+          return;
+        }
         // No runtime.context(): it builds the swapper and the Keychain, and the simulation touches neither.
         const timeZone = deps.timeZone ?? DEFAULT_TIME_ZONE;
         const simulation = await simulateUnattended({

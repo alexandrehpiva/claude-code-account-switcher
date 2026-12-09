@@ -15,6 +15,7 @@ import { AutoStateStore } from "./auto-state.js";
 import type { CommandRunner } from "./command-runner.js";
 import { labelOf } from "./messages.js";
 import { discoverOpenFolders } from "./open-folders.js";
+import { runScenario, type ScenarioName, type ScenarioRun } from "./scenarios.js";
 import {
   DestinationTier,
   decideUnattended,
@@ -219,5 +220,71 @@ export function formatSimulation(simulation: Simulation, timeZone: string): stri
   lines.push(
     `Age of the measurements: ${simulation.measurements.map((age) => `${accountText(views, age.accountId)} ${ageText(age)}`).join("; ") || "no measurable account"}.`,
   );
+  return lines;
+}
+
+export interface ScenarioSimulation {
+  readonly version: 1;
+  readonly simulated: true;
+  /** false = there is no auto.json; the default parameters applied. */
+  readonly configFound: boolean;
+  readonly run: ScenarioRun;
+}
+
+/** Runs a synthetic scenario with the parameters of `auto.json` (or the defaults). Touches nothing but a read of auto.json. */
+export async function simulateScenario(
+  context: Pick<SimulationContext, "paths" | "clock">,
+  name: ScenarioName,
+): Promise<ScenarioSimulation> {
+  const stored = await new AutoConfigStore(context.paths.autoConfigFile).load();
+  const config = stored ?? defaultAutoConfig();
+  return {
+    version: 1,
+    simulated: true,
+    configFound: stored !== null,
+    run: runScenario(name, config, context.clock.now()),
+  };
+}
+
+const ONE_DECIMAL = 10;
+function round1(value: number): string {
+  return String(Math.round(value * ONE_DECIMAL) / ONE_DECIMAL);
+}
+
+/** Text for the user: the synthetic measurements, the rates, the projection, the decision and the lead time. */
+export function formatScenario(simulation: ScenarioSimulation, timeZone: string): string[] {
+  const { run } = simulation;
+  const { decision, projection } = run;
+  const lines = [
+    "Simulation of a synthetic scenario: fictional accounts; nothing was measured, swapped or written.",
+    simulation.configFound
+      ? "Parameters: the ones from auto.json."
+      : "Parameters: the defaults (there is no auto.json).",
+    `Scenario ${run.scenario}: ${run.title}.`,
+    `Now: ${formatInstant(new Date(run.now), timeZone)}.${run.lastSwapAt === null ? "" : ` Last swap: ${formatInstant(new Date(run.lastSwapAt), timeZone)}.`}`,
+    `Measurements of ${run.activeAccountId}, 5 h window, oldest to newest: ${run.points.map((point) => `${round1(point.fiveHourPercent)}%`).join(", ")}.`,
+  ];
+  if (projection === null) {
+    lines.push("Projection: not enough measurements to compute a rate.");
+  } else {
+    for (const window of projection.windows) {
+      const rates = window.rates;
+      const label = window.window === "five-hour" ? "5 h window" : "week";
+      lines.push(
+        `Rates of the ${label} (points per minute): short ${rates.short === null ? "-" : round1(rates.short)}, long ${rates.long === null ? "-" : round1(rates.long)}, peak ${rates.peak === null ? "-" : round1(rates.peak)}; pessimistic (largest, times the safety factor) ${rates.pessimistic === null ? "-" : round1(rates.pessimistic)}.`,
+        `Projection of the ${label}: ${round1(window.percent)}% now, ${round1(window.projected)}% in ${round1(window.minutes)} min${window.endsAtReset ? " (its reset)" : ""}; ${window.minutesToLimit === null ? "not rising" : `100% in about ${round1(window.minutesToLimit)} min`}.`,
+      );
+    }
+  }
+  lines.push(`Action: ${decision.action}. Reason: ${decision.reason}.`, decision.message);
+  if (decision.plan !== null) lines.push(...planLines(decision.plan, timeZone));
+  const lead = decision.plan?.minutesToLimit ?? null;
+  if (decision.action === "swap" && decision.to !== null) {
+    lines.push(
+      lead === null
+        ? `The swap to ${decision.to} happens on this check.`
+        : `The swap to ${decision.to} happens on this check, about ${round1(lead)} min before the account would reach 100% at the pessimistic rate.`,
+    );
+  }
   return lines;
 }

@@ -237,6 +237,12 @@ export function expiresNotAfter(candidate: Date | null, active: Date | null): bo
   return candidate.getTime() <= active.getTime();
 }
 
+/** Percentage for a sentence: rounded, except just under 100 where one decimal keeps 99.6% from reading as 100%. */
+export function percentLabel(percent: number): string {
+  const justUnderFull = percent >= FULL_PERCENT - 1 && percent < FULL_PERCENT;
+  return String(justUnderFull ? Math.round(percent * 10) / 10 : Math.round(percent));
+}
+
 /** Duration in English: "less than 1 min", "18 min", "6 h", "5 days". */
 export function describeDuration(ms: number): string {
   const minutes = Math.floor(ms / MS_PER_MINUTE);
