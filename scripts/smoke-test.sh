@@ -40,6 +40,8 @@ cleanup() {
   # Stop any background helper (the slot writer, runs that are still going).
   # shellcheck disable=SC2046
   kill $(jobs -p) 2>/dev/null || true
+  # The router runs through a function call, so its job is a subshell: stop the node process itself.
+  [[ -n "${ROUTER_NODE_PID:-}" ]] && kill "$ROUTER_NODE_PID" 2>/dev/null || true
   if [[ "${SMOKE_KEEP:-0}" == "1" || $status -ne 0 || $FAIL -ne 0 ]]; then
     echo "Temp folder kept: $TMP"
   else
@@ -389,6 +391,8 @@ cca_env CCA_ROUTER_UPSTREAM_URL="http://127.0.0.1:$FAKE_PORT" "$CCA" router serv
 ROUTER_PID=$!
 for _ in $(seq 1 50); do curl -fs "http://127.0.0.1:$ROUTER_PORT/_cca/health" >/dev/null 2>&1 && break; sleep 0.1; done
 RBASE="http://127.0.0.1:$ROUTER_PORT"
+ROUTER_NODE_PID="$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).pid)' "$H/.claude-accounts/router-state.json")"
+check "the router node process is running" kill -0 "$ROUTER_NODE_PID"
 
 curl -s "$RBASE/_cca/health" >"$OUT/router-health.json"
 check "the health path answers with the router service name" bash -c "grep -q '\"service\":\"cca-router\"' '$OUT/router-health.json'"
@@ -499,8 +503,11 @@ check "an unreachable upstream gives a clear 502 in Anthropic's error format" ba
 check "router.log records upstream-error" wait_decision upstream-error 1
 
 # Logs: events only, private file, no credential anywhere.
-kill "$ROUTER_PID" 2>/dev/null || true
+kill "$ROUTER_NODE_PID" 2>/dev/null || true
 wait "$ROUTER_PID" 2>/dev/null || true
+for _ in $(seq 1 50); do kill -0 "$ROUTER_NODE_PID" 2>/dev/null || break; sleep 0.1; done
+check "the router stopped on SIGTERM" bash -c "! kill -0 $ROUTER_NODE_PID 2>/dev/null"
+ROUTER_NODE_PID=""
 cp "$RLOG" "$OUT/router.log"
 cp "$H/.claude-accounts/router-state.json" "$OUT/router-state.json"
 check "router.log holds no credential, header value or body" bash -c "! grep -qE 'FICT-ACCESS|Bearer|smoke-beta|hello' '$OUT/router.log' '$OUT/router-state.json'"

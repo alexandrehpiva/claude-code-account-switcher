@@ -233,6 +233,15 @@ A notification is sent (once, through the same notifier as the other notices; a 
 - when an urgent swap commits after `swapSlowNotifySeconds` (default 30) or more: the usual "swapped" message gets one more sentence with the time and the number of attempts;
 - when an urgent swap reaches its deadline without committing: a message that names the accounts, says the account may be at its limit, and gives the manual command. It is sent once per pair of accounts, not on every run; a later run that commits clears the record.
 
+## 10. The local router
+
+The optional local router (`cca router`, see the README) is not part of the decision. It forwards Claude Code traffic to Anthropic untouched, and when Anthropic answers `429` because a plan limit was reached it does two things: it passes that response to the client intact, and it records what it found in `router.log`. Two properties matter for swapping:
+
+- **Attribution.** The router remembers which account was active when the request **left**. A `429` that comes back later belongs to that account, even if a swap has since put another account in the default slot. The capacity check then marks only the sending account as blocked and judges the account now in the slot by its measured state. Charging the limit to the wrong account would make a healthy account look exhausted.
+- **Same rule as auto-swap.** "Does any other account have headroom?" is answered by running the unattended decision (`decideUnattended`) over the state on disk, read-only: same thresholds, folder policy, reservations and `auto.json`. The recorded reason is `plan-limit-slack-available`, `plan-limit-no-slack-passthrough` or `plan-limit-undecidable`.
+
+The swap itself is still decided and executed by auto-swap (the scheduled run and the instant run that Claude Code's limit hook starts). The router only passes the `429` through and leaves a decision record that explains what the state looked like at that moment.
+
 ## Parameters
 
 All parameters live in `auto.json` with defaults; `cca auto enable` changes them, and an omitted option keeps the current value.

@@ -35,6 +35,7 @@ It never needs your password or token typed anywhere: every login happens in you
 | Smart swap    | Exit threshold, near-reset ceiling, consumption projection, harvesting of leftover weekly headroom                    |
 | Notifications | Optional messages through the [WhatsApp Agent Assistant](docs/INTEGRATIONS.md), with terminal and log fallback        |
 | Guard         | Checks each new Claude Code version, pauses auto-swap if it broke, can try to fix itself                              |
+| Local router  | Optional loopback forwarder: passes Claude Code traffic to Anthropic untouched and logs plan-limit 429s per account   |
 
 ## Requirements
 
@@ -142,6 +143,7 @@ Commands that touch your real login (`--live`) need an interactive terminal, you
 | `cca auto enable \| disable \| config \| simulate`                                      | Authorizes or stops unattended swaps, shows the settings, previews the next decision.                                |
 | `cca auto install-schedule \| uninstall-schedule`                                       | Adds or removes the launchd job.                                                                                     |
 | `cca guard check \| status \| resume \| heal \| install-schedule \| uninstall-schedule` | Version watcher.                                                                                                     |
+| `cca router install \| status \| start \| stop \| uninstall \| serve`                     | Optional local router for Claude Code (see [Local router](#local-router)).                                           |
 
 Example of a decision without applying it:
 
@@ -232,6 +234,33 @@ cca guard install-schedule           # or uninstall-schedule
 
 The lab checks run from the installed package (the compiled scripts ship in `dist/guard/lab`); the self-heal needs a source checkout of this repository. Details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [skills/claude-accounts/references/self-heal.md](skills/claude-accounts/references/self-heal.md).
 
+## Local router
+
+The router is optional and off by default. It is a small always-on process that listens on `127.0.0.1` only (port `20992` unless you choose another) and sits between Claude Code and Anthropic:
+
+- it forwards every request to `https://api.anthropic.com`, with the client's headers and body untouched (the OAuth credential Claude Code sends passes through without being read, stored or logged), and streams the response back without buffering, so server-sent events arrive as they are produced;
+- for the two message endpoints (`POST /v1/messages` and `/v1/messages/count_tokens`) it also looks at the response headers. When Anthropic answers `429` because the **plan** limit (5 hour or weekly window) is reached, it attributes that limit to the account that **sent** the request, even if a swap moved another account into the default slot while the request was in flight, and records a decision in `router.log`: `plan-limit-slack-available` (another account has headroom), `plan-limit-no-slack-passthrough` (none has) or `plan-limit-undecidable` (`cca` cannot tell). A burst `429` without the plan headers is recorded as `rate-limit-not-plan`;
+- in every case the response reaches Claude Code exactly as Anthropic sent it. The router never changes a status, header or body, and it never swaps accounts: auto-swap still decides that (see [docs/SMART-SWAP.md](docs/SMART-SWAP.md));
+- if Anthropic cannot be reached it answers `502` with a short JSON error in Anthropic's error format.
+
+```sh
+cca router install [--port N]   # starts it under launchd, waits for it, then points new sessions at it
+cca router status [--json]      # up or down, last decision, installed in settings.json, scheduled
+cca router start | stop         # start or stop the launchd job
+cca router uninstall            # restores settings.json and removes the launchd job (the emergency exit)
+```
+
+`install` writes the launchd agent `com.claude-accounts.router` (it restarts the router if it dies and starts it at login), waits until the router answers, and only then adds `ANTHROPIC_BASE_URL=http://127.0.0.1:<port>` and `_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL=1` to the `env` block of `~/.claude/settings.json`, after saving a backup of the file. The second variable makes Claude Code treat the router address as Anthropic itself; without it the client sends a reduced set of headers and body fields ([docs/lab/router/RESULTS.md](docs/lab/router/RESULTS.md)). `uninstall` puts back exactly what was there before (keys you changed after the install are left alone) and unloads the job.
+
+**Safety.** The router accepts connections from the local machine only, refuses any request that carries an `Origin` header or a `Host` other than `127.0.0.1:<port>` or `localhost:<port>`, accepts only relative request paths, and has a fixed destination: nothing in a request can choose where it is forwarded, so it cannot be used as an open proxy. It stores no credential. Its files (`router.log`, `router-state.json`) hold times, routes, reasons and paths only, never headers, bodies or tokens. Details are in [docs/SECURITY-MODEL.md](docs/SECURITY-MODEL.md).
+
+**Limits and risks.**
+
+- Claude Code reads the API address once, when a session starts. Sessions opened **before** the install keep talking to Anthropic directly and ignore the router; sessions that started **after** the install keep pointing at the router even after an uninstall, until they are reopened.
+- While the router is installed it is in the path of every new session. If it is down, new sessions fail to connect. launchd restarts it, and `cca guard status` shows its health (it never pauses swapping). The emergency exit is `cca router uninstall`; if the command itself is not available, delete the two `env` lines from `~/.claude/settings.json` by hand.
+- It adds one local hop per request. It does not change what Anthropic sees: the headers, body and credential are the client's own.
+- If you already set your own `ANTHROPIC_BASE_URL`, `install` tells you; the router forwards to Anthropic, not to your address, and `uninstall` gives yours back.
+
 ## How it works
 
 ```
@@ -242,6 +271,7 @@ The lab checks run from the installed package (the compiled scripts ship in `dis
    +-- swap + keychain                vault, hot swap, journal, restore, undo
    +-- auto + integration             decision rule, unattended run, events
    +-- guard                          version checks, pause, self-heal
+   +-- router                         optional loopback forwarder to Anthropic, plan-limit attribution
 ```
 
 Each account is a credential (a Keychain item) plus an identity (the `oauthAccount` key in `~/.claude.json`). The vault keeps one copy per account in your Keychain. A swap writes both parts of the incoming account to the default login, returns the outgoing account's newest token to the vault, verifies, and records everything in a journal; any failure restores the previous state. The layers and state files are described in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -253,6 +283,7 @@ Each account is a credential (a Keychain item) plus an identity (the `oauthAccou
 - `cca status`, `cca choose`, `cca swap --dry-run`, `cca auto` without `--apply`, `cca auto simulate` and `cca policy check` never write to your Claude Code login or the Keychain. (`cca auto simulate` writes nothing at all.)
 - Importing a credential from another live folder is refused by default: it would leave the same refresh token alive in two places and the first renewal would break the other. `cca vault login` makes an independent login instead.
 - Real swaps need `--live`, an interactive terminal and the confirmation word. The only exception is unattended swapping that you explicitly enabled with `cca auto enable`. A guard pause beats it.
+- The optional local router listens on loopback only, forwards to a fixed Anthropic address, refuses requests with an `Origin` header or a foreign `Host`, and never stores or logs a credential.
 
 The threat model and every invariant are in [docs/SECURITY-MODEL.md](docs/SECURITY-MODEL.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
@@ -265,6 +296,7 @@ Full guide: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md). The most common 
 3. **"The account is not in the vault".** Store it first with `cca vault import <id> --from slot --live` (if it is the logged-in account) or `cca vault login <id> --live`.
 4. **The schedule does not run.** Run `pnpm build` (the job uses `dist/`), then `cca auto install-schedule` again and check `~/.claude-accounts/auto.log`.
 5. **An account shows no usage.** Run `cca status --live`; an account that exists only in the vault needs a measurement folder (Quick start, step 4).
+6. **New Claude Code sessions cannot connect and the router is installed.** Run `cca router status`; start it with `cca router start`, or leave with `cca router uninstall`.
 
 ## For AI agents
 

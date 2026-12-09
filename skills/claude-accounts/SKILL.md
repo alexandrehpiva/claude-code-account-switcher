@@ -5,10 +5,11 @@ description: >-
 Operates, diagnoses and fixes the Claude Code Account Switcher (CLI `cca`): registry of Claude Code accounts,
 usage meter, per-account launcher, hot swap of the default login through a Keychain vault, unattended auto-swap
 on launchd, and the guard that checks each new Claude Code version, pauses swapping when something broke and
-can try to repair itself. Use when the user says "cca", "claude-accounts", "switch Claude Code account",
+can try to repair itself, plus an optional local router (`cca router`) that forwards Claude Code to Anthropic
+untouched and records plan-limit 429s per account. Use when the user says "cca", "claude-accounts", "switch Claude Code account",
 "swap account", "register a Claude Code account", "vault login", "undo the last swap", "auto-swap", "auto swap
 paused", "paused by the guard", "cca guard", "guard heal", "Claude Code updated and broke the swap", "new
-Claude Code version", or when a notification says the guard paused auto-swap. Do not use for the WhatsApp Agent
+Claude Code version", "cca router", "router is down", or when a notification says the guard paused auto-swap. Do not use for the WhatsApp Agent
 Assistant itself or for session usage limits unrelated to account swapping.
 ---
 
@@ -44,6 +45,10 @@ Without it, an agent treats swapping as a stable API. It is not: the Keychain it
 ## The guard in one paragraph
 
 `cca guard check` (no LLM) finds the `claude` binaries (on the `PATH` and in the VS Code extension), compares the version with `~/.claude-accounts/guard.json`, and for a new version checks literal marks in the binary bytes and runs the lab scripts with fictional accounts. If it breaks, it pauses auto-swap, notifies once, and starts **one** self-heal session per version. It is run by launchd (`com.claude-accounts.guard`) when the binary changes, every hour and at login.
+
+## The router in one paragraph
+
+`cca router` is optional. It is a loopback-only process (default port 20992, launchd job `com.claude-accounts.router`) that `cca router install` puts between new Claude Code sessions and Anthropic by writing `ANTHROPIC_BASE_URL` (and `_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL`) into `~/.claude/settings.json`. It forwards to a fixed Anthropic address, passes requests and responses untouched (SSE streamed, credential never read or stored), and for a plan-limit `429` it charges the limit to the account that sent the request and records in `router.log` a reason code saying whether another account had headroom (never an account id or a credential). It never swaps; auto-swap does. Sessions opened before the install keep the old address; if the router is down, new sessions fail to connect, so the emergency exit is `cca router uninstall`. `cca guard status` shows its health and it never pauses swapping. Do not install or uninstall it on the human's real machine to "try it": `install` edits `~/.claude/settings.json` and launchd.
 
 ## Never do
 

@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- Optional local router (`cca router install | status | start | stop | uninstall | serve`): an always-on loopback forwarder to Anthropic that passes requests and streamed responses through untouched, attributes a plan-limit `429` to the account that sent the request and records the decision in `router.log`, with install and uninstall of `ANTHROPIC_BASE_URL` in `settings.json` and a launchd agent. The guard reports its health without ever pausing swapping.
+
 - Smart swap exit plan: a usage projection (short, long and burst rates times a safety factor), an absolute ceiling (97%) and a near-reset rule, so an account leaves before it hits its limit instead of after.
 - Capacity-aware destinations: each candidate gets a runway (minutes until it would fill under the current load, using a window-size ratio from `capacityWeights`, learned burn profiles or the plan label), and a destination that would run out within minutes is passed over. When none lasts, the swap goes to the longest runway and the next check is soon.
 - Adaptive check interval (30 to 300 seconds) driven by how close and how fast the active account is rising, with a limit-triggered early check.

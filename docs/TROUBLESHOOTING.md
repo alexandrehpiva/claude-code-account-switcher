@@ -73,6 +73,22 @@ After the fix: `pnpm build`, `cca guard check --force`, then `cca guard resume`.
 
 Self-heal needs a git checkout of this repository, an account with headroom, and runs once per version. If there is no account with headroom it waits and is tried again after an hour without using the attempt. Its log is `guard-heal/heal-<version>.log` and its work is on the branch `guard/fix-<version>`. `cca guard check --no-heal` turns it off. The lab checks need the compiled scripts in `dist/guard/lab` (`pnpm build` in a checkout); without them the check reports a lab failure.
 
+## The local router
+
+**`cca router status` says DOWN, or new Claude Code sessions fail to connect.** Sessions started after `cca router install` point at `http://127.0.0.1:<port>`, so they need the router running. Run `cca router start` (it schedules the job the first time and waits for it to answer). If you want out right now, run `cca router uninstall`: it restores `~/.claude/settings.json` and removes the launchd job. Sessions that already started keep the old address, so reopen them. If the command is not available, remove `ANTHROPIC_BASE_URL` and `_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL` from the `env` block of `~/.claude/settings.json` by hand (the original values, if any, are in `~/.claude-accounts/router-install-state.json`; a backup of the file is in `~/.claude-accounts/backups/`).
+
+**"Port N is already in use by another program."** Another process holds the router's port. Pick a free one with `cca router install --port <port>`, or find the owner with `lsof -nP -iTCP:<port> -sTCP:LISTEN`.
+
+**`cca router install` says the router did not answer within 10 s.** The launchd job did not start or crashed. Read `~/.claude-accounts/router.launchd.log`, check that `dist/cli/main.js` exists (`pnpm build` from a source checkout) and that the port is free, then run it again. `settings.json` is not touched until the router answers.
+
+**A session still talks to Anthropic directly after the install.** It was opened before the install. Reopen it; the address is read once, when the session starts.
+
+**A session cannot connect after the uninstall.** It started while the router was installed and keeps the old address. Reopen it.
+
+**Requests fail with `502` and "The cca router could not reach Anthropic."** The router is up but has no route to Anthropic (network down, VPN, proxy). `router.log` shows `upstream-error`. It clears when the network does; nothing needs restarting.
+
+**`cca guard status` shows "Local router: PROBLEM".** The router is installed but did not answer its health check. Same fix as the first item. It never pauses swapping.
+
 ## Notifications
 
 | Symptom                                                                       | Cause                                                                                                                          | Fix                                                                                                                                                      |

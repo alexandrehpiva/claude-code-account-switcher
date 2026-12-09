@@ -4,7 +4,7 @@ This document explains what `cca` protects, from whom, how, and what it does not
 
 ## What `cca` is, in security terms
 
-`cca` is a local command line tool running as your macOS user. It has no server, no network listener and no telemetry. It handles OAuth credentials of Claude Code accounts: it copies them between the macOS Keychain items that Claude Code reads and a private vault in the same Keychain. Its power over your accounts is the same as any program you run as yourself; the design goal is that it never makes that power larger, leakier or harder to undo than it must be.
+`cca` is a local command line tool running as your macOS user. It has no telemetry. By default it has no server and no network listener; the only exception is the optional local router (see "The local router" below), which you install explicitly and which listens on the loopback interface only. It handles OAuth credentials of Claude Code accounts: it copies them between the macOS Keychain items that Claude Code reads and a private vault in the same Keychain. Its power over your accounts is the same as any program you run as yourself; the design goal is that it never makes that power larger, leakier or harder to undo than it must be.
 
 ## Assets
 
@@ -55,7 +55,7 @@ It does:
 
 It does not:
 
-- open network connections of its own; there is no server or telemetry. The only traffic is that of the programs it starts (`claude`, `wa`);
+- open network connections of its own, except the optional router, which forwards Claude Code's own requests to Anthropic and nothing else; there is no telemetry. Without the router, the only traffic is that of the programs it starts (`claude`, `wa`);
 - read or write any Keychain item other than the vault, its backups, the default login and, for a measurement or a login, the item of a folder it was told to use;
 - ask for, print or store a password or a token; logins happen in your browser, run by you;
 - read your messages or code; it only looks at the working folders of running `claude` sessions to apply the folder policy;
@@ -63,6 +63,23 @@ It does not:
 - push, publish or modify any repository except in the guard self-heal described below.
 
 **The argv exception.** When the default login item is larger than the `security -i` line limit (about 4 KB), `cca` writes it with `security add-generic-password ... -X <hex>` as arguments, which is exactly what Claude Code does for the same item. For a few milliseconds the value is visible to other processes of the same user in `ps`. Items that belong to `cca` always go through stdin. Credentials too large for even that path (the `-overflow-a/b` format of Claude Code) are refused rather than guessed.
+
+## The local router
+
+`cca router` is the only part of `cca` that listens on a socket. It is optional (off until `cca router install`), and it sits on the path of Claude Code's requests, which carry the OAuth credential. That makes it worth its own threat model.
+
+| Threat                                                                                  | Response                                                                                                                                                                                                                                                                      |
+| --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Another machine or network reaches the router                                           | It binds `127.0.0.1` only and also refuses any connection whose remote address is not loopback.                                                                                                                                                                               |
+| A web page in your browser sends requests to `127.0.0.1` (DNS rebinding, cross-site)    | Any request with an `Origin` header is refused (`403`), and the `Host` header must be exactly `127.0.0.1:<port>` or `localhost:<port>`; a rebinding host name fails that check. Claude Code itself sends neither an `Origin` nor a foreign `Host`.                              |
+| The router is used as an open proxy, or its destination is redirected                   | The upstream is a constant (`https://api.anthropic.com`). Nothing in a request (path, query, header, absolute-form target) chooses the destination: only relative paths are accepted (an absolute target gets `400`), and the `Host` header sent upstream is always Anthropic's. |
+| The credential Claude Code sends is stored, logged or altered                           | Headers and bodies are piped through without being parsed or kept. `router.log` and `router-state.json` hold times, a route, a reason code, a path and a status, never a header value or a body; the tests plant fictional tokens and bodies and scan both files for them.     |
+| A response is changed or held back                                                      | Responses are piped with their own headers (content encoding included) and are not buffered, so streaming works. The router never rewrites a status, header or body, including the plan-limit `429`.                                                                          |
+| A test hook redirects real credentials to another host                                  | `CCA_ROUTER_UPSTREAM_URL`, used by tests and lab runs, is accepted only as an `http` address on a loopback host; any other value stops `cca router serve` before it listens. The launchd agent is never given this variable.                                                    |
+| The router breaks Claude Code when it is down                                           | New sessions cannot connect while it is down. launchd restarts it (`KeepAlive`), `cca guard status` reports its health without pausing swapping, and `cca router uninstall` restores `settings.json` and removes the agent.                                                    |
+| `router install` or `uninstall` damages `settings.json`                                 | One lock, a backup of the file, an install-state file that records what was there before, atomic writes that keep the file mode, and a restore that only touches keys that are still the ones `cca` wrote. An invalid `settings.json` or state file stops the command without a write. |
+
+What the router does not do: it does not read, store or send the credential anywhere other than to Anthropic as part of the client's own request; it does not decide or perform a swap; it does not retry, rewrite or block requests.
 
 ## Fault handling, restore and undo
 
