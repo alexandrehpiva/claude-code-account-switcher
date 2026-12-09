@@ -147,3 +147,43 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Lint the commit messages of the pull request
         run: pnpm exec commitlint --from "${{ github.event.pull_request.base.sha }}" --to "${{ github.event.pull_request.head.sha }}" --verbose
+
+  # With squash merging the pull request title and body become the commit message, so they get the same lint as
+  # commits, including the ban on tool signatures and Co-Authored-By trailers. The title and body reach the shell
+  # through environment variables, never through inline expansion. No secrets are used, so this is safe for forks.
+  pr-message:
+    name: pr-message
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Lint the pull request title and body as a commit message
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          set -euo pipefail
+          printf '%s\n\n%s\n' "$PR_TITLE" "$PR_BODY" | pnpm exec commitlint --config .github/commitlint.pr.config.js --verbose
+
+  # Optional signal: builds, packs and installs the package in a temporary folder and exercises the installed CLI in
+  # isolation (see `pnpm smoke`). Not a required check.
+  smoke:
+    name: smoke (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm smoke

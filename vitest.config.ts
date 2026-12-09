@@ -13,9 +13,9 @@ export default defineConfig({
       // Exclusions, each with a reason:
       // - src/cli/main.ts: thin commander entry glue; its commands are covered through the command modules.
       exclude: ["src/cli/main.ts", "src/**/*.d.ts"],
-      // Floors a few points under the measured values (88.5 lines, 87.5 statements, 89.4 functions,
-      // 78.2 branches); raise them as tests grow.
-      thresholds: { lines: 85, statements: 84, functions: 86, branches: 75 },
+      // Floors about two points under the measured values (95.6 lines, 94.8 statements, 94.7 functions,
+      // 87.6 branches); raise them as tests grow.
+      thresholds: { lines: 93, statements: 92, functions: 92, branches: 85 },
     },
   },
 });

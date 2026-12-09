@@ -23,7 +23,7 @@ pnpm install
 
 ## Commits
 
-Commits and pull request titles follow [Conventional Commits](https://www.conventionalcommits.org): `feat(swap): ...`, `fix(meter): ...`, `docs: ...`, `test: ...`, `chore: ...`, `ci: ...`. Titles are at most 100 characters; the body explains why the change is needed. The `commit-msg` hook runs commitlint, and CI checks every commit of a pull request.
+Commits and pull request titles follow [Conventional Commits](https://www.conventionalcommits.org): `feat(swap): ...`, `fix(meter): ...`, `docs: ...`, `test: ...`, `chore: ...`, `ci: ...`. Titles are at most 100 characters; the body explains why the change is needed. The `commit-msg` hook runs commitlint, and CI checks every commit of a pull request. Because pull requests are squash-merged, the title and body become the commit message, so the `pr-message` CI job lints them with the same rules (no tool signature, no `Co-Authored-By` trailer).
 
 ## Checks
 
@@ -57,7 +57,7 @@ Every behaviour change needs tests. Follow the style of the existing suite (Give
 ## Review process
 
 1. Open the pull request against `develop` and fill in the template.
-2. CI runs lint, type check, tests with coverage, build, secret scan, dependency audit and commit lint. Pull requests from first-time contributors need a maintainer to approve the workflow run.
+2. CI runs lint, type check, tests with coverage, build, secret scan, dependency audit, commit lint and a lint of the pull request title and body (`pr-message`). Two jobs are informational and not required: tests on Linux and `pnpm smoke` on macOS. Pull requests from first-time contributors need a maintainer to approve the workflow run.
 3. A maintainer reviews; address comments with new commits and resolve the conversations.
 4. After approval and green checks, a maintainer squash-merges.
 

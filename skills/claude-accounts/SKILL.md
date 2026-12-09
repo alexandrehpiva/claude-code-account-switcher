@@ -14,7 +14,7 @@ Assistant itself or for session usage limits unrelated to account swapping.
 
 # claude-accounts (`cca`)
 
-A local macOS tool that keeps several Claude Code accounts, measures the usage of each, opens `claude` in the right account and swaps the account behind the **default login** (the one any `claude` started without special settings uses) without logging in again. Unattended swapping runs on launchd (`com.claude-accounts.auto`, every 300 seconds by default) and, optionally, from a Claude Code `StopFailure` hook. Everything depends on **internal, undocumented** details of Claude Code, which updates often; the **guard** exists to notice that and repair itself.
+A local macOS tool that keeps several Claude Code accounts, measures the usage of each, opens `claude` in the right account and swaps the account behind the **default login** (the one any `claude` started without special settings uses) without logging in again. Unattended swapping runs on launchd (`com.claude-accounts.auto`, every 60 seconds by default) and, optionally, from a Claude Code `StopFailure` hook. Everything depends on **internal, undocumented** details of Claude Code, which updates often; the **guard** exists to notice that and repair itself.
 
 Use `cca` from the `PATH`. Commands that need the source tree (`pnpm check`, `pnpm build`, the lab scripts) run inside the folder where the repository was cloned.
 

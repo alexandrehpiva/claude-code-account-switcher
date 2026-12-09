@@ -5,11 +5,11 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
-    name: release
+  build:
+    name: build
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -32,9 +32,29 @@ jobs:
           fi
       - name: Pack
         run: npm pack
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package
+          path: ./*.tgz
+          if-no-files-found: error
+
+  # Write access is limited to this job, which runs no install or build code: it only publishes the tarball
+  # produced by the read-only build job.
+  publish:
+    name: publish
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: package
       - name: Create the GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           gh release create "${GITHUB_REF_NAME}" ./*.tgz \

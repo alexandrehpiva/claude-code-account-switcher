@@ -51,7 +51,7 @@ There is nothing to configure in the switcher for notifications. To enable them:
 2. Link WhatsApp (`wa login`) and check that `wa status` reports `connected`. Use a version whose `wa notify --help` lists `--source`.
 3. Run `cca auto install-schedule` and `cca guard install-schedule` again after installing `wa`, so the scheduled jobs get a `PATH` that includes it. (The jobs use the `PATH` they were installed with.) A missing `wa` is not a warning.
 
-`cca auto config` shows the channel in use: `Notification: WhatsApp Agent Assistant (auto-detected), fallback terminal/log`.
+`cca auto config` shows the channel in use: `Notification: WhatsApp Agent Assistant when it is installed, fallback terminal/log`.
 
 To stop WhatsApp notifications, uninstall `wa` or log it out; the messages then appear in the terminal and the log.
 
