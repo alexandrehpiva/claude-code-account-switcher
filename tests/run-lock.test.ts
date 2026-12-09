@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { RunLock, type RunLockInfo, WaitResult } from "../src/auto/run-lock.js";
-import { removeStaleLock } from "../src/swap/lock.js";
+import { SwapRefusedError } from "../src/swap/errors.js";
+import { claimLockFile, publishLockFile, SwapLock } from "../src/swap/lock.js";
 import { MutableClock } from "./swap-helpers.js";
 
 const NOW = new Date("2026-12-09T12:00:00.000Z");
@@ -25,6 +26,12 @@ async function fixture(aliveFor: (pid: number) => boolean = () => true) {
   const clock = new MutableClock(NOW);
   const lock = new RunLock({ file, clock, staleMs: STALE_MS, isAlive: aliveFor });
   return { root, file, clock, lock };
+}
+
+/** Makes a file look old, as a lock left behind by a process that died long ago. */
+async function ageFile(file: string): Promise<void> {
+  const old = new Date(Date.now() - 60_000);
+  await utimes(file, old, old);
 }
 
 async function plant(file: string, info: Partial<RunLockInfo>): Promise<void> {
@@ -96,6 +103,7 @@ describe("run lock: acquisition", () => {
     const { file, lock } = await fixture();
     await mkdir(join(file, ".."), { recursive: true });
     await writeFile(file, "{not json");
+    await ageFile(file);
     // When
     const handle = await lock.tryAcquire("scheduled");
     // Then
@@ -103,11 +111,25 @@ describe("run lock: acquisition", () => {
     expect(await lock.holder()).toMatchObject({ pid: process.pid });
   });
 
+  it("given a fresh empty lock file, when another process tries, then it is busy and the file is untouched", async () => {
+    // Given a file a writer has just created and not filled yet
+    const { file, lock } = await fixture();
+    await mkdir(join(file, ".."), { recursive: true });
+    await writeFile(file, "");
+    // When
+    const handle = await lock.tryAcquire("scheduled");
+    // Then
+    expect(handle).toBeNull();
+    expect(await readFile(file, "utf8")).toBe("");
+    expect(await lock.holder()).toMatchObject({ holder: "unknown" });
+  });
+
   it("given a lock file with an unexpected shape, when read, then it counts as stale", async () => {
     // Given
     const { file, lock } = await fixture();
     await mkdir(join(file, ".."), { recursive: true });
     await writeFile(file, JSON.stringify({ hello: "world" }));
+    await ageFile(file);
     // When / Then
     expect(await lock.holder()).toBeNull();
   });
@@ -125,40 +147,60 @@ describe("run lock: acquisition", () => {
   });
 });
 
-describe("stale takeover (shared by the run lock and the swap lock)", () => {
-  it("given a lock whose token is not the stale one judged, when removing, then it is put back and the takeover is given up", async () => {
-    // Given a live lock that replaced the stale one between the judgement and the removal
+describe("claiming a lock file (shared by the run lock and the swap lock)", () => {
+  const live = async () => "live" as const;
+  const stale = async () => "stale" as const;
+
+  it("given a lock judged live, when claiming, then it is busy and the file is untouched", async () => {
+    // Given
     const { file } = await fixture();
     await plant(file, { token: "fresh-token" });
     // When
-    const removed = await removeStaleLock(file, "stale-token");
+    const claim = await claimLockFile(file, "{}", live);
     // Then
-    expect(removed).toBe(false);
+    expect(claim).toBe("busy");
     expect((JSON.parse(await readFile(file, "utf8")) as RunLockInfo).token).toBe("fresh-token");
     expect(await readdir(join(file, ".."))).toEqual(["auto-run.lock"]);
   });
 
-  it("given the file already gone, when removing, then it reports free to create", async () => {
+  it("given no file, when claiming, then it is claimed without asking for a verdict", async () => {
     // Given
     const { file } = await fixture();
     await mkdir(join(file, ".."), { recursive: true });
-    // When / Then
-    expect(await removeStaleLock(file, "stale-token")).toBe(true);
+    // When
+    const claim = await claimLockFile(file, '{"a":1}', async () => {
+      throw new Error("no verdict needed");
+    });
+    // Then
+    expect(claim).toBe("claimed");
+    expect(await readFile(file, "utf8")).toBe('{"a":1}');
   });
 
-  it("given another process holding the takeover gate, when removing, then it gives up without touching the file", async () => {
+  it("given a lock judged stale, when claiming, then it is replaced and reported as a takeover, leaving no temporary files", async () => {
+    // Given
+    const { file } = await fixture();
+    await plant(file, { token: "stale-token" });
+    // When
+    const claim = await claimLockFile(file, '{"new":true}', stale);
+    // Then
+    expect(claim).toBe("took-over");
+    expect(await readFile(file, "utf8")).toBe('{"new":true}');
+    expect(await readdir(join(file, ".."))).toEqual(["auto-run.lock"]);
+  });
+
+  it("given another process holding the takeover gate, when claiming, then it gives up without touching the file", async () => {
     // Given
     const { file } = await fixture();
     await plant(file, { token: "stale-token" });
     await mkdir(`${file}.takeover`);
     // When
-    const removed = await removeStaleLock(file, "stale-token");
+    const claim = await claimLockFile(file, "{}", stale, 0);
     // Then
-    expect(removed).toBe(false);
+    expect(claim).toBe("busy");
     expect((JSON.parse(await readFile(file, "utf8")) as RunLockInfo).token).toBe("stale-token");
   });
 
-  it("given a takeover gate abandoned long ago, when removing, then the gate is cleared and the takeover proceeds", async () => {
+  it("given a takeover gate abandoned long ago, when claiming, then the gate is cleared and the takeover proceeds", async () => {
     // Given
     const { file } = await fixture();
     await plant(file, { token: "stale-token" });
@@ -166,11 +208,56 @@ describe("stale takeover (shared by the run lock and the swap lock)", () => {
     const old = new Date(Date.now() - 60_000);
     await utimes(`${file}.takeover`, old, old);
     // When
-    const removed = await removeStaleLock(file, "stale-token");
+    const claim = await claimLockFile(file, '{"new":true}', stale, 0);
     // Then
-    expect(removed).toBe(true);
-    await expect(readFile(file, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
-    expect(await readdir(join(file, ".."))).toEqual([]);
+    expect(claim).toBe("took-over");
+    expect(await readdir(join(file, ".."))).toEqual(["auto-run.lock"]);
+  });
+
+  it("given a gate held briefly by another process, when claiming, then it waits for the gate instead of giving up", async () => {
+    // Given
+    const { file } = await fixture();
+    await mkdir(join(file, ".."), { recursive: true });
+    await mkdir(`${file}.takeover`);
+    setTimeout(() => void rm(`${file}.takeover`, { recursive: true }), 40);
+    // When
+    const claim = await claimLockFile(file, "{}", live, 1000);
+    // Then
+    expect(claim).toBe("claimed");
+  });
+
+  it("given a lock that already exists, when publishing, then it is not overwritten", async () => {
+    // Given
+    const { file } = await fixture();
+    await plant(file, { token: "first" });
+    // When
+    const created = await publishLockFile(file, "{}");
+    // Then
+    expect(created).toBe(false);
+    expect((JSON.parse(await readFile(file, "utf8")) as RunLockInfo).token).toBe("first");
+  });
+
+  it("given a lock file that was empty a moment ago, when it is read while locks are being published, then it is never seen empty or partial", async () => {
+    // Given many publishers and a reader that polls the file as fast as it can
+    const { file } = await fixture();
+    await mkdir(join(file, ".."), { recursive: true });
+    let publishing = true;
+    const seen: string[] = [];
+    const reader = (async () => {
+      while (publishing) {
+        const text = await readFile(file, "utf8").catch(() => null);
+        if (text !== null) seen.push(text);
+      }
+    })();
+    // When
+    for (let round = 0; round < 60; round += 1) {
+      await claimLockFile(file, JSON.stringify({ round, padding: "x".repeat(2000) }), stale);
+      await rm(file, { force: true });
+    }
+    publishing = false;
+    await reader;
+    // Then every read was a complete JSON document
+    expect(seen.every((text) => JSON.parse(text).padding.length === 2000)).toBe(true);
   });
 });
 
@@ -244,5 +331,99 @@ describe("run lock: concurrency", () => {
     expect(winners).toHaveLength(1);
     const onDisk = JSON.parse(await readFile(file, "utf8")) as RunLockInfo;
     expect(onDisk.holder).toBe(`caller-${winners[0]}`);
+  });
+});
+
+describe("mutual exclusion under contention", () => {
+  /** Many acquirers race; the critical section counts how many are inside at once. */
+  async function race(
+    acquire: () => Promise<{ release(): Promise<void> } | null>,
+    contenders: number,
+  ): Promise<{ maxInside: number; entered: number }> {
+    let inside = 0;
+    let maxInside = 0;
+    let entered = 0;
+    await Promise.all(
+      Array.from({ length: contenders }, async () => {
+        for (let attempt = 0; attempt < 400; attempt += 1) {
+          const handle = await acquire();
+          if (handle === null) {
+            await new Promise((resolve) => setTimeout(resolve, 1));
+            continue;
+          }
+          inside += 1;
+          maxInside = Math.max(maxInside, inside);
+          entered += 1;
+          await new Promise((resolve) => setTimeout(resolve, Math.random() * 3));
+          inside -= 1;
+          await handle.release();
+          return;
+        }
+      }),
+    );
+    return { maxInside, entered };
+  }
+
+  it("given 40 concurrent run-lock acquirers on a free lock, when they all work, then there is never more than one holder and all get in", async () => {
+    // Given
+    const { lock } = await fixture();
+    // When
+    const result = await race(() => lock.tryAcquire("stress"), 40);
+    // Then
+    expect(result).toEqual({ maxInside: 1, entered: 40 });
+  });
+
+  it("given 40 concurrent run-lock acquirers on a stale lock, when they all race to take it over, then there is never more than one holder", async () => {
+    // Given a lock whose process is dead
+    const { file, lock } = await fixture((pid) => pid !== 4242);
+    await plant(file, {});
+    // When
+    const result = await race(() => lock.tryAcquire("stress"), 40);
+    // Then
+    expect(result).toEqual({ maxInside: 1, entered: 40 });
+  });
+
+  it("given 40 concurrent swap-lock acquirers, when they all work, then there is never more than one holder", async () => {
+    // Given
+    const { file, clock } = await fixture();
+    const swapLock = new SwapLock(`${file}.swap`, clock, STALE_MS);
+    // When
+    const result = await race(
+      () =>
+        swapLock.acquire().catch((error: unknown) => {
+          if (error instanceof SwapRefusedError) return null;
+          throw error;
+        }),
+      40,
+    );
+    // Then
+    expect(result).toEqual({ maxInside: 1, entered: 40 });
+  });
+
+  it("given contenders racing on an expired swap lock, when they take it over, then exactly one holder is inside at a time", async () => {
+    // Given an expired lock of a live pid (the age makes it stale)
+    const { file, clock } = await fixture();
+    const swapFile = `${file}.swap`;
+    await mkdir(join(file, ".."), { recursive: true });
+    await writeFile(
+      swapFile,
+      JSON.stringify({
+        pid: process.pid,
+        token: "old",
+        acquiredAt: new Date(NOW.getTime() - 10 * STALE_MS).toISOString(),
+      }),
+    );
+    const swapLock = new SwapLock(swapFile, clock, STALE_MS);
+    // When
+    const result = await race(
+      () =>
+        swapLock.acquire().catch((error: unknown) => {
+          if (error instanceof SwapRefusedError) return null;
+          throw error;
+        }),
+      40,
+    );
+    // Then
+    expect(result).toEqual({ maxInside: 1, entered: 40 });
   });
 });

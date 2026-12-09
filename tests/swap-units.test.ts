@@ -1,4 +1,4 @@
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -14,8 +14,9 @@ import {
   encodeBackupEnvelope,
   encodeVaultEnvelope,
   looksLikeClaudeCredential,
+  refreshTokenOf,
 } from "../src/swap/envelope.js";
-import { SwapRefusedError } from "../src/swap/errors.js";
+import { SwapRefusalCode, SwapRefusedError } from "../src/swap/errors.js";
 import { accountHashOf, folderCredentialService, tryAccountHash } from "../src/swap/identity.js";
 import { JournalStore } from "../src/swap/journal.js";
 import { SwapLock, systemProcessAlive } from "../src/swap/lock.js";
@@ -331,11 +332,26 @@ describe("swap: state, journal and lock", () => {
       expect(handle.tookOverStale).toBe(true);
     });
 
-    it("given an unreadable lock file, when acquiring, then it counts as stale", async () => {
+    it("given a fresh unreadable lock file, when acquiring, then it is busy: its writer may still be at work", async () => {
+      // Given
+      const lab = await newLab();
+      const file = join(lab.root, "swap.lock");
+      await writeFile(file, "", "utf8");
+
+      // When / Then
+      await expect(new SwapLock(file, new MutableClock(new Date()), 60_000).acquire()).rejects.toMatchObject({
+        code: SwapRefusalCode.LockBusy,
+      });
+      expect(await readFile(file, "utf8")).toBe("");
+    });
+
+    it("given an unreadable lock file older than the grace period, when acquiring, then it counts as stale", async () => {
       // Given
       const lab = await newLab();
       const file = join(lab.root, "swap.lock");
       await writeFile(file, "garbage", "utf8");
+      const old = new Date(Date.now() - 60_000);
+      await utimes(file, old, old);
 
       // When
       const handle = await new SwapLock(file, new MutableClock(new Date()), 60_000).acquire();
@@ -513,5 +529,14 @@ describe("swap: vault edge cases", () => {
     expect(result.source).toBe("login");
     const state = await vault.loadState();
     expect(state.accounts.a).toMatchObject({ state: "active", vaultObsolete: true, label: "Renamed" });
+  });
+});
+
+describe("refreshTokenOf", () => {
+  it("given a credential, when reading its refresh token, then it is returned; for other shapes it is undefined", () => {
+    expect(refreshTokenOf(JSON.stringify({ claudeAiOauth: { refreshToken: "r1" } }))).toBe("r1");
+    expect(refreshTokenOf(JSON.stringify({ claudeAiOauth: {} }))).toBeUndefined();
+    expect(refreshTokenOf(JSON.stringify({ other: 1 }))).toBeUndefined();
+    expect(refreshTokenOf("not json")).toBeUndefined();
   });
 });

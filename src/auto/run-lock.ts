@@ -1,8 +1,16 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { ClockPort } from "../core/types.js";
-import { type ProcessAliveCheck, removeStaleLock, systemProcessAlive } from "../swap/lock.js";
+import {
+  claimLockFile,
+  isFreshFile,
+  type LockVerdict,
+  type ProcessAliveCheck,
+  releaseLockFile,
+  systemProcessAlive,
+  UNREADABLE_LOCK_GRACE_MS,
+} from "../swap/lock.js";
 
 export type Sleep = (ms: number) => Promise<void>;
 
@@ -35,6 +43,8 @@ export interface RunLockOptions {
   /** A lock older than this is expired even if its pid is alive (a stuck holder must not block forever). */
   readonly staleMs: number;
   readonly isAlive?: ProcessAliveCheck;
+  /** An unreadable lock file is stale only when older than this (ms). Defaults to `UNREADABLE_LOCK_GRACE_MS`. */
+  readonly unreadableGraceMs?: number;
 }
 
 const realSleep: Sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -44,7 +54,7 @@ const DEFAULT_POLL_MS = 250;
  * Single-flight for the part of a run that delivers a swap, across processes (scheduled ticks, the limit hook).
  * One process holds the file while it tries to deliver the swap; the others do not try themselves: they wait for the
  * holder to finish (`waitForRelease`), look at the state again and only then, if the swap did not happen, take over.
- * Creation is atomic (`wx`); a dead pid or an old `startedAt` makes the lock stale and takeable.
+ * The file is published atomically (temporary file, then `link`), so it never exists empty, and creation and takeover go through one gate; a dead pid or an old `startedAt` makes the lock stale and takeable.
  */
 export class RunLock {
   private readonly isAlive: ProcessAliveCheck;
@@ -63,26 +73,20 @@ export class RunLock {
       startedAt: clock.now().toISOString(),
       holder,
     };
-    let tookOverStale = false;
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      try {
-        await writeFile(file, JSON.stringify(info), { flag: "wx", mode: 0o600 });
-        return { tookOverStale, release: () => this.releaseIf(info.token) };
-      } catch (error) {
-        if ((error as { code?: string }).code !== "EEXIST") throw error;
-      }
-      const stale = await this.staleToken();
-      if (stale === null) return null;
-      if (!(await removeStaleLock(file, stale))) return null;
-      tookOverStale = true;
-    }
-    return null;
+    const claim = await claimLockFile(file, JSON.stringify(info), () => this.judge());
+    if (claim === "busy") return null;
+    return { tookOverStale: claim === "took-over", release: () => this.releaseIf(info.token) };
   }
 
   /** Who holds the lock now; null when it is free or stale. */
   async holder(): Promise<RunLockInfo | null> {
     const info = await this.read();
     if (info === undefined) return null;
+    if (info === "unreadable") {
+      return (await this.unreadableIsFresh())
+        ? { pid: -1, token: "", startedAt: "", holder: "unknown" }
+        : null;
+    }
     return this.isStale(info) ? null : info;
   }
 
@@ -105,7 +109,8 @@ export class RunLock {
     }
   }
 
-  private async read(): Promise<RunLockInfo | undefined> {
+  /** The recorded holder; undefined when there is no file; `unreadable` when it cannot be understood. */
+  private async read(): Promise<RunLockInfo | "unreadable" | undefined> {
     try {
       const parsed = JSON.parse(await readFile(this.options.file, "utf8")) as Partial<RunLockInfo>;
       if (
@@ -120,10 +125,10 @@ export class RunLock {
           holder: parsed.holder ?? "",
         };
       }
-      return { pid: -1, token: "", startedAt: new Date(0).toISOString(), holder: "" }; // unreadable shape: stale
+      return "unreadable";
     } catch (error) {
       if ((error as { code?: string }).code === "ENOENT") return undefined;
-      return { pid: -1, token: "", startedAt: new Date(0).toISOString(), holder: "" }; // half-written or corrupt: stale
+      return "unreadable"; // empty, cut short or corrupt
     }
   }
 
@@ -132,16 +137,27 @@ export class RunLock {
     return info.pid < 1 || !this.isAlive(info.pid) || age > this.options.staleMs;
   }
 
-  /** Token of the lock when it is stale; null when a live holder has it. A missing file counts as free (`""`). */
-  private async staleToken(): Promise<string | null> {
+  /** An unreadable file is stale only once it is older than the grace period (its writer may still be at work). */
+  private async unreadableIsFresh(): Promise<boolean> {
+    return isFreshFile(this.options.file, this.options.unreadableGraceMs ?? UNREADABLE_LOCK_GRACE_MS);
+  }
+
+  /** `stale` when the lock is gone, dead, expired, or unreadable and not fresh; else `live`. */
+  private async judge(): Promise<LockVerdict> {
     const info = await this.read();
-    if (info === undefined) return "";
-    return this.isStale(info) ? info.token : null;
+    if (info === undefined) return "stale";
+    if (info === "unreadable") return (await this.unreadableIsFresh()) ? "live" : "stale";
+    return this.isStale(info) ? "stale" : "live";
   }
 
   private async releaseIf(token: string): Promise<void> {
-    const info = await this.read();
-    if (info === undefined || info.token !== token) return; // taken over by another: do not remove theirs
-    await rm(this.options.file, { force: true });
+    await releaseLockFile(
+      this.options.file,
+      async () => {
+        const info = await this.read();
+        return info === undefined || info === "unreadable" ? undefined : info.token;
+      },
+      token,
+    );
   }
 }

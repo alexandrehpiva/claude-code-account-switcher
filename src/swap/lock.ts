@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { link, mkdir, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { ClockPort } from "../core/types.js";
 import { DEFAULT_LOCK_POLL_MS } from "./constants.js";
@@ -40,49 +40,94 @@ export interface LockWait {
   readonly sleep?: (ms: number) => Promise<void>;
 }
 
-/** A takeover gate older than this was left by a process that died mid-takeover. */
+/** A takeover gate older than this was left by a process that died mid-claim. */
 const TAKEOVER_GATE_STALE_MS = 10_000;
+/** How long a claim waits for another process that is inside the gate (a few milliseconds of work) before giving up. */
+export const LOCK_GATE_WAIT_MS = 300;
+/**
+ * A lock file that cannot be read (empty, cut short, not JSON) is only treated as stale once its modification time is
+ * older than this. Files are published atomically, so a fresh unreadable one is not a normal state, but a reader must
+ * never judge a lock that is being created by someone else as abandoned.
+ */
+export const UNREADABLE_LOCK_GRACE_MS = 5000;
+
+export type LockClaim = "claimed" | "took-over" | "busy";
+/** What the caller concluded from the lock that is in the way. */
+export type LockVerdict = "live" | "stale";
 
 /**
- * Removes a lock file that was judged stale (`staleToken` is the token it carried, `""` for an unreadable one) so that a
- * fresh one can be created. Takeovers are serialised by an atomic gate (`<file>.takeover`, a directory): only the
- * process holding the gate removes anything, so two takers can no longer delete each other's fresh lock. The file
- * is moved aside atomically and its token compared with the judged one; if it is not the stale one (its owner
- * released and a live process created a new lock in between), it is linked back and the takeover is given up.
- * Returns true when the file is gone and the caller may try the atomic create; false when another process
- * is taking over or the lock turned out to be live (the caller treats it as busy).
+ * Publishes a lock file atomically: the content is written to a private temporary file and hard-linked into place.
+ * `link` fails with EEXIST when the lock exists, like `O_EXCL`, but the lock file never exists empty or half
+ * written, so a reader cannot take a lock that is still being created for an abandoned one.
+ * Returns true when this call created the lock.
  */
-export async function removeStaleLock(file: string, staleToken: string): Promise<boolean> {
-  const gate = `${file}.takeover`;
-  if (!(await takeGate(gate))) return false;
+export async function publishLockFile(file: string, content: string): Promise<boolean> {
+  const temporary = `${file}.tmp-${process.pid}-${randomBytes(6).toString("hex")}`;
+  await writeFile(temporary, content, { mode: 0o600 });
   try {
-    const aside = `${file}.stale-${randomBytes(6).toString("hex")}`;
-    try {
-      await rename(file, aside);
-    } catch (error) {
-      if ((error as { code?: string }).code === "ENOENT") return true; // already gone: free to create
-      throw error;
-    }
-    let moved: string | undefined;
-    try {
-      moved = (JSON.parse(await readFile(aside, "utf8")) as { token?: string }).token;
-    } catch {
-      moved = undefined; // unreadable: it was corrupt, stale by definition
-    }
-    if (moved !== undefined && moved !== staleToken) {
-      await link(aside, file).catch(() => undefined); // fails instead of overwriting a lock created meanwhile
-      await rm(aside, { force: true });
-      return false;
-    }
-    await rm(aside, { force: true });
+    await link(temporary, file);
     return true;
+  } catch (error) {
+    if ((error as { code?: string }).code === "EEXIST") return false;
+    throw error;
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
+
+/**
+ * Creates or takes over a lock file. Every creation and every takeover goes through the same atomic gate
+ * (`<file>.takeover`, a directory), so nobody can create a lock while another process is removing a stale one: a
+ * live lock is never deleted by a taker and two holders cannot exist at once. Inside the gate the lock is published
+ * atomically; when one is in the way, `judge` decides whether it is `live` (the claim is `busy`) or `stale` (it is
+ * removed and the lock is published in its place). A claim that cannot enter the gate in `gateWaitMs` is `busy`.
+ */
+export async function claimLockFile(
+  file: string,
+  content: string,
+  judge: () => Promise<LockVerdict>,
+  gateWaitMs: number = LOCK_GATE_WAIT_MS,
+): Promise<LockClaim> {
+  const gate = `${file}.takeover`;
+  if (!(await takeGate(gate, gateWaitMs))) return "busy";
+  try {
+    if (await publishLockFile(file, content)) return "claimed";
+    if ((await judge()) === "live") return "busy";
+    await rm(file, { force: true });
+    return (await publishLockFile(file, content)) ? "took-over" : "busy";
   } finally {
     await rmdir(gate).catch(() => undefined);
   }
 }
 
-async function takeGate(gate: string): Promise<boolean> {
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+/** Removes the lock only if it still carries `token`; under the gate, so it cannot remove a lock taken over meanwhile. */
+export async function releaseLockFile(
+  file: string,
+  tokenOf: () => Promise<string | undefined>,
+  token: string,
+  gateWaitMs: number = LOCK_GATE_WAIT_MS,
+): Promise<void> {
+  const gate = `${file}.takeover`;
+  const gated = await takeGate(gate, gateWaitMs);
+  try {
+    if ((await tokenOf()) === token) await rm(file, { force: true });
+  } finally {
+    if (gated) await rmdir(gate).catch(() => undefined);
+  }
+}
+
+/** True when the file is unreadable and young enough that its writer may still be at work. */
+export async function isFreshFile(file: string, graceMs: number): Promise<boolean> {
+  const modified = await stat(file).then(
+    (info) => info.mtimeMs,
+    () => null,
+  );
+  return modified !== null && Date.now() - modified < graceMs;
+}
+
+async function takeGate(gate: string, waitMs: number): Promise<boolean> {
+  const deadline = Date.now() + waitMs;
+  for (;;) {
     try {
       await mkdir(gate);
       return true;
@@ -93,10 +138,13 @@ async function takeGate(gate: string): Promise<boolean> {
       (info) => info.mtimeMs,
       () => null,
     );
-    if (born !== null && Date.now() - born < TAKEOVER_GATE_STALE_MS) return false;
-    await rmdir(gate).catch(() => undefined); // abandoned gate: clear it and try once more
+    if (born !== null && Date.now() - born >= TAKEOVER_GATE_STALE_MS) {
+      await rmdir(gate).catch(() => undefined); // abandoned gate: clear it and try again
+      continue;
+    }
+    if (Date.now() >= deadline) return false;
+    await new Promise((resolve) => setTimeout(resolve, 5));
   }
-  return false;
 }
 
 const realSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -111,6 +159,7 @@ export class SwapLock {
     private readonly clock: ClockPort,
     private readonly staleMs: number,
     private readonly isAlive: ProcessAliveCheck = systemProcessAlive,
+    private readonly unreadableGraceMs: number = UNREADABLE_LOCK_GRACE_MS,
   ) {}
 
   /** Takes the lock; with `wait.waitMs` it queues (polling) until the holder finishes or the wait runs out. */
@@ -141,57 +190,40 @@ export class SwapLock {
       token: randomBytes(8).toString("hex"),
       acquiredAt: this.clock.now().toISOString(),
     };
-    let tookOverStale = false;
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      try {
-        await writeFile(this.file, JSON.stringify(content), { flag: "wx", mode: 0o600 });
-        return { tookOverStale, release: () => this.releaseIf(content.token) };
-      } catch (error) {
-        if ((error as { code?: string }).code !== "EEXIST") {
-          throw error;
-        }
-      }
-      const stale = await this.staleToken();
-      if (stale === null) {
-        throw new SwapRefusedError(
-          "another swap is in progress; try again when it finishes",
-          SwapRefusalCode.LockBusy,
-        );
-      }
-      if (!(await removeStaleLock(this.file, stale))) {
-        throw new SwapRefusedError(
-          "another swap is in progress; try again when it finishes",
-          SwapRefusalCode.LockBusy,
-        );
-      }
-      tookOverStale = true;
+    const claim = await claimLockFile(this.file, JSON.stringify(content), () => this.judge());
+    if (claim === "busy") {
+      throw new SwapRefusedError(
+        "another swap is in progress; try again when it finishes",
+        SwapRefusalCode.LockBusy,
+      );
     }
-    throw new SwapRefusedError("could not acquire the swap lock; try again", SwapRefusalCode.LockBusy);
+    return { tookOverStale: claim === "took-over", release: () => this.releaseIf(content.token) };
   }
 
-  /** Token of the lock when it is stale (`""` for an unreadable one); null when a live holder has it. */
-  private async staleToken(): Promise<string | null> {
+  /** `stale` when the lock is gone, its process is dead, it expired, or it is unreadable and not fresh; else `live`. */
+  private async judge(): Promise<LockVerdict> {
     let existing: LockContent;
     try {
       existing = JSON.parse(await readFile(this.file, "utf8")) as LockContent;
-    } catch {
-      return ""; // lock unreadable or gone midway: it does not belong to anyone alive
+    } catch (error) {
+      if ((error as { code?: string }).code === "ENOENT") return "stale"; // released meanwhile
+      return (await isFreshFile(this.file, this.unreadableGraceMs)) ? "live" : "stale";
     }
     const ageMs = this.clock.now().getTime() - new Date(existing.acquiredAt).getTime();
-    return !(existing.pid >= 1) || !this.isAlive(existing.pid) || ageMs > this.staleMs
-      ? existing.token
-      : null;
+    return !(existing.pid >= 1) || !this.isAlive(existing.pid) || ageMs > this.staleMs ? "stale" : "live";
   }
 
   private async releaseIf(token: string): Promise<void> {
-    try {
-      const current = JSON.parse(await readFile(this.file, "utf8")) as LockContent;
-      if (current.token !== token) {
-        return; // another swap already took over the expired lock; do not remove theirs
-      }
-    } catch {
-      return;
-    }
-    await rm(this.file, { force: true });
+    await releaseLockFile(
+      this.file,
+      async () => {
+        try {
+          return (JSON.parse(await readFile(this.file, "utf8")) as LockContent).token;
+        } catch {
+          return undefined;
+        }
+      },
+      token,
+    );
   }
 }
