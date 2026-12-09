@@ -34,6 +34,8 @@ export interface CcaPaths {
   readonly autoStateFile: string;
   /** Short per-account measurement history (6 h, ids and percentages only), used to estimate the consumption rate for auto-swap. */
   readonly usageHistoryFile: string;
+  /** Claude Code sessions a hook saw stop on a limit, waiting to be woken (`cca wake`). Ids, folders and times only. */
+  readonly stalledSessionsFile: string;
   /** Output of scheduled runs (launchd stdout/stderr). */
   readonly autoLogFile: string;
   /** launchd user agent that runs auto-swap. */
@@ -78,6 +80,7 @@ export function resolvePaths(env: CcaEnv = process.env as CcaEnv): CcaPaths {
     autoConfigFile: join(home, "auto.json"),
     autoStateFile: join(home, "auto-state.json"),
     usageHistoryFile: join(home, "usage-history.json"),
+    stalledSessionsFile: join(home, "stalled-sessions.json"),
     autoLogFile: join(home, "auto.log"),
     launchAgentFile: join(userHome, "Library", "LaunchAgents", "com.claude-accounts.auto.plist"),
     guardStateFile: join(home, "guard.json"),

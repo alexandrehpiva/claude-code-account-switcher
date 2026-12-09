@@ -433,7 +433,7 @@ export function registerSwapCommands(program: Command, deps: SwapCliDeps = {}): 
       }
       for (const record of records) {
         io.out(
-          `${record.id}  ${record.kind}  ${record.from ?? "-"} -> ${record.to ?? "-"}  ${record.outcome}${record.reason === null ? "" : `  (${record.reason})`}`,
+          `${record.id}  ${record.kind}  ${record.from ?? "-"} -> ${record.to ?? "-"}  ${record.outcome}  [${record.origin ?? "unknown"}]${record.reason === null ? "" : `  (${record.reason})`}`,
         );
       }
     });

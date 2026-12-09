@@ -174,6 +174,14 @@ Even before `nextCheckAt` a run becomes due when the files Claude Code keeps cur
 
 Claude Code can report a limit as soon as a response fails. `scripts/on-limit-hook.sh` runs `cca auto --apply --unattended --limit-hit` in the background from a `StopFailure` hook. `--limit-hit` ignores the adaptive wait (it is not subject to `nextCheckAt`, even combined with `--scheduled`), measures again ignoring the cache, and makes any exit urgent, so it skips the minimum interval between swaps. If the measurement shows the active account blocked, or an exit applies (threshold, ceiling, projection), it swaps to the best alternative with headroom; otherwise it does nothing.
 
+### Waking stopped sessions
+
+A swap changes the login, but the Claude Code sessions that the limit stopped stay stopped. The same hook therefore calls `cca wake record` with the event JSON on stdin (not debounced: each failing session is a different session; it runs in the background and the hook exits 0 whatever happens). Only `session_id`, `cwd`, `transcript_path` and a short error kind are read, each one optional; without a session id nothing is written. The entry (`stalled-sessions.json`, mode 0600) also holds the pid of the `claude` process (found by walking up from the hook's parent), the account active at that moment and the time, and nothing from the conversation.
+
+An auto run calls the wake code once after every committed swap, and when the decision is `active-within-limit` while eligible sessions exist (the active account is back within its limit and some session stopped on an earlier account). It is the same code as `cca wake run`: a session is eligible when it was not woken yet and its recorded account differs from the active one (`--force` drops the second condition). One wake run at a time (`wake-run.lock`, the same `RunLock` as the swap delivery), at most `wake.maxSessions` sessions per run, each session woken once. A failed wake is a `wake.run` event with `action: "failed"` and never undoes the swap.
+
+`wake.mode` in `auto.json`: `notify` sends one message listing the sessions (folder name and age) and asking for "continue"; `resume` also starts `claude --resume <id> -p "<wake.prompt>"` for sessions whose process is gone; `off` does nothing. A session that is still open, or whose pid is unknown, is only notified: resuming it from a second process would corrupt the conversation, and `cca` has no way to type into the terminal that owns it. Known limit: a session that stopped on the account that is still active (the account itself reset, no swap) is not picked by the automatic wake, because nothing says its stop was caused by the limit; `cca wake run --force` takes it.
+
 ## 7. Explanation
 
 Every decision comes with a sentence stating the reason and the numbers (written to `auto.log` and to the `message` of the event), the exit plan (`plan`, with the ceiling, the projected percentage, the rate and the minutes to the limit) and the destination ranking (`ranking`) with each candidate's headroom and expiry. `cca auto simulate` shows this for the current state without swapping, measuring or writing anything. It reads the last stored measurements, with their age, and prints the action and reason, the exit plan, the destination ranking and the excluded accounts with the reason. Use `--json` for a stable machine readable form.
@@ -243,6 +251,8 @@ Scheduled runs, the limit hook and manual `cca auto --apply` can all notice the 
 - `scripts/on-limit-hook.sh` skips launching a new process when one was launched in the last 3 seconds (`CCA_HOOK_DEBOUNCE_SECONDS`); this only saves processes, the lock is what guarantees one swap at a time.
 
 ### Events and notification
+
+Every `auto.decision`, `auto.swap` and `auto.notify` event, every swap journal and every line of `auto.log` has an `origin` (`scheduled`, `limit-hook`, `manual-auto`, `manual-swap` or `external`), so it can be shown afterwards who triggered a swap. `cca swap-log` prints it. A switch that `cca` did not perform (a `/login`, the VS Code extension) is detected when the next run syncs with the slot and becomes an `auto.swap` event with `action: "detected"` and `origin: "external"`; it has no journal.
 
 Each attempt is an `auto.swap` event whose `reason` is a stable code: `swap-committed`, `swap-refused-recent-write`, `swap-refused-lock-busy`, `swap-rolled-back-overwritten`, `swap-rolled-back`, `swap-restore-failed`, `swap-refused`, `swap-noop`, `swap-deadline`, and for the run lock `run-lock-wait`, `run-lock-busy`, `run-lock-superseded`. To avoid flooding, an attempt gets an event and a log line only if it is one of the first three, every tenth after that, or the last; a storm of 60 attempts writes about 10 events.
 

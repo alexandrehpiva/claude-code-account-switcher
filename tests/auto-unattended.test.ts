@@ -53,7 +53,12 @@ describe("unattended auto-swap: decision rule", () => {
     ]);
     expect(JSON.stringify(wa.map((call) => call.args))).not.toContain("Swapped");
     const events = await readEvents(lab);
-    expect(events.map((event) => event.type)).toEqual(["auto.decision", "auto.swap", "auto.notify"]);
+    expect(events.map((event) => event.type)).toEqual([
+      "auto.decision",
+      "auto.swap",
+      "auto.notify",
+      "wake.run",
+    ]);
     expect(events[2]).toMatchObject({ action: "sent", channel: "whatsapp" });
   });
 
