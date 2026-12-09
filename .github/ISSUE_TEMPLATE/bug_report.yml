@@ -1,0 +1,36 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not paste tokens, credentials or the contents of Keychain items. If you found a security problem, use the private vulnerability reporting instead of this form.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you ran, what you expected and what you got.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Commands in order, with output (remove anything sensitive).
+    validations:
+      required: true
+  - type: input
+    id: cca-version
+    attributes:
+      label: cca version
+      description: Output of `cca --version`.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: macOS version, Node.js version, Claude Code version.
+    validations:
+      required: true
