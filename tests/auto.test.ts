@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { Command } from "commander";
 import { afterEach, describe, expect, it } from "vitest";
 import { type AutoCliDeps, registerAutoCommands } from "../src/cli/auto-commands.js";
+import { CONFIRMATION_WORD } from "../src/cli/swap-commands.js";
 import type { AccountRecord, KeychainPort, Reservation, UsageSample } from "../src/core/types.js";
 import {
   AutoAction,
@@ -483,7 +484,7 @@ describe("cca auto in the CLI (lab)", () => {
       isInteractive: () => true,
       ask: async (question) => {
         asked.push(question);
-        return "confirmo";
+        return CONFIRMATION_WORD;
       },
     };
     // When
