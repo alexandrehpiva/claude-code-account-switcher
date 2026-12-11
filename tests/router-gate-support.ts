@@ -79,7 +79,7 @@ class FakeCredentials implements CredentialBook {
 export interface Rig {
   readonly router: RouterServer;
   readonly port: number;
-  readonly anthropic: FakeHttpService;
+  anthropic: FakeHttpService;
   readonly capacity: FakeCapacity;
   readonly swap: FakeSwap;
   readonly alerts: CountingAlerter;

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { InterceptorEventKind } from "../src/router/interceptor.js";
 import { makeSandbox, type Sandbox } from "./registry-support.js";
 import { GATE_SECRETS, makeRig, NEW, OLD, type Rig, TOKEN_OLD } from "./router-gate-support.js";
-import { messagesBody, PLAN_LIMIT_BODY, send } from "./router-support.js";
+import { messagesBody, PLAN_LIMIT_BODY, PLAN_LIMIT_HEADERS, send } from "./router-support.js";
 
 /** 20 agents at once against a fake Anthropic whose old account is out of plan. */
 const CLIENTS = 20;
@@ -177,5 +177,54 @@ describe("interceptor under load", () => {
       const text = await readFile(file, "utf8").catch(() => "");
       for (const secret of GATE_SECRETS) expect(text).not.toContain(secret);
     }
+  });
+
+  it("a request without a bearer token (API key) is forwarded as it is", async () => {
+    rig = await makeRig(box);
+    const reply = await send(rig.port, {
+      method: "POST",
+      path: MESSAGES,
+      headers: {
+        host: `127.0.0.1:${rig.port}`,
+        "x-api-key": "fictional-key",
+        "content-type": "application/json",
+      },
+      body: messagesBody("api key"),
+    });
+    expect(reply.status).toBe(200);
+    expect(rig.swap.runs).toBe(0);
+  });
+
+  it("a 429 that is not a plan limit and a server error pass through without a swap", async () => {
+    rig = await makeRig(box);
+    rig.anthropic.respond = (_req, res) => {
+      res.writeHead(429, { "content-type": "application/json" });
+      res.end("{}");
+    };
+    expect((await call(rig.port, TOKEN_OLD, "burst")).reply.status).toBe(429);
+    rig.anthropic.respond = (_req, res) => {
+      res.writeHead(500);
+      res.end("{}");
+    };
+    expect((await call(rig.port, TOKEN_OLD, "boom")).reply.status).toBe(500);
+    expect(rig.swap.runs).toBe(0);
+  });
+
+  it("Anthropic unreachable: a clear 502, nobody hangs", async () => {
+    rig = await makeRig(box);
+    await rig.anthropic.close();
+    expect((await call(rig.port, TOKEN_OLD, "down")).reply.status).toBe(502);
+    rig.anthropic = new (await import("./router-support.js")).FakeHttpService();
+  });
+
+  it("when the new account is also out of plan the client gets the 429, not a loop", async () => {
+    rig = await makeRig(box);
+    rig.anthropic.respond = (_req, res) => {
+      res.writeHead(429, PLAN_LIMIT_HEADERS);
+      res.end(PLAN_LIMIT_BODY);
+    };
+    const reply = await call(rig.port, TOKEN_OLD, "everything is out");
+    expect(reply.reply.status).toBe(429);
+    expect(rig.swap.runs).toBeLessThanOrEqual(2);
   });
 });
