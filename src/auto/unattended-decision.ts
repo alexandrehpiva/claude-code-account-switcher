@@ -131,6 +131,10 @@ export interface ExitPlan {
   readonly minutesToLimit: number | null;
   /** Absolute ceiling (in %): any window at or above it leaves at once, outside a near reset. */
   readonly ceilingPercent: number;
+  /** Minutes until the next reading of the active account is in hand (the wait the pace asks for plus one measurement). Absent = not computed. */
+  readonly lookaheadMinutes?: number;
+  /** At the pessimistic rate a window still below the exit reaches it within `lookaheadMinutes`: leave now. Absent = false. */
+  readonly reachesExitBeforeNextCheck?: boolean;
 }
 
 export const DestinationTier = {
@@ -474,11 +478,13 @@ export function exitVerdict(
     atCeiling ||
     worst.percent >= plan.exitAtPercent ||
     (plan.projectionExceeds && overflowing) ||
+    plan.reachesExitBeforeNextCheck === true ||
     exhaustionImminent(plan, imminentMinutes) ||
     limitHit;
   if (blocked) return { reason: UnattendedReason.ExitBlocked, urgent };
   if (worst.percent >= plan.exitAtPercent) return { reason: UnattendedReason.ExitThreshold, urgent };
   if (atCeiling && !plan.nearReset) return { reason: UnattendedReason.ExitCeiling, urgent };
+  if (plan.reachesExitBeforeNextCheck === true) return { reason: UnattendedReason.ExitProjected, urgent };
   if (projectsOverflow(plan)) return { reason: UnattendedReason.ExitProjected, urgent };
   return null;
 }
@@ -544,7 +550,26 @@ function unmeasuredExit(
   const worst: WorstUsage = { percent: threshold, window: WorstWindow.FiveHour };
   const assessment = assessCandidates(input, activeView, stand, worst);
   const best = assessment.ranking.find((candidate) => candidate.worst.percent < threshold);
-  if (best === undefined) return null;
+  if (best === undefined) {
+    // Nobody to move to: stay, but keep what the alarm needs to say who was ruled out, why, and when one returns.
+    const returns = assessment.limited.flatMap((entry) => {
+      const at = returnTime(entry.sample, now, threshold);
+      return at === null ? [] : [{ at, accountId: entry.accountId }];
+    });
+    const first = returns.sort((a, b) => a.at.getTime() - b.at.getTime())[0];
+    return {
+      ...blank,
+      ranking: assessment.ranking,
+      excluded: assessment.excluded,
+      rejected: assessment.rejected,
+      comebackAt: first?.at ?? null,
+      comebackAccountId: first?.accountId ?? null,
+      waitingAccountIds: assessment.limited.map((entry) => entry.accountId),
+      action: UnattendedAction.Keep,
+      reason: UnattendedReason.ActiveNotMeasured,
+      message: `The active account's (${activeView.account.id}) usage could not be measured in ${input.unmeasuredRounds} runs in a row, and no other account is measured with real headroom to move to; staying on it.${notChosenText(assessment.rejected, input.timeZone ?? DEFAULT_TIME_ZONE)}`,
+    };
+  }
   return {
     ...blank,
     ranking: assessment.ranking,
@@ -686,7 +711,7 @@ function capacityOf(input: UnattendedInput, view: AccountView): AccountCapacity 
 }
 
 /** Sentence for a rejection code, for the human message. */
-function rejectionPhrase(reason: string, zone: string): string {
+export function rejectionPhrase(reason: string, zone: string): string {
   if (reason.startsWith(`${RejectionCode.Blocked}-until `)) {
     return `blocked until ${formatInstant(new Date(reason.slice(RejectionCode.Blocked.length + "-until ".length)), zone)}`;
   }
@@ -704,6 +729,7 @@ function rejectionPhrase(reason: string, zone: string): string {
     [RejectionCode.WeekAboveThreshold]: "week above the threshold",
     [RejectionCode.ProjectedShortRunway]: "would not last under the current load",
     [RejectionCode.LowerRanked]: "ranked lower",
+    [RejectionCode.IdentityMismatch]: "its folder is logged in as another account",
   };
   return phrases[reason] ?? reason;
 }

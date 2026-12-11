@@ -2,7 +2,13 @@ import type { AccountId } from "../core/types.js";
 import type { AccountView } from "../integration/slot-model.js";
 import { formatInstant } from "../meter/time.js";
 import { describeRunway } from "./capacity.js";
-import { type UnattendedDecision, type WorstUsage, WorstWindow } from "./unattended-decision.js";
+import {
+  rejectionPhrase,
+  UnattendedAction,
+  type UnattendedDecision,
+  type WorstUsage,
+  WorstWindow,
+} from "./unattended-decision.js";
 
 /** Account label for the user. An email never goes out: a label containing "@" falls back to the id. */
 export function labelOf(views: readonly AccountView[], accountId: AccountId): string {
@@ -70,9 +76,63 @@ export function swapRefusedText(
   return `The Claude Code account swap from ${from} to ${to} was refused for safety in ${rounds} consecutive runs, because the slot was being written by open Claude Code sessions. Nothing was swapped; still ${from}. I keep trying on every run. Details: cca swap-log.`;
 }
 
-export function unmeasuredAlarmText(views: readonly AccountView[], activeId: string, rounds: number): string {
+export interface UnmeasuredAlarmInput {
+  readonly views: readonly AccountView[];
+  readonly activeId: string;
+  readonly rounds: number;
+  /** Safe text of what each source said when it failed (see `MeterReading.failures`). */
+  readonly failures: readonly string[];
+  readonly decision: UnattendedDecision;
+  readonly timeZone: string;
+}
+
+/** Why each account that is not the active one cannot take the slot, one clause per account. */
+function ineligibleList(input: UnmeasuredAlarmInput): string {
+  const { views, decision, timeZone, activeId } = input;
+  const byCode = decision.rejected
+    .filter((entry) => entry.accountId !== activeId)
+    .map((entry) => `${labelOf(views, entry.accountId)} (${rejectionPhrase(entry.reason, timeZone)})`);
+  const coded = new Set(decision.rejected.map((entry) => entry.accountId));
+  const bySentence = decision.excluded
+    .filter((entry) => !coded.has(entry.accountId) && entry.accountId !== activeId)
+    .map((entry) => `${labelOf(views, entry.accountId)} (${entry.reason})`);
+  const all = [...byCode, ...bySentence];
+  return all.length === 0
+    ? "There is no other account to look at."
+    : `Accounts ruled out: ${all.join("; ")}.`;
+}
+
+/**
+ * The alarm for a measurement that keeps failing. It says the exact error, what may have changed, what to do, and
+ * what has already been done to buy time: the move to the account with the most real headroom, or, when none
+ * qualifies, the list of accounts with the reason for each and the time the first one returns.
+ */
+export function unmeasuredAlarmText(input: UnmeasuredAlarmInput): string {
+  const { views, activeId, rounds, failures, decision, timeZone } = input;
   const active = labelOf(views, activeId);
-  return `ALARM cca: the usage of the active Claude Code account (${active}) could not be measured in ${rounds} runs in a row, and no other account was measured with real headroom to move to. Nothing was swapped. Check with the cca MCP tool cca_status (live) and, if needed, cca_swap to a measured account with headroom.`;
+  const error =
+    failures.length === 0 ? "no source returned a reading and none reported an error" : failures.join("; ");
+  const head = `ALARM cca: the usage of the active Claude Code account (${active}) could not be measured in ${rounds} runs in a row. Error: ${error}.`;
+  const cause =
+    "What may have changed: the output format of `claude -p /usage` (the parser is src/meter/usage-parser.ts), the Claude Code version, or the Anthropic API behind it. Please check and fix this urgently: adjust the parser or the measurement, then restart the jobs (`launchctl kickstart -k gui/$(id -u)/com.claude-accounts.auto`, and the other com.claude-accounts.* jobs).";
+  if (decision.action === UnattendedAction.Swap && decision.to !== null) {
+    const to = labelOf(views, decision.to);
+    const at =
+      decision.toWorst === null
+        ? ""
+        : `, measured at ${Math.round(decision.toWorst.percent)}% in its tightest window`;
+    return `${head} ${cause} To buy time I am moving the slot now to ${to}${at}, the account with the most real headroom (5 h and week measured, valid login).`;
+  }
+  const back =
+    decision.comebackAt === null
+      ? "I do not know when any of them returns."
+      : `The first to return is ${labelOf(views, decision.comebackAccountId ?? "?")}, at ${formatInstant(decision.comebackAt, timeZone)}.`;
+  return `${head} ${cause} There is NO account eligible to receive the slot, so I am staying on ${active}. ${ineligibleList(input)} ${back}`;
+}
+
+/** The measurement of the active account works again after an alarm. */
+export function measurementRecoveredText(views: readonly AccountView[], activeId: string): string {
+  return `cca: the usage of the active Claude Code account (${labelOf(views, activeId)}) is being measured again. The earlier alarm is over; the monitor is back to its normal pace.`;
 }
 
 export function overThresholdAlarmText(

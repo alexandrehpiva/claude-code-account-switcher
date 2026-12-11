@@ -23,10 +23,12 @@ import { DetachedClaudeLauncher, type WakeLauncher } from "../wake/detached-laun
 import { hasSessionsToWake, runWake, WakeTrigger } from "../wake/wake-run.js";
 import type { AutoConfig } from "./auto-config.js";
 import { type AutoState, AutoStateStore, nextHarvestState } from "./auto-state.js";
-import { type CheckInterval, checkIntervalAfter } from "./check-interval.js";
+import { type CheckInterval, CheckReason, checkIntervalAfter } from "./check-interval.js";
+import { MEASURE_GAP_SECONDS } from "./check-pace.js";
 import type { CommandRunner } from "./command-runner.js";
 import { announceIdentityIssues } from "./identity-alert.js";
 import {
+  measurementRecoveredText,
   noCandidateText,
   overThresholdAlarmText,
   swapDoneText,
@@ -55,6 +57,7 @@ import {
 } from "./unattended-decision.js";
 import { UsageHistoryStore } from "./usage-history.js";
 
+const UNMEASURED_KEY_PREFIX = "unmeasured:";
 const NOTIFY_SENT = "sent";
 const NOTIFY_FAILED = "failed";
 const NOTIFY_FALLBACK = "fallback";
@@ -171,17 +174,23 @@ export async function isCheckDue(context: DueContext): Promise<boolean> {
  * clears the record.
  */
 export async function runUnattendedCycle(context: UnattendedContext): Promise<UnattendedResult> {
+  const startedAt = context.clock.now();
   const result = await runCycle(context);
   if (!context.apply) return { ...result, nextCheck: null };
-  return { ...result, nextCheck: await recordNextCheck(context, result) };
+  return { ...result, nextCheck: await recordNextCheck(context, result, startedAt) };
 }
 
 type CycleResult = Omit<UnattendedResult, "nextCheck">;
 
-/** Decides when the next scheduled run should measure and writes it to `auto-state.json`. */
+/**
+ * Decides when the next scheduled run should measure and writes it to `auto-state.json`. The interval counts from
+ * the start of this cycle, so a short interval is the spacing between measurements and not measurement plus wait;
+ * a measurement that took longer than the interval pushes the next one to just after this one ended.
+ */
 async function recordNextCheck(
   context: UnattendedContext,
   result: CycleResult,
+  startedAt: Date,
 ): Promise<CheckInterval & { at: string }> {
   const { paths, config, clock } = context;
   const swapAttempted = result.outcome !== null;
@@ -189,7 +198,11 @@ async function recordNextCheck(
     ? // After a swap, or a refused or failed attempt: confirm the new situation soon.
       { seconds: config.checkMinSeconds, reason: "urgent" }
     : checkIntervalAfter(result.decision, config, clock.now());
-  const at = new Date(clock.now().getTime() + interval.seconds * MS_PER_SECOND).toISOString();
+  const finished = clock.now().getTime();
+  // After a swap, or when waiting for a reset, the interval counts from now: it is a wait, not a cadence.
+  const cadence = swapAttempted || interval.reason === CheckReason.Waiting;
+  const target = (cadence ? finished : startedAt.getTime()) + interval.seconds * MS_PER_SECOND;
+  const at = new Date(Math.max(target, finished + MEASURE_GAP_SECONDS * MS_PER_SECOND)).toISOString();
   const store = new AutoStateStore(paths.autoStateFile);
   await store.update({ nextCheckAt: at });
   return { ...interval, at };
@@ -228,9 +241,33 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
   const staleEnough =
     state.lastMeasuredAt === null ||
     before.getTime() - Date.parse(state.lastMeasuredAt) >= config.minMeasureSeconds * MS_PER_SECOND;
-  const fresh =
-    context.fresh === true || context.limitHit === true || (context.scheduled === true && staleEnough);
-  const readings = await meter.measure(measurable, { live: true, fresh, identity: snapshot.liveHashes });
+  const forced = context.fresh === true || context.limitHit === true;
+  const identity = snapshot.liveHashes;
+  let readings: Awaited<ReturnType<typeof meter.measure>>;
+  if (context.scheduled === true) {
+    // The active account is measured every run, as often as its pace asks; the others only when their numbers
+    // are `inactiveMeasureSeconds` old (they idle, so their numbers move slowly), and the rest of the time they
+    // come from the cache. One account is measured at a time, not all of them every few seconds.
+    const activeHash = measurable.find((account) => account.id === activeId)?.accountHash ?? null;
+    const isActiveReal = (account: (typeof measurable)[number]): boolean =>
+      account.id === activeId || (activeHash !== null && account.accountHash === activeHash);
+    const activeGroup = measurable.filter(isActiveReal);
+    const others = measurable.filter((account) => !isActiveReal(account));
+    const othersDue =
+      forced ||
+      state.othersMeasuredAt === null ||
+      before.getTime() - Date.parse(state.othersMeasuredAt) >= config.inactiveMeasureSeconds * MS_PER_SECOND;
+    const [activeReadings, otherReadings] = await Promise.all([
+      meter.measure(activeGroup, { live: true, fresh: forced || staleEnough, identity }),
+      meter.measure(others, { live: othersDue, fresh: othersDue, identity }),
+    ]);
+    readings = [...activeReadings, ...otherReadings];
+    if (context.apply && othersDue && others.length > 0) {
+      state = await stateStore.update({ othersMeasuredAt: clock.now().toISOString() });
+    }
+  } else {
+    readings = await meter.measure(measurable, { live: true, fresh: forced, identity });
+  }
   const open = await discoverOpenFolders(context.commands);
   const { policy } = await new PolicyStore(paths.policyFile).load();
   // Applies the patch to the latest file (another run may have written it since this one started) and follows
@@ -303,7 +340,16 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
     }
   }
   log(`${decision.action}: ${decision.message}`);
-  if (context.apply) await alarmIfStuck(context, snapshot.views, decision, unmeasuredRounds, state, save);
+  if (context.apply)
+    await alarmIfStuck(
+      context,
+      snapshot.views,
+      decision,
+      unmeasuredRounds,
+      activeReading?.failures ?? [],
+      state,
+      save,
+    );
 
   const notifier =
     context.notifier ??
@@ -656,9 +702,10 @@ function notifyEvent(
  */
 async function alarmIfStuck(
   context: UnattendedContext,
-  views: Parameters<typeof unmeasuredAlarmText>[0],
+  views: Parameters<typeof unmeasuredAlarmText>[0]["views"],
   decision: UnattendedDecision,
   unmeasuredRounds: number,
+  activeFailures: readonly string[],
   state: AutoState,
   save: (patch: Partial<AutoState>) => Promise<void>,
 ): Promise<void> {
@@ -667,21 +714,43 @@ async function alarmIfStuck(
   const swapping = decision.action === UnattendedAction.Swap && decision.to !== null;
   let key: string | null = null;
   let text = "";
-  // `wait` (no account has headroom) already has its own notification and nothing an agent could do about it.
-  if (activeId !== null && !swapping && decision.action !== UnattendedAction.Wait) {
-    if (
-      decision.reason === UnattendedReason.ActiveNotMeasured &&
-      unmeasuredRounds >= config.unmeasuredSwapRounds
-    ) {
-      key = `unmeasured:${activeId}`;
-      text = unmeasuredAlarmText(views, activeId, unmeasuredRounds);
-    } else if (decision.fromWorst !== null && decision.fromWorst.percent >= config.thresholdPercent) {
-      key = `over-threshold:${activeId}`;
-      text = overThresholdAlarmText(views, activeId, decision.fromWorst.percent, config.thresholdPercent);
-    }
+  if (activeId !== null && unmeasuredRounds >= config.unmeasuredSwapRounds) {
+    // The same error is told once; a different one (another message, another account) is told again.
+    key = `${UNMEASURED_KEY_PREFIX}${activeId}:${activeFailures.join("|")}`;
+    text = unmeasuredAlarmText({
+      views,
+      activeId,
+      rounds: unmeasuredRounds,
+      failures: activeFailures,
+      decision,
+      timeZone: context.timeZone,
+    });
+  } else if (
+    activeId !== null &&
+    !swapping &&
+    decision.action !== UnattendedAction.Wait &&
+    decision.fromWorst !== null &&
+    decision.fromWorst.percent >= config.thresholdPercent
+  ) {
+    // `wait` (no account has headroom) already has its own notification and nothing an agent could do about it.
+    key = `over-threshold:${activeId}`;
+    text = overThresholdAlarmText(views, activeId, decision.fromWorst.percent, config.thresholdPercent);
   }
   if (key === null) {
-    if (state.alarmKey !== null) await save({ alarmKey: null });
+    if (state.alarmKey !== null) {
+      // It works again: say so once, so nobody keeps working against an alarm that is over.
+      if (state.alarmKey.startsWith(UNMEASURED_KEY_PREFIX) && activeId !== null) {
+        await raiseAlarm({
+          runner: context.commands,
+          ...(context.resolveExecutable === undefined
+            ? {}
+            : { resolveExecutable: context.resolveExecutable }),
+          sessionId: null,
+          text: measurementRecoveredText(views, activeId),
+        });
+      }
+      await save({ alarmKey: null });
+    }
     return;
   }
   if (state.alarmKey === key) return;

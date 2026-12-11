@@ -34,6 +34,8 @@ const autoStateSchema = z.strictObject({
   nextCheckAt: z.iso.datetime({ offset: true }).nullable().default(null),
   /** When the last scheduled tick started, measured or not (a heartbeat: a silent monitor leaves a gap here). */
   lastTickAt: z.iso.datetime({ offset: true }).nullable().default(null),
+  /** When the accounts other than the active one were last measured for real; they are measured less often. */
+  othersMeasuredAt: z.iso.datetime({ offset: true }).nullable().default(null),
   /** When usage was last really measured (not read from the cache). */
   lastMeasuredAt: z.iso.datetime({ offset: true }).nullable().default(null),
   /** Consecutive runs in which the active account could not be measured. */
@@ -67,6 +69,7 @@ export function emptyAutoState(): AutoState {
     nextCheckAt: null,
     lastTickAt: null,
     lastMeasuredAt: null,
+    othersMeasuredAt: null,
     unmeasuredRounds: 0,
     alarmKey: null,
     identityAlertKey: null,

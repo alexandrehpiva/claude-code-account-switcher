@@ -42,7 +42,7 @@ describe("incident-all-blocked-then-restore (09/12, 22:00-22:11)", () => {
   it("given the schedule, when it waits, then no check is further apart than checkMaxSeconds and the one before the return is cut to the return", () => {
     const waits = steps.filter((step) => step.decision.action === UnattendedAction.Wait);
     expect(waits.map((step) => step.minute)).toEqual([0, 5, 10]);
-    expect(waits.map((step) => step.nextCheckSeconds)).toEqual([300, 300, config.checkMinSeconds]);
+    expect(waits.map((step) => step.nextCheckSeconds)).toEqual([300, 300, 20]);
     for (let index = 1; index < steps.length; index += 1) {
       expect((steps[index]?.minute ?? 0) - (steps[index - 1]?.minute ?? 0)).toBeLessThanOrEqual(5);
     }

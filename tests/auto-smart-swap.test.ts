@@ -109,6 +109,8 @@ function decide(scenario: Scenario) {
     authorizedBy: null,
     authorizedAt: null,
     preferClass: "work",
+    // The scenarios were written for a 90% threshold; the default is now 85%, which the tests of the default cover.
+    thresholdPercent: 90,
     ...scenario.config,
   });
   return decideUnattended({

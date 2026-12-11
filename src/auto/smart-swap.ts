@@ -4,6 +4,7 @@ import type { AccountClass, AccountId, UsageSample } from "../core/types.js";
 import { formatInstant } from "../meter/time.js";
 import { effectivePercent } from "../meter/usage-math.js";
 import type { AutoConfig } from "./auto-config.js";
+import { type CheckPaceParams, lookaheadMinutes } from "./check-pace.js";
 import { projectUsage } from "./projection.js";
 import {
   DestinationTier,
@@ -43,6 +44,9 @@ export type SmartSwapParams = Pick<
   | "projectionMinSpanMinutes"
   | "projectionSafetyFactor"
   | "minRunwayMinutes"
+  | "checkMinSeconds"
+  | "checkMaxSeconds"
+  | "measureLatencySeconds"
 >;
 
 /** A measured window (5 h or week) as the decision sees it. */
@@ -131,19 +135,47 @@ export function planExit(
       : params.nearResetWeekHours * MS_PER_HOUR;
   const nearReset = resetAt !== null && resetAt.getTime() - now.getTime() <= limitMs;
   const projection = projectUsage(sample, history, params, now);
+  const exitAtPercent = nearReset
+    ? Math.max(params.nearResetCeilingPercent, params.thresholdPercent)
+    : params.thresholdPercent;
+  const lookahead = lookaheadMinutes(
+    exitAtPercent - worst.percent,
+    projection?.ratePerMinute ?? null,
+    params as CheckPaceParams,
+  );
+  const reaches = reachesExitBeforeNextCheck(projection, exitAtPercent, lookahead);
   return {
     limitingWindow: limiting?.window ?? worst.window,
     resetAt,
     nearReset,
-    exitAtPercent: nearReset
-      ? Math.max(params.nearResetCeilingPercent, params.thresholdPercent)
-      : params.thresholdPercent,
+    exitAtPercent,
+    lookaheadMinutes: lookahead,
+    reachesExitBeforeNextCheck: reaches,
     projectedPercent: projection?.percent ?? null,
     projectionExceeds: projection?.exceeds ?? false,
     ratePerMinute: projection?.ratePerMinute ?? null,
     minutesToLimit: projection?.minutesToLimit ?? null,
     ceilingPercent: params.ceilingPercent,
   };
+}
+
+/**
+ * Does a window that is still below the exit reach it, at its pessimistic rate, before the next reading is in hand
+ * (`lookahead` minutes)? Then waiting for that reading would be waiting too long: leave now. A window that resets
+ * before then does not count.
+ */
+function reachesExitBeforeNextCheck(
+  projection: ReturnType<typeof projectUsage>,
+  exitAtPercent: number,
+  lookahead: number,
+): boolean {
+  if (projection === null) return false;
+  return projection.windows.some((window) => {
+    const rate = window.rates.pessimistic ?? 0;
+    if (rate <= 0 || window.percent >= exitAtPercent) return false;
+    if (window.endsAtReset && window.minutes <= lookahead) return false;
+    return window.percent + rate * lookahead >= exitAtPercent;
+  });
 }
 
 /**
@@ -300,6 +332,10 @@ export function describeLeave(plan: ExitPlan, now: Date, zone: string): string {
 
 /** "at the pace of the latest measurements it reaches 101% in 10 min (about 4 min to 100%): leaving before it overflows". */
 export function describeProjection(plan: ExitPlan, params: SmartSwapParams, now: Date): string {
+  if (plan.reachesExitBeforeNextCheck === true) {
+    const seconds = Math.round((plan.lookaheadMinutes ?? 0) * 60);
+    return `at the pace of the latest measurements it reaches the ${Math.round(plan.exitAtPercent)}% exit within ${seconds} s, before the next reading: leaving now`;
+  }
   const projected = Math.round(plan.projectedPercent ?? 0);
   const untilReset = plan.resetAt === null ? null : plan.resetAt.getTime() - now.getTime();
   const horizonMs = params.projectionHorizonMinutes * MS_PER_MINUTE;

@@ -1,13 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { autoConfigSchema, defaultAutoConfig } from "../src/auto/auto-config.js";
 import {
-  CHECKS_BEFORE_EXIT,
   type CheckIntervalInput,
   CheckReason,
   checkIntervalAfter,
   nextCheckInterval,
-  PROXIMITY_BAND_PERCENT,
 } from "../src/auto/check-interval.js";
+import { CHECKS_BEFORE_EXIT, CLOSE_DISTANCE_PERCENT, MIDDLE_BAND_SECONDS } from "../src/auto/check-pace.js";
 import { ProjectedWindow, projectUsage, ratesOf } from "../src/auto/projection.js";
 import { runScenario, SCENARIO_NAMES, ScenarioName } from "../src/auto/scenarios.js";
 import { UnattendedAction, UnattendedReason } from "../src/auto/unattended-decision.js";
@@ -212,20 +211,30 @@ describe("adaptive check interval", () => {
     });
   });
 
-  it("given a distance shorter than the proximity band, when the account is not rising, then the interval grows linearly with the distance", () => {
-    // Given: 10 points from the exit, half of the 20 point band: halfway between 30 and 300
+  it("given a distance inside the middle band, when the account is not rising, then the interval is two minutes", () => {
+    // Given: 10 points from the exit, where the middle band ends
     const input = { ...base, worstPercent: 80, exitPercent: 90 };
     // Then
-    expect(PROXIMITY_BAND_PERCENT).toBe(20);
-    expect(nextCheckInterval(input, params)).toEqual({ seconds: 165, reason: CheckReason.Pressure });
+    expect(CLOSE_DISTANCE_PERCENT).toBe(10);
+    expect(nextCheckInterval(input, params)).toEqual({
+      seconds: MIDDLE_BAND_SECONDS,
+      reason: CheckReason.Pressure,
+    });
   });
 
-  it("given a fast rise far from the exit, when it computes the interval, then it leaves four measurements before the exit", () => {
-    // Given: 40 points to go at 5 points/min = 8 min = 480 s; a quarter of it is 120 s
+  it("given a distance shorter than the close band, when the account is not rising, then the interval shrinks linearly to the minimum", () => {
+    // Given: 5 points from the exit, half of the 10 point band: halfway between 30 and 60
+    const input = { ...base, worstPercent: 85, exitPercent: 90 };
+    // Then
+    expect(nextCheckInterval(input, params)).toEqual({ seconds: 45, reason: CheckReason.Pressure });
+  });
+
+  it("given a fast rise far from the exit, when it computes the interval, then it leaves six measurements before the exit", () => {
+    // Given: 40 points to go at 5 points/min = 8 min = 480 s; a sixth of it is 80 s
     const input = { ...base, worstPercent: 50, exitPercent: 90, ratePerMinute: 5 };
     // Then
-    expect(CHECKS_BEFORE_EXIT).toBe(4);
-    expect(nextCheckInterval(input, params)).toEqual({ seconds: 120, reason: CheckReason.Pressure });
+    expect(CHECKS_BEFORE_EXIT).toBe(6);
+    expect(nextCheckInterval(input, params)).toEqual({ seconds: 80, reason: CheckReason.Pressure });
   });
 
   it("given an extreme rate, when it computes the interval, then the minimum bounds it; with custom bounds, they apply", () => {
@@ -245,7 +254,7 @@ describe("adaptive check interval", () => {
       other: { five: 100, fiveReset: at(3 * HOUR), week: 40, weekReset: FAR },
     });
     // Then
-    expect(checkIntervalAfter(urgent, PARAMS).seconds).toBe(30);
+    expect(checkIntervalAfter(urgent, PARAMS).seconds).toBe(PARAMS.checkMinSeconds);
     expect(checkIntervalAfter(calm, PARAMS)).toEqual({ seconds: 300, reason: CheckReason.Idle });
     expect(waiting.action).toBe(UnattendedAction.Wait);
     expect(checkIntervalAfter(waiting, PARAMS).reason).toBe(CheckReason.Waiting);
@@ -268,9 +277,11 @@ describe("auto.json parameters", () => {
       safetyMarginPercent: 3,
       projectionShortMinutes: 5,
       projectionSafetyFactor: 1.25,
-      checkMinSeconds: 30,
+      thresholdPercent: 85,
+      checkMinSeconds: 10,
       checkMaxSeconds: 300,
-      minMeasureSeconds: 30,
+      minMeasureSeconds: 5,
+      measureLatencySeconds: 30,
     });
   });
 

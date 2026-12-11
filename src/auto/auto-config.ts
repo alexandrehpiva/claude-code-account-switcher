@@ -3,7 +3,7 @@ import { readJsonIfExists, writeJsonAtomic } from "../registry/atomic-file.js";
 import { accountClassSchema } from "../registry/schema.js";
 import { UserFacingError } from "../registry/user-error.js";
 
-export const DEFAULT_THRESHOLD_PERCENT = 90;
+export const DEFAULT_THRESHOLD_PERCENT = 85;
 export const DEFAULT_MIN_MINUTES_BETWEEN_SWAPS = 30;
 export const DEFAULT_RETURN_MARGIN_PERCENT = 20;
 export const DEFAULT_PREFER_CLASS = "work";
@@ -34,11 +34,15 @@ export const DEFAULT_PROJECTION_MIN_SPAN_MINUTES = 2;
 /** Multiplier on the measured rate, for agents that start between two measurements (1 = trust the measured rate). */
 export const DEFAULT_PROJECTION_SAFETY_FACTOR = 1.25;
 /** Adaptive check interval: shortest wait (s) between checks while usage is high or near an exit. */
-export const DEFAULT_CHECK_MIN_SECONDS = 30;
+export const DEFAULT_CHECK_MIN_SECONDS = 10;
+/** How long (s) one measurement of the active account takes, at most: the floor of the interval and the lead of the projection. */
+export const DEFAULT_MEASURE_LATENCY_SECONDS = 30;
+/** Accounts other than the active one are measured for real when their numbers are older than this (s); below the 5 min cache. */
+export const DEFAULT_INACTIVE_MEASURE_SECONDS = 240;
 /** Adaptive check interval: longest wait (s) between checks while the account is idle. */
 export const DEFAULT_CHECK_MAX_SECONDS = 300;
 /** Minimum time (s) between two real measurements; a due check younger than this reuses the cache. */
-export const DEFAULT_MIN_MEASURE_SECONDS = 30;
+export const DEFAULT_MIN_MEASURE_SECONDS = 5;
 /** Capacity: a destination that would last fewer minutes than this under the current load is passed over for one that lasts longer. */
 export const DEFAULT_MIN_RUNWAY_MINUTES = 15;
 /** Capacity: when no load is known and sessions are open, a candidate is judged at this 5 h pace (points per minute; 0 = no floor). */
@@ -126,6 +130,8 @@ const autoConfigShape = z.strictObject({
   checkMinSeconds: z.number().min(5).default(DEFAULT_CHECK_MIN_SECONDS),
   checkMaxSeconds: z.number().min(5).default(DEFAULT_CHECK_MAX_SECONDS),
   minMeasureSeconds: z.number().min(0).default(DEFAULT_MIN_MEASURE_SECONDS),
+  measureLatencySeconds: z.number().min(0).default(DEFAULT_MEASURE_LATENCY_SECONDS),
+  inactiveMeasureSeconds: z.number().min(0).default(DEFAULT_INACTIVE_MEASURE_SECONDS),
   unmeasuredSwapRounds: z.number().int().min(1).default(DEFAULT_UNMEASURED_SWAP_ROUNDS),
   /**
    * An agent session to wake when the measurement keeps failing or the active account passes the threshold without

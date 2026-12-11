@@ -68,6 +68,8 @@ export function configOf(extra: Partial<AutoConfig> = {}): AutoConfig {
     unattended: true,
     authorizedBy: null,
     authorizedAt: null,
+    // These scenarios were written for a 90% threshold; the default is now 85%, which `auto-threshold-85` covers.
+    thresholdPercent: 90,
     ...extra,
   });
 }
