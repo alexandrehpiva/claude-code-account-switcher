@@ -34,6 +34,8 @@ export type SmartSwapParams = Pick<
   | "nearResetWeekHours"
   | "nearResetCeilingPercent"
   | "minCandidateSlackPercent"
+  | "minDestinationGainPercent"
+  | "emergencySlackPercent"
   | "projectionHorizonMinutes"
   | "projectionLookbackMinutes"
   | "harvestWeekHours"
@@ -267,15 +269,19 @@ export function compareDestinations(
 
 /**
  * Who receives the slot: the first in order that is in harvest or below the threshold, or above the threshold but
- * lighter than the active account (blocked counts as 100). The ranking is already ordered.
+ * lighter than the active account by at least `minGainPercent` points (blocked counts as 100; an emergency passes 0).
+ * The ranking is already ordered.
  */
 export function pickDestination(
   ranking: readonly DestinationView[],
   activeWorst: WorstUsage,
+  minGainPercent = 0,
 ): DestinationView | undefined {
   return ranking.find(
     (candidate) =>
-      candidate.tier !== DestinationTier.AboveThreshold || candidate.worst.percent < activeWorst.percent,
+      candidate.tier !== DestinationTier.AboveThreshold ||
+      (candidate.worst.percent < activeWorst.percent &&
+        activeWorst.percent - candidate.worst.percent >= minGainPercent),
   );
 }
 

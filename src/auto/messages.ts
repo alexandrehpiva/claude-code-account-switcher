@@ -66,6 +66,18 @@ export function noCandidateText(
   return `No Claude Code account has headroom: ${labels} are above ${thresholdPercent}% or blocked. ${when} Staying on ${active} until then.`;
 }
 
+/** The active account is over the threshold, other accounts are lighter, but not by the minimum gain: staying is the right call. */
+export function noGainText(
+  views: readonly AccountView[],
+  decision: UnattendedDecision,
+  minGainPercent: number,
+): string {
+  const active = labelOf(views, decision.from ?? "?");
+  const names = decision.waitingAccountIds.map((id) => labelOf(views, id)).join(", ");
+  const percent = decision.fromWorst === null ? "?" : String(Math.round(decision.fromWorst.percent));
+  return `The active Claude Code account (${active}) is at ${percent}%, above the threshold, but ${names} ${decision.waitingAccountIds.length === 1 ? "is" : "are"} not at least ${minGainPercent} points lighter, so swapping would only trade one tight account for another. Staying on ${active} until one of them gains room or resets.`;
+}
+
 export function swapRefusedText(
   views: readonly AccountView[],
   decision: UnattendedDecision,

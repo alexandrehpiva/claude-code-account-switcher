@@ -10,6 +10,8 @@ const autoStateSchema = z.strictObject({
   lastSwapAt: z.iso.datetime({ offset: true }).nullable(),
   /** "No candidate" situation already notified (set of accounts + comeback time). */
   noCandidateKey: z.string().nullable(),
+  /** Candidates lighter than the active account, but by less than the minimum gain, already notified (situation key). */
+  noGainKey: z.string().nullable().default(null),
   /** Swap failure already notified (from -> to). */
   failureKey: z.string().nullable(),
   /** Harvest in progress: harvested account, origin account and reset of the harvested week. An old file means none. */
@@ -64,6 +66,7 @@ export function emptyAutoState(): AutoState {
     lastSwapAt: null,
     noCandidateKey: null,
     failureKey: null,
+    noGainKey: null,
     harvest: null,
     refusal: null,
     nextCheckAt: null,

@@ -13,6 +13,10 @@ export const DEFAULT_NEAR_RESET_FIVE_HOUR_MINUTES = 45;
 export const DEFAULT_NEAR_RESET_WEEK_HOURS = 12;
 /** With a reset nearby, how far (in %) it keeps using the active account. */
 export const DEFAULT_NEAR_RESET_CEILING_PERCENT = 98;
+/** Above the threshold, a destination must be at least this many points lighter than the active account (ping-pong guard). */
+export const DEFAULT_MIN_DESTINATION_GAIN_PERCENT = 5;
+/** With the active account blocked, at 99% or about to overflow, a destination with at least this much headroom (in %) is accepted. */
+export const DEFAULT_EMERGENCY_SLACK_PERCENT = 1;
 /** A candidate with headroom below this (in %) is not considered. */
 export const DEFAULT_MIN_CANDIDATE_SLACK_PERCENT = 5;
 /** Usage projection horizon (min): covers the age of the measurement and the next run. */
@@ -117,6 +121,8 @@ const autoConfigShape = z.strictObject({
   nearResetFiveHourMinutes: z.number().min(0).default(DEFAULT_NEAR_RESET_FIVE_HOUR_MINUTES),
   nearResetWeekHours: z.number().min(0).default(DEFAULT_NEAR_RESET_WEEK_HOURS),
   nearResetCeilingPercent: z.number().min(1).max(MAX_PERCENT).default(DEFAULT_NEAR_RESET_CEILING_PERCENT),
+  minDestinationGainPercent: z.number().min(0).max(MAX_PERCENT).default(DEFAULT_MIN_DESTINATION_GAIN_PERCENT),
+  emergencySlackPercent: z.number().min(0).max(MAX_PERCENT).default(DEFAULT_EMERGENCY_SLACK_PERCENT),
   minCandidateSlackPercent: z.number().min(0).max(MAX_PERCENT).default(DEFAULT_MIN_CANDIDATE_SLACK_PERCENT),
   projectionHorizonMinutes: z.number().min(0).default(DEFAULT_PROJECTION_HORIZON_MINUTES),
   projectionLookbackMinutes: z.number().min(0).default(DEFAULT_PROJECTION_LOOKBACK_MINUTES),

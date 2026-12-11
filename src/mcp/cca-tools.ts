@@ -15,6 +15,8 @@ import { swapPatiently } from "../swap/patient-swap.js";
 import type { HotSwapper, SwapReport } from "../swap/swapper.js";
 import type { ToolDefinition, ToolResult } from "./server.js";
 
+/** At or above this the active account is in an emergency: a destination needs only the emergency headroom. */
+const EMERGENCY_PERCENT = 99;
 const MS_PER_SECOND = 1000;
 const MS_PER_MINUTE = 60_000;
 /** Longest a swap tool call keeps retrying while open sessions write the slot. */
@@ -78,6 +80,7 @@ function ineligibility(
   activeView: AccountView | undefined,
   config: AutoConfig,
   now: Date,
+  emergency: boolean,
 ): string | null {
   if (activeView !== undefined && view.account.id === activeView.account.id)
     return "it is the active account";
@@ -94,7 +97,10 @@ function ineligibility(
     return "the vault copy may be stale; log into it once to refresh the copy";
   }
   const headroom = headroomPercent(sample, now) ?? 0;
-  const minimum = Math.max(config.minCandidateSlackPercent, 100 - config.thresholdPercent);
+  // With the active account blocked or at 99%, any measured headroom of the emergency floor will do.
+  const minimum = emergency
+    ? config.emergencySlackPercent
+    : Math.max(config.minCandidateSlackPercent, 100 - config.thresholdPercent);
   if (headroom < minimum) return `headroom of ${Math.round(headroom)}% is below the ${minimum}% required`;
   return null;
 }
@@ -124,6 +130,13 @@ export function createCcaTools(deps: CcaToolsDeps): ToolDefinition[] {
     const now = deps.clock.now();
     const activeId = snapshot.state.activeAccountId;
     const activeView = snapshot.views.find((view) => view.account.id === activeId);
+    const activeSample = readings.find((entry) => entry.accountId === activeId);
+    const activeNow = activeSample?.measured
+      ? Math.max(activeSample.sample.fiveHourPercent ?? 0, activeSample.sample.weeklyPercent ?? 0)
+      : 0;
+    const emergency =
+      activeSample?.measured === true &&
+      (blockState(activeSample.sample, now).blocked || activeNow >= EMERGENCY_PERCENT);
     const accounts = snapshot.views.flatMap((view): AccountReport[] => {
       const reading = readings.find((entry) => entry.accountId === view.account.id);
       if (reading === undefined && view.identityIssue === null) return [];
@@ -165,7 +178,7 @@ export function createCcaTools(deps: CcaToolsDeps): ToolDefinition[] {
           blocked: reading.measured && blockState(sample, now).blocked,
           headroomPercent: reading.measured ? headroomPercent(sample, now) : null,
           identityIssue: view.identityIssue,
-          ineligibleReason: ineligibility(view, sample, reading.measured, activeView, config, now),
+          ineligibleReason: ineligibility(view, sample, reading.measured, activeView, config, now, emergency),
           failures: reading.failures,
         },
       ];

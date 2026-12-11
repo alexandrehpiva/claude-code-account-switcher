@@ -315,7 +315,8 @@ function decideCore(input: UnattendedInput): UnattendedDecision {
   const blocked = activeWorst.window === WorstWindow.Blocked;
   const threshold = config.thresholdPercent;
   const plan = planExit(activeSample, activeWorst, config, now, input.history?.get(activeId) ?? []);
-  const assessment = assessCandidates(input, activeView, activeSample, activeWorst);
+  const emergency = isEmergency(input, activeWorst, plan);
+  const assessment = assessCandidates(input, activeView, activeSample, activeWorst, emergency);
   const base = {
     ...blank,
     fromWorst: activeWorst,
@@ -353,11 +354,21 @@ function decideCore(input: UnattendedInput): UnattendedDecision {
         message: `${why}. ${intervalMessage}`,
       };
     }
-    const best = pickDestination(assessment.ranking, activeWorst);
+    const best = pickDestination(assessment.ranking, activeWorst, gainFor(config, emergency));
     if (best === undefined) {
       if (!blocked) {
+        // Candidates that are lighter but by less than the minimum gain: said once per situation (see `noGainKey`).
+        const noGain = assessment.ranking
+          .filter((candidate) => candidate.worst.percent < activeWorst.percent)
+          .map((candidate) => candidate.accountId);
         return {
           ...base,
+          ...(noGain.length === 0
+            ? {}
+            : {
+                situationKey: `no-gain:${activeId}|${[...noGain].sort().join(",")}`,
+                waitingAccountIds: noGain,
+              }),
           action: UnattendedAction.Keep,
           reason: UnattendedReason.NoLighterAccount,
           message: `${why}, but no other responsive account is lighter; staying on it until the limit.${notChosenText(assessment.rejected, zone)}`,
@@ -548,7 +559,7 @@ function unmeasuredExit(
     blocked: false,
   };
   const worst: WorstUsage = { percent: threshold, window: WorstWindow.FiveHour };
-  const assessment = assessCandidates(input, activeView, stand, worst);
+  const assessment = assessCandidates(input, activeView, stand, worst, false);
   const best = assessment.ranking.find((candidate) => candidate.worst.percent < threshold);
   if (best === undefined) {
     // Nobody to move to: stay, but keep what the alarm needs to say who was ruled out, why, and when one returns.
@@ -770,11 +781,29 @@ function capacityText(
   return parts.length === 0 ? "" : ` ${parts.join(" ")}`;
 }
 
+/** Active account at the end of its rope: blocked, a limit just reported, at 99%, or about to overflow. */
+const EMERGENCY_PERCENT = 99;
+function isEmergency(input: UnattendedInput, worst: WorstUsage, plan: ExitPlan): boolean {
+  return (
+    worst.window === WorstWindow.Blocked ||
+    input.limitHit === true ||
+    worst.percent >= EMERGENCY_PERCENT ||
+    plan.reachesExitBeforeNextCheck === true ||
+    exhaustionImminent(plan, imminentLeadMinutes(input.config))
+  );
+}
+
+/** Minimum gain over the active account for a destination above the threshold; an emergency takes any lighter one. */
+function gainFor(config: AutoConfig, emergency: boolean): number {
+  return emergency ? 0 : config.minDestinationGainPercent;
+}
+
 function assessCandidates(
   input: UnattendedInput,
   activeView: AccountView,
   activeSample: UsageSample,
   activeWorst: WorstUsage,
+  emergency: boolean,
 ): Assessment {
   const { config, now } = input;
   const threshold = config.thresholdPercent;
@@ -864,10 +893,11 @@ function assessCandidates(
       continue;
     }
     const slack = FULL_PERCENT - worst.percent;
-    if (slack < config.minCandidateSlackPercent) {
+    const minSlack = emergency ? config.emergencySlackPercent : config.minCandidateSlackPercent;
+    if (slack < minSlack) {
       reject(
         account.id,
-        `headroom of ${Math.round(slack)}%, below the ${config.minCandidateSlackPercent}% minimum to receive the slot`,
+        `headroom of ${Math.round(slack)}%, below the ${minSlack}% minimum to receive the slot`,
         RejectionCode.BelowMinSlack,
       );
       if (worst.percent >= threshold) limited.push({ accountId: account.id, worst, sample });
@@ -887,7 +917,10 @@ function assessCandidates(
     ranking.push({ ...destination, runway });
   }
   ranking.sort(compareDestinations(config.preferClass));
-  const eligible = ranking.filter((candidate) => pickDestination([candidate], activeWorst) !== undefined);
+  const gain = gainFor(config, emergency);
+  const eligible = ranking.filter(
+    (candidate) => pickDestination([candidate], activeWorst, gain) !== undefined,
+  );
   const order = orderByRunway(eligible, config.minRunwayMinutes);
   const rest = ranking.filter((candidate) => !eligible.includes(candidate));
   for (const candidate of rest) {

@@ -83,7 +83,9 @@ An account that was never measured is never a candidate.
 
 1. **Harvest.** The weekly window resets within `harvestWeekHours` (default 12 hours) and at least `harvestMinSlackPercent` (default 5%) is left, both in the week and in the worst window.
 2. **Below the threshold.**
-3. **At or above the threshold.** It qualifies only if it is lighter than the active account, so with nobody below 90% the accounts are used until all run out.
+3. **At or above the threshold.** It qualifies only if it is lighter than the active account by at least `minDestinationGainPercent` points (default 5), so with nobody below the threshold the accounts are used until all run out, but two accounts between 85% and 96% do not trade the slot back and forth for a point or two. With only such candidates the account stays (`no-lighter`) and the owner is told once per situation (`noGainKey` in `auto-state.json`).
+
+**Emergency.** When the active account is blocked, a limit was just reported, it is at 99% or more, or it is projected to overflow before the next reading, the floor is relaxed: a destination needs only `emergencySlackPercent` (default 1) points of measured headroom in both windows (5 h and week still have to be measured, the login valid, the vault copy fresh), and the minimum gain does not apply, so the last drops of an account are used instead of waiting for a reset. The origin is left at or near 100%, so no swap goes back. When every account is spent the existing `wait` notice says when the first one returns, once.
 
 Within each tier: the headroom that **expires first** goes first (earliest deadline first; an unknown expiry goes last), then the one with more headroom, then the preferred class (`preferClass`, default `work`), then the id.
 
@@ -276,7 +278,9 @@ All parameters live in `auto.json` with defaults; `cca auto enable` changes them
 
 | Option of `cca auto enable`  | Field                         | Default | Purpose                                                                                                                                                          |
 | ---------------------------- | ----------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--threshold`                | `thresholdPercent`            | 90      | Leave here when the reset is far                                                                                                                                 |
+| `--threshold`                | `thresholdPercent`            | 85      | Leave here when the reset is far                                                                                                                                 |
+| `--min-destination-gain`     | `minDestinationGainPercent`   | 5       | A destination above the threshold must be this many points lighter than the active account                                                                       |
+| `--emergency-slack`          | `emergencySlackPercent`       | 1       | Headroom a destination needs when the active account is blocked, at 99% or about to overflow                                                                     |
 | `--near-reset-5h-min`        | `nearResetFiveHourMinutes`    | 45      | A 5 hour reset within this many minutes counts as near                                                                                                           |
 | `--near-reset-week-h`        | `nearResetWeekHours`          | 12      | A weekly reset within this many hours counts as near                                                                                                             |
 | `--near-reset-ceiling`       | `nearResetCeilingPercent`     | 98      | How far to go with a near reset                                                                                                                                  |

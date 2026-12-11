@@ -8,11 +8,13 @@ import {
   DEFAULT_CEILING_PERCENT,
   DEFAULT_CHECK_MAX_SECONDS,
   DEFAULT_CHECK_MIN_SECONDS,
+  DEFAULT_EMERGENCY_SLACK_PERCENT,
   DEFAULT_HARVEST_MIN_SLACK_PERCENT,
   DEFAULT_HARVEST_WEEK_HOURS,
   DEFAULT_INACTIVE_MEASURE_SECONDS,
   DEFAULT_MEASURE_LATENCY_SECONDS,
   DEFAULT_MIN_CANDIDATE_SLACK_PERCENT,
+  DEFAULT_MIN_DESTINATION_GAIN_PERCENT,
   DEFAULT_MIN_MEASURE_SECONDS,
   DEFAULT_NEAR_RESET_CEILING_PERCENT,
   DEFAULT_NEAR_RESET_FIVE_HOUR_MINUTES,
@@ -148,6 +150,8 @@ interface SmartSwapParameter {
     | "checkMaxSeconds"
     | "minMeasureSeconds"
     | "measureLatencySeconds"
+    | "minDestinationGainPercent"
+    | "emergencySlackPercent"
     | "inactiveMeasureSeconds"
     | "swapPersistMinutes"
     | "swapRetryInitialMs"
@@ -287,6 +291,22 @@ const SMART_SWAP_PARAMETERS: readonly SmartSwapParameter[] = [
     key: "inactiveMeasureSeconds",
     min: 0,
     max: null,
+  },
+  {
+    flag: "--min-destination-gain <points>",
+    description:
+      "a destination above the threshold must be at least this many points lighter than the active account (stops ping-pong)",
+    key: "minDestinationGainPercent",
+    min: 0,
+    max: MAX_PERCENT,
+  },
+  {
+    flag: "--emergency-slack <percent>",
+    description:
+      "headroom (in %) a destination needs when the active account is blocked, at 99% or about to overflow",
+    key: "emergencySlackPercent",
+    min: 0,
+    max: MAX_PERCENT,
   },
   {
     flag: "--min-measure-seconds <seconds>",
@@ -1108,7 +1128,8 @@ function describeConfig(config: AutoConfig): string {
         : `custom command ${config.notify.command.join(" ")}`
     }`,
     `Near reset: 5 h window within ${config.nearResetFiveHourMinutes} min (default ${DEFAULT_NEAR_RESET_FIVE_HOUR_MINUTES}) or week within ${config.nearResetWeekHours} h (default ${DEFAULT_NEAR_RESET_WEEK_HOURS}); the active account stays until ${config.nearResetCeilingPercent}% (default ${DEFAULT_NEAR_RESET_CEILING_PERCENT}%)`,
-    `Minimum headroom of a destination account: ${config.minCandidateSlackPercent}% (default ${DEFAULT_MIN_CANDIDATE_SLACK_PERCENT}%)`,
+    `Minimum headroom of a destination account: ${config.minCandidateSlackPercent}% (default ${DEFAULT_MIN_CANDIDATE_SLACK_PERCENT}%); with the active account blocked, at 99% or about to overflow: ${config.emergencySlackPercent}% (default ${DEFAULT_EMERGENCY_SLACK_PERCENT}%)`,
+    `Minimum gain of a destination above the threshold: ${config.minDestinationGainPercent} points lighter than the active account (default ${DEFAULT_MIN_DESTINATION_GAIN_PERCENT}; an emergency takes any lighter one)`,
     `Usage projection: horizon of ${config.projectionHorizonMinutes} min (default ${DEFAULT_PROJECTION_HORIZON_MINUTES}), history of ${config.projectionLookbackMinutes} min (default ${DEFAULT_PROJECTION_LOOKBACK_MINUTES}), short window of ${config.projectionShortMinutes} min (default ${DEFAULT_PROJECTION_SHORT_MINUTES}), minimum span of ${config.projectionMinSpanMinutes} min (default ${DEFAULT_PROJECTION_MIN_SPAN_MINUTES}), safety factor ${config.projectionSafetyFactor} (default ${DEFAULT_PROJECTION_SAFETY_FACTOR})`,
     `Preventive exit: leaves when the projection reaches ${100 - config.safetyMarginPercent}% (safety margin ${config.safetyMarginPercent}%, default ${DEFAULT_SAFETY_MARGIN_PERCENT}%) inside the horizon`,
     `Absolute ceiling: any window at or above ${config.ceilingPercent}% (default ${DEFAULT_CEILING_PERCENT}%) leaves at once, skipping the minimum interval between swaps`,

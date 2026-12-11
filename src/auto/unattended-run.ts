@@ -30,6 +30,7 @@ import { announceIdentityIssues } from "./identity-alert.js";
 import {
   measurementRecoveredText,
   noCandidateText,
+  noGainText,
   overThresholdAlarmText,
   swapDoneText,
   swapFailedText,
@@ -435,6 +436,16 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
   if (!swapping || decision.to === null || !context.apply) {
     if (context.apply && !swapping) {
       await save({ harvest: nextHarvestState(state.harvest, decision, null, activeId), refusal: null });
+      const noGain =
+        decision.action === UnattendedAction.Keep &&
+        decision.reason === UnattendedReason.NoLighterAccount &&
+        decision.situationKey !== null;
+      if (noGain && state.noGainKey !== decision.situationKey) {
+        const notified = await notify(noGainText(snapshot.views, decision, config.minDestinationGainPercent));
+        if (notified) await save({ noGainKey: decision.situationKey });
+      } else if (!noGain && state.noGainKey !== null) {
+        await save({ noGainKey: null });
+      }
       if (
         decision.action === UnattendedAction.Keep &&
         (decision.reason === UnattendedReason.ActiveWithinLimit ||
