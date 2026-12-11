@@ -20,7 +20,7 @@ function usage(
     source: "fixture",
     fiveHourPercent,
     fiveHourResetsAt: fiveHourPercent === null ? null : LATER,
-    weeklyPercent: null,
+    weeklyPercent: fiveHourPercent === null ? null : 0,
     weeklyResetsAt: null,
     blocked: false,
     ...extra,

@@ -49,6 +49,8 @@ const journalSchema = z.object({
   undoneBy: z.string().nullable(),
   /** Who triggered the swap. Optional: journals written by older versions have none. */
   origin: z.enum(ORIGIN_VALUES).optional(),
+  /** Who asked for the swap when it did not come from a terminal (an agent through the MCP server); a label, never a secret. */
+  requestedBy: z.string().nullable().default(null),
 });
 export type JournalRecord = z.infer<typeof journalSchema>;
 
@@ -60,6 +62,7 @@ export interface NewJournal {
   readonly toHash: string | null;
   readonly undoOf?: string;
   readonly origin?: OriginName;
+  readonly requestedBy?: string;
 }
 
 function compactStamp(date: Date): string {
@@ -97,6 +100,7 @@ export class JournalStore {
       undoOf: entry.undoOf ?? null,
       undoneBy: null,
       ...(entry.origin === undefined ? {} : { origin: entry.origin }),
+      requestedBy: entry.requestedBy ?? null,
     };
     await this.save(record);
     return record;

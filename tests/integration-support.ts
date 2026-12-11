@@ -79,14 +79,14 @@ export async function seedUsage(
   box: Sandbox,
   id: string,
   fivePercent: number,
-  weeklyPercent?: number,
+  weeklyPercent: number | null = 0,
 ): Promise<void> {
   await mkdir(join(box.home, "meter-input"), { recursive: true });
   const lines = [
     `anthropic-ratelimit-unified-5h-utilization: ${(fivePercent / 100).toFixed(2)}`,
     "anthropic-ratelimit-unified-5h-reset: 1798588800",
   ];
-  if (weeklyPercent !== undefined) {
+  if (weeklyPercent !== null) {
     lines.push(
       `anthropic-ratelimit-unified-7d-utilization: ${(weeklyPercent / 100).toFixed(2)}`,
       "anthropic-ratelimit-unified-7d-reset: 1798588800",

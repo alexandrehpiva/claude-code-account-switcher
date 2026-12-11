@@ -256,6 +256,19 @@ A program that runs `claude -p` as a process (a WhatsApp assistant, a bot, a scr
 
 If `wa` is missing, not connected, too old for `--source` or fails, `cca` works exactly the same and shows the message in the terminal and in the log of the run instead. A failed notification never undoes a swap. Messages carry account labels only, never email addresses. After installing `wa`, run `cca auto install-schedule` and `cca guard install-schedule` again so the scheduled jobs can find it. Advanced: a custom program can replace `wa` through `notify.command` in `auto.json` (argv, message on standard input). What `cca` consumes is described in [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md), which points to the assistant's own integration document.
 
+## MCP server for agents
+
+`cca mcp` serves a Model Context Protocol server on stdio so an agent can swap accounts in an emergency without the typed confirmation of `cca swap --live` (which stays as it is in the terminal). The safety is in the tools, not in a word to type:
+
+- `cca_status` measures every account now (5 h, week, headroom, whether the login works) and shows which could receive the slot.
+- `cca_recommend` names the best destination.
+- `cca_swap` (`requestedBy` required, optional `to`, `dryRun`, `waitSeconds`) swaps only to a registered account measured now in **both** windows with real headroom. It makes the same backup and identity check as the terminal, retries while open sessions write the slot, writes `requestedBy` into the journal, tells the owner through `wa notify` on every swap, and allows at most three swaps in ten minutes.
+- `cca_undo` goes back to the account that was left.
+
+Register it with `claude mcp add cca -s user -- cca mcp`.
+
+When the active account cannot be measured for `unmeasuredSwapRounds` runs in a row (default 3), the auto-swap moves to an account measured in both windows. It also raises an alarm, once per situation, through `wa notify` when measuring keeps failing or the active account is past the threshold without a swap. Set `alarmSessionId` in `auto.json` to wake an agent session (`--kind question --session <id>`); otherwise the owner gets a plain report.
+
 ## Guard
 
 Swapping accounts depends on internal details of Claude Code (the Keychain item name, how it writes credentials, its locks, the `oauthAccount` key), and Claude Code updates often. The guard checks every new version before auto-swap trusts it. If something broke, it **pauses auto-swap** and can try to repair the code itself.

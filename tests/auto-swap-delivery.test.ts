@@ -131,7 +131,7 @@ function swapped(result: DeliveryResult) {
 }
 
 describe("swap delivery: which exits are urgent", () => {
-  it("given every decision reason, when classified, then exactly blocked, ceiling, projected and threshold are urgent", () => {
+  it("given every decision reason, when classified, then exactly blocked, ceiling, projected, threshold and unmeasured are urgent", () => {
     // Given
     const reasons = Object.values(UnattendedReason);
     // When
@@ -143,6 +143,7 @@ describe("swap delivery: which exits are urgent", () => {
         UnattendedReason.ExitCeiling,
         UnattendedReason.ExitProjected,
         UnattendedReason.ExitThreshold,
+        UnattendedReason.ExitUnmeasured,
       ].sort(),
     );
   });

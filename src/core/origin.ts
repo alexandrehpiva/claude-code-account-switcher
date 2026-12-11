@@ -14,6 +14,8 @@ export const Origin = {
   ManualSwap: "manual-swap",
   /** `cca limit-hit`: an external client (for example an assistant that runs `claude -p`) asked for a swap after a limit error. */
   Client: "client",
+  /** An agent asked through the cca MCP server (`cca mcp`). */
+  Agent: "agent",
   /** A switch detected in the slot that cca did not perform (for example a `/login` or the VS Code extension). */
   External: "external",
 } as const;
@@ -25,6 +27,7 @@ export const ORIGIN_VALUES = [
   Origin.ManualAuto,
   Origin.ManualSwap,
   Origin.Client,
+  Origin.Agent,
   Origin.External,
 ] as const;
 

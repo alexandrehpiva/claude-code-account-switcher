@@ -1,7 +1,7 @@
 import type { AccountClass, AccountId, Reservation, UsageSample } from "../core/types.js";
 import type { AccountView } from "../integration/slot-model.js";
 import { DEFAULT_TIME_ZONE, formatInstant } from "../meter/time.js";
-import { blockState, effectivePercent, hasUsageData } from "../meter/usage-math.js";
+import { blockState, bothWindowsMeasured, effectivePercent, hasUsageData } from "../meter/usage-math.js";
 import { checkFolderPolicy, isPermitted } from "../policy/policy-engine.js";
 import type { Policy } from "../policy/schema.js";
 import { VaultState } from "../swap/constants.js";
@@ -55,6 +55,8 @@ export type UnattendedAction = (typeof UnattendedAction)[keyof typeof Unattended
 export const UnattendedReason = {
   NoActiveAccount: "no-active-account",
   ActiveNotMeasured: "active-not-measured",
+  /** The active account could not be measured for several runs in a row; another one has real headroom in both windows. */
+  ExitUnmeasured: "exit-unmeasured",
   ActiveWithinLimit: "active-within-limit",
   ActiveReserved: "active-reserved",
   MinInterval: "min-interval",
@@ -177,6 +179,8 @@ export interface UnattendedInput {
   readonly limitHit?: boolean;
   /** Burn profiles kept across runs (`UsageHistoryStore.loadProfiles`); absent = learned from `history` alone. */
   readonly burnProfiles?: ReadonlyMap<AccountId, BurnProfile>;
+  /** Consecutive runs in which the active account could not be measured (`auto-state.json`); absent = 0. */
+  readonly unmeasuredRounds?: number;
 }
 
 /** Why an account was not chosen: a code (`blocked-until <ISO>` carries its instant) that stays stable across versions. */
@@ -293,6 +297,8 @@ function decideCore(input: UnattendedInput): UnattendedDecision {
   const activeSample = evidence?.sample;
   const activeWorst = evidence?.worst ?? null;
   if (activeWorst === null || activeSample === undefined) {
+    const blind = unmeasuredExit(input, activeView, blank);
+    if (blind !== null) return blind;
     return {
       ...blank,
       action: UnattendedAction.Keep,
@@ -505,6 +511,47 @@ function activeEvidence(input: UnattendedInput, activeId: AccountId): ActiveEvid
     sample: earlier,
     worst: earlierWorst,
     staleNote: ` (it could not be measured now; the last measurement, ${age} ago, had it at the ceiling)`,
+  };
+}
+
+/**
+ * The measurement of the active account has failed for `unmeasuredSwapRounds` runs in a row: staying put would strand
+ * the owner at a limit nobody can see. Leaves only for an account that was measured in both windows and is below
+ * the threshold (never for one with a week unknown or a blocked one), so the protection against swapping blindly
+ * still holds for every other case.
+ */
+function unmeasuredExit(
+  input: UnattendedInput,
+  activeView: AccountView,
+  blank: Omit<UnattendedDecision, "action" | "reason" | "message">,
+): UnattendedDecision | null {
+  const { config, now } = input;
+  if ((input.unmeasuredRounds ?? 0) < config.unmeasuredSwapRounds) return null;
+  const threshold = config.thresholdPercent;
+  // Stand-in for the unknown active account: at the threshold, so a candidate has to be clearly better.
+  const stand: UsageSample = {
+    accountId: activeView.account.id,
+    measuredAt: now.toISOString(),
+    source: "fixture",
+    fiveHourPercent: threshold,
+    fiveHourResetsAt: null,
+    weeklyPercent: 0,
+    weeklyResetsAt: null,
+    blocked: false,
+  };
+  const worst: WorstUsage = { percent: threshold, window: WorstWindow.FiveHour };
+  const assessment = assessCandidates(input, activeView, stand, worst);
+  const best = assessment.ranking.find((candidate) => candidate.worst.percent < threshold);
+  if (best === undefined) return null;
+  return {
+    ...blank,
+    ranking: assessment.ranking,
+    excluded: assessment.excluded,
+    action: UnattendedAction.Swap,
+    reason: UnattendedReason.ExitUnmeasured,
+    to: best.accountId,
+    toWorst: best.worst,
+    message: `The active account's (${activeView.account.id}) usage could not be measured in ${input.unmeasuredRounds} runs in a row; ${best.accountId} is measured at ${Math.round(best.worst.percent)}% in its tightest window, so moving there instead of waiting for a limit nobody can see.`,
   };
 }
 
@@ -773,6 +820,15 @@ function assessCandidates(
         RejectionCode.VaultObsolete,
       );
       if (worst.percent >= threshold) limited.push({ accountId: account.id, worst, sample });
+      continue;
+    }
+    // A candidate whose week (or 5 h) is unknown is not known to be free: the weekly limit would only show up
+    // after the swap. A blocked account was handled above; this only rules out the unmeasured ones.
+    if (!bothWindowsMeasured(sample)) {
+      excluded.push({
+        accountId: account.id,
+        reason: "the 5 h or the weekly usage was not measured; not counted as free",
+      });
       continue;
     }
     const slack = FULL_PERCENT - worst.percent;

@@ -11,6 +11,7 @@ import { RegistryStore } from "../registry/store.js";
 import { registerVaultAccount } from "../registry/vault-registration.js";
 import { SourceKind, SwapOutcome } from "../swap/constants.js";
 import { SwapRefusedError } from "../swap/errors.js";
+import { swapPatiently } from "../swap/patient-swap.js";
 import { HotSwapper, type SwapReport } from "../swap/swapper.js";
 import { SHARED_OWNER_REFUSAL } from "../swap/vault.js";
 import { type LoginProcessRunner, VaultLogin } from "../swap/vault-login.js";
@@ -367,7 +368,7 @@ export function registerSwapCommands(program: Command, deps: SwapCliDeps = {}): 
     )
     .option(
       "--wait <seconds>",
-      "when another swap holds the lock, queue for up to this many seconds instead of refusing at once (default 0)",
+      "for up to this many seconds, queue when another swap holds the lock and retry when open sessions wrote the slot a moment ago, instead of refusing at once (default 0)",
     )
     .option("--live", "confirms this is the real account, with you present")
     .action(
@@ -416,7 +417,7 @@ export function registerSwapCommands(program: Command, deps: SwapCliDeps = {}): 
         if (!(await authorize(touchesReal, options, "swaps the active account"))) {
           return;
         }
-        show(await swapper.swap(id, { waitMs: waitSeconds * MS_PER_SECOND }));
+        show(await swapPatiently(swapper, id, { waitMs: waitSeconds * MS_PER_SECOND }));
       },
     );
 

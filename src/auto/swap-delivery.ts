@@ -50,6 +50,7 @@ const URGENT_REASONS: readonly UnattendedReason[] = [
   UnattendedReason.ExitCeiling,
   UnattendedReason.ExitProjected,
   UnattendedReason.ExitThreshold,
+  UnattendedReason.ExitUnmeasured,
 ];
 
 /**

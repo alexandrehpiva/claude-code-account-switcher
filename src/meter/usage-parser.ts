@@ -17,9 +17,14 @@ export interface ParsedUsageLine {
   readonly timeZone: string | null;
 }
 
-/** Matches the program's fixed output format (not natural language). */
-const USAGE_LINE =
-  /^\s*Current\s+(session|week)(?:\s*\(([^)]+)\))?\s*:\s*(\d{1,3})%\s*used(?:\s*[·•-]\s*resets\s+(.+?))?\s*$/i;
+/**
+ * Matches the program's fixed output format (not natural language). Heading (`Current session`, `Current week (all
+ * models)`, `Session (5hr)`, `Weekly (7 day)`, `Weekly Fable`), a colon, the percentage, then optional `·` segments
+ * in any number and order (`19m of 5h`, `day 3 of 7`, `resets ...`).
+ */
+const USAGE_LINE = /^\s*(?:Current\s+)?(session|week(?:ly)?)\b([^:]*):\s*(\d{1,3})%\s*used\b(.*)$/i;
+const WEEK_ALL_SCOPE = /^(?:all\s+models|7[\s-]*days?)$/i;
+const RESET_SEGMENT = /^resets\s+(.+)$/i;
 const TRAILING_ZONE = /\s*\(([^)]*)\)\s*$/;
 const MONTH_DAY_TIME = /^([A-Za-z]{3})[a-z]*\s+(\d{1,2})(?:\s+at\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm))?$/i;
 const TIME_ONLY = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)$/i;
@@ -45,18 +50,23 @@ export function parseUsageOutput(output: string): ParsedUsageLine[] {
   for (const raw of output.split(/\r?\n/)) {
     const match = USAGE_LINE.exec(raw);
     if (!match) continue;
-    const scope = (match[2] ?? "").trim();
-    const kind: ParsedUsageLine["kind"] =
-      match[1]?.toLowerCase() === "session"
-        ? "session"
-        : scope === "" || scope.toLowerCase() === "all models"
-          ? "week"
-          : "week_model";
-    const resets = match[4]?.trim() ?? null;
+    const isSession = (match[1] ?? "").toLowerCase() === "session";
+    // The scope is the text after the heading, without the parentheses: `(all models)` -> `all models`.
+    const scope = (match[2] ?? "").replace(/[()]/g, "").trim();
+    const kind: ParsedUsageLine["kind"] = isSession
+      ? "session"
+      : scope === "" || WEEK_ALL_SCOPE.test(scope)
+        ? "week"
+        : "week_model";
+    const resets =
+      (match[4] ?? "")
+        .split(/\s*[·•]\s*|\s+-\s+/)
+        .map((segment) => RESET_SEGMENT.exec(segment.trim())?.[1]?.trim())
+        .find((text) => text !== undefined) ?? null;
     const zoneMatch = resets === null ? null : TRAILING_ZONE.exec(resets);
     lines.push({
       kind,
-      label: scope,
+      label: isSession ? "" : kind === "week" && scope === "" ? "" : scope,
       usedPercent: Math.min(100, Number(match[3])),
       resetText: resets === null ? null : resets.replace(TRAILING_ZONE, "").trim(),
       timeZone: zoneMatch?.[1]?.trim() || null,
