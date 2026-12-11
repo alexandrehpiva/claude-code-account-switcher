@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import type { Command } from "commander";
 import { AutoConfigStore } from "../auto/auto-config.js";
 import { type CommandRunner, realCommandRunner } from "../auto/command-runner.js";
@@ -12,6 +13,17 @@ import type { ProcessRunner } from "../meter/usage-source.js";
 import { createNotifier } from "../notify/create-notifier.js";
 import type { ExecutableResolver } from "../notify/notifier.js";
 import { createSwapRuntime, type SwapCliDeps } from "./swap-commands.js";
+
+/** Version of the installed package (`dist/cli` and `src/cli` both sit two folders below `package.json`). */
+function packageVersion(): string {
+  try {
+    const raw: unknown = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
+    const version = (raw as { version?: unknown }).version;
+    return typeof version === "string" ? version : "0.0.0";
+  } catch {
+    return "0.0.0";
+  }
+}
 
 export interface McpCliDeps extends SwapCliDeps {
   readonly env?: CcaEnv;
@@ -57,7 +69,7 @@ export function registerMcpCommands(program: Command, deps: McpCliDeps = {}): vo
         configStore,
         notifier,
       });
-      const server = new McpServer(tools, deps.version ?? "0.0.0", (line) =>
+      const server = new McpServer(tools, deps.version ?? packageVersion(), (line) =>
         process.stdout.write(`${line}\n`),
       );
       await (deps.serve ?? serveStdio)(server);
