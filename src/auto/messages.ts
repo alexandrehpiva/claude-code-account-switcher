@@ -69,3 +69,18 @@ export function swapRefusedText(
   const to = labelOf(views, decision.to ?? "?");
   return `The Claude Code account swap from ${from} to ${to} was refused for safety in ${rounds} consecutive runs, because the slot was being written by open Claude Code sessions. Nothing was swapped; still ${from}. I keep trying on every run. Details: cca swap-log.`;
 }
+
+export function unmeasuredAlarmText(views: readonly AccountView[], activeId: string, rounds: number): string {
+  const active = labelOf(views, activeId);
+  return `ALARM cca: the usage of the active Claude Code account (${active}) could not be measured in ${rounds} runs in a row, and no other account was measured with real headroom to move to. Nothing was swapped. Check with the cca MCP tool cca_status (live) and, if needed, cca_swap to a measured account with headroom.`;
+}
+
+export function overThresholdAlarmText(
+  views: readonly AccountView[],
+  activeId: string,
+  percent: number,
+  thresholdPercent: number,
+): string {
+  const active = labelOf(views, activeId);
+  return `ALARM cca: the active Claude Code account (${active}) is at ${Math.round(percent)}%, above the ${thresholdPercent}% threshold, and the automatic swap did not move it. Check with the cca MCP tool cca_status and, if there is an account with headroom, use cca_swap.`;
+}

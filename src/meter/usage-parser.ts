@@ -60,7 +60,7 @@ export function parseUsageOutput(output: string): ParsedUsageLine[] {
         : "week_model";
     const resets =
       (match[4] ?? "")
-        .split(/\s*[·•]\s*/)
+        .split(/\s*[·•]\s*|\s+-\s+/)
         .map((segment) => RESET_SEGMENT.exec(segment.trim())?.[1]?.trim())
         .find((text) => text !== undefined) ?? null;
     const zoneMatch = resets === null ? null : TRAILING_ZONE.exec(resets);

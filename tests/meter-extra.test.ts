@@ -110,8 +110,13 @@ describe("meter: usage math", () => {
   it("given windows, when computing headroom and next reset, then the tightest window rules and only future resets count", () => {
     expect(headroomPercent(sample(), NOW)).toBeNull();
     expect(headroomPercent(sample({ fiveHourPercent: 30, weeklyPercent: 70 }), NOW)).toBe(30);
-    expect(headroomPercent(sample({ fiveHourPercent: 120 }), NOW)).toBe(0);
-    expect(headroomPercent(sample({ fiveHourPercent: 90, fiveHourResetsAt: ONE_HOUR_AGO }), NOW)).toBe(100);
+    expect(headroomPercent(sample({ fiveHourPercent: 120, weeklyPercent: 0 }), NOW)).toBe(0);
+    expect(
+      headroomPercent(sample({ fiveHourPercent: 90, fiveHourResetsAt: ONE_HOUR_AGO, weeklyPercent: 0 }), NOW),
+    ).toBe(100);
+    // A week that was not measured never reads as free headroom.
+    expect(headroomPercent(sample({ fiveHourPercent: 10 }), NOW)).toBeNull();
+    expect(headroomPercent(sample({ weeklyPercent: 10 }), NOW)).toBeNull();
     expect(nextReset(sample(), NOW)).toBeNull();
     expect(nextReset(sample({ fiveHourResetsAt: IN_TWO_HOURS, weeklyResetsAt: IN_ONE_HOUR }), NOW)).toEqual(
       new Date(IN_ONE_HOUR),

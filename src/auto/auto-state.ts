@@ -36,6 +36,10 @@ const autoStateSchema = z.strictObject({
   lastTickAt: z.iso.datetime({ offset: true }).nullable().default(null),
   /** When usage was last really measured (not read from the cache). */
   lastMeasuredAt: z.iso.datetime({ offset: true }).nullable().default(null),
+  /** Consecutive runs in which the active account could not be measured. */
+  unmeasuredRounds: z.number().int().min(0).default(0),
+  /** Alarm already sent for this situation (kind + account), so it is sent once until the situation changes. */
+  alarmKey: z.string().nullable().default(null),
   /** The last `auto.decision` event written (action, reason, time): a repeated `keep` is not written again for a while. */
   lastDecisionEvent: z
     .strictObject({
@@ -61,6 +65,8 @@ export function emptyAutoState(): AutoState {
     nextCheckAt: null,
     lastTickAt: null,
     lastMeasuredAt: null,
+    unmeasuredRounds: 0,
+    alarmKey: null,
     lastDecisionEvent: null,
   };
 }

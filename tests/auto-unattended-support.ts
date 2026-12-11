@@ -109,7 +109,7 @@ export async function seedUsage(
   lab: Lab,
   id: string,
   five: number,
-  week?: number,
+  week: number | null = 0,
   resetEpoch = 1798588800,
 ): Promise<void> {
   await mkdir(join(lab.paths.home, "meter-input"), { recursive: true });
@@ -117,7 +117,7 @@ export async function seedUsage(
     `anthropic-ratelimit-unified-5h-utilization: ${(five / 100).toFixed(2)}`,
     `anthropic-ratelimit-unified-5h-reset: ${resetEpoch}`,
   ];
-  if (week !== undefined) {
+  if (week !== null) {
     lines.push(
       `anthropic-ratelimit-unified-7d-utilization: ${(week / 100).toFixed(2)}`,
       "anthropic-ratelimit-unified-7d-reset: 1798588800",

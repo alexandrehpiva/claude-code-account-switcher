@@ -10,6 +10,7 @@ import { isAnthropicMeasurable } from "../integration/slot-model.js";
 import { createDefaultMeter } from "../meter/default-meter.js";
 import { MeterOrigin } from "../meter/usage-meter.js";
 import type { ProcessRunner } from "../meter/usage-source.js";
+import { raiseAlarm } from "../notify/alarm.js";
 import { createNotifier } from "../notify/create-notifier.js";
 import { type ExecutableResolver, type Notifier, NotifyChannel } from "../notify/notifier.js";
 import { PolicyStore } from "../policy/policy-store.js";
@@ -24,7 +25,14 @@ import type { AutoConfig } from "./auto-config.js";
 import { type AutoState, AutoStateStore, nextHarvestState } from "./auto-state.js";
 import { type CheckInterval, checkIntervalAfter } from "./check-interval.js";
 import type { CommandRunner } from "./command-runner.js";
-import { noCandidateText, swapDoneText, swapFailedText, swapRefusedText } from "./messages.js";
+import {
+  noCandidateText,
+  overThresholdAlarmText,
+  swapDoneText,
+  swapFailedText,
+  swapRefusedText,
+  unmeasuredAlarmText,
+} from "./messages.js";
 import { discoverOpenFolders } from "./open-folders.js";
 import { RunLock } from "./run-lock.js";
 import {
@@ -231,6 +239,11 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
     await save({ lastMeasuredAt: now.toISOString() });
   }
 
+  // The active account counts as unmeasured when this run got no reading for it; the counter is what lets a
+  // measurement that keeps failing stop freezing the swap (see `unmeasuredExit`).
+  const activeReading = readings.find((reading) => reading.accountId === activeId);
+  const activeUnmeasured = activeId !== null && activeReading?.measured !== true;
+  const unmeasuredRounds = activeUnmeasured ? state.unmeasuredRounds + 1 : 0;
   const decision = decideUnattended({
     config,
     views: snapshot.views,
@@ -248,7 +261,9 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
     burnProfiles: await history.loadProfiles(),
     harvest: state.harvest,
     limitHit: context.limitHit === true,
+    unmeasuredRounds,
   });
+  if (context.apply && unmeasuredRounds !== state.unmeasuredRounds) await save({ unmeasuredRounds });
   if (context.apply) {
     try {
       await history.record(
@@ -283,6 +298,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
     }
   }
   log(`${decision.action}: ${decision.message}`);
+  if (context.apply) await alarmIfStuck(context, snapshot.views, decision, unmeasuredRounds, state, save);
 
   const notifier =
     context.notifier ??
@@ -624,4 +640,55 @@ function notifyEvent(
     message,
     ...(channel === undefined ? {} : { channel }),
   };
+}
+
+/**
+ * Wakes the owner (and an agent session, when `alarmSessionId` is set) when the automatic swap cannot protect the
+ * active account: its measurement keeps failing, or it is past the threshold and no swap is happening. Sent once per
+ * situation (`alarmKey`); a calm run clears the key so the next trouble alarms again.
+ */
+async function alarmIfStuck(
+  context: UnattendedContext,
+  views: Parameters<typeof unmeasuredAlarmText>[0],
+  decision: UnattendedDecision,
+  unmeasuredRounds: number,
+  state: AutoState,
+  save: (patch: Partial<AutoState>) => Promise<void>,
+): Promise<void> {
+  const { config } = context;
+  const activeId = decision.from;
+  const swapping = decision.action === UnattendedAction.Swap && decision.to !== null;
+  let key: string | null = null;
+  let text = "";
+  // `wait` (no account has headroom) already has its own notification and nothing an agent could do about it.
+  if (activeId !== null && !swapping && decision.action !== UnattendedAction.Wait) {
+    if (
+      decision.reason === UnattendedReason.ActiveNotMeasured &&
+      unmeasuredRounds >= config.unmeasuredSwapRounds
+    ) {
+      key = `unmeasured:${activeId}`;
+      text = unmeasuredAlarmText(views, activeId, unmeasuredRounds);
+    } else if (decision.fromWorst !== null && decision.fromWorst.percent >= config.thresholdPercent) {
+      key = `over-threshold:${activeId}`;
+      text = overThresholdAlarmText(views, activeId, decision.fromWorst.percent, config.thresholdPercent);
+    }
+  }
+  if (key === null) {
+    if (state.alarmKey !== null) await save({ alarmKey: null });
+    return;
+  }
+  if (state.alarmKey === key) return;
+  const channel = await raiseAlarm({
+    runner: context.commands,
+    ...(context.resolveExecutable === undefined ? {} : { resolveExecutable: context.resolveExecutable }),
+    sessionId: config.alarmSessionId,
+    text,
+  });
+  context.log(
+    channel === null
+      ? "Alarm: could not be delivered; trying again on the next run."
+      : `Alarm sent (${channel}).`,
+  );
+  // Remembered only after it went out: an alarm that failed is retried next run.
+  if (channel !== null) await save({ alarmKey: key });
 }

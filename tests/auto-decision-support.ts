@@ -34,7 +34,8 @@ export function sample(id: string, win: Win): UsageSample {
     source: "fixture",
     fiveHourPercent: win.five ?? null,
     fiveHourResetsAt: win.fiveReset ?? null,
-    weeklyPercent: win.week ?? null,
+    // A week that is left out of the fixture is a calm week; an explicit null is a week that was not measured.
+    weeklyPercent: win.week === undefined ? 0 : win.week,
     weeklyResetsAt: win.weekReset ?? null,
     blocked: win.blocked ?? false,
   };
@@ -80,6 +81,8 @@ export interface DecideSpec {
   readonly limitHit?: boolean;
   /** The active account has no current measurement (only the history). */
   readonly activeUnmeasured?: boolean;
+  /** Consecutive runs in which the active account could not be measured. */
+  readonly unmeasuredRounds?: number;
 }
 
 export const FAR = at(3 * DAY);
@@ -107,5 +110,6 @@ export function decide(spec: DecideSpec) {
       spec.lastSwapMinutesAgo === undefined ? null : new Date(NOW_MS - spec.lastSwapMinutesAgo * MIN),
     history: new Map([["a", (spec.history ?? []).map((win) => sample("a", win))]]),
     ...(spec.limitHit === undefined ? {} : { limitHit: spec.limitHit }),
+    ...(spec.unmeasuredRounds === undefined ? {} : { unmeasuredRounds: spec.unmeasuredRounds }),
   });
 }

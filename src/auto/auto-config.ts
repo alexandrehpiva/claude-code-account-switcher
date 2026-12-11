@@ -43,6 +43,8 @@ export const DEFAULT_MIN_MEASURE_SECONDS = 30;
 export const DEFAULT_MIN_RUNWAY_MINUTES = 15;
 /** Capacity: when no load is known and sessions are open, a candidate is judged at this 5 h pace (points per minute; 0 = no floor). */
 export const DEFAULT_UNKNOWN_LOAD_PERCENT_PER_MINUTE = 1;
+/** The active account could not be measured in this many runs in a row: it leaves for a measured account with headroom. */
+export const DEFAULT_UNMEASURED_SWAP_ROUNDS = 3;
 const MAX_PERCENT = 100;
 
 // Waking sessions that a usage limit stopped (`cca wake`); see docs/SMART-SWAP.md, "Waking stopped sessions".
@@ -124,6 +126,12 @@ const autoConfigShape = z.strictObject({
   checkMinSeconds: z.number().min(5).default(DEFAULT_CHECK_MIN_SECONDS),
   checkMaxSeconds: z.number().min(5).default(DEFAULT_CHECK_MAX_SECONDS),
   minMeasureSeconds: z.number().min(0).default(DEFAULT_MIN_MEASURE_SECONDS),
+  unmeasuredSwapRounds: z.number().int().min(1).default(DEFAULT_UNMEASURED_SWAP_ROUNDS),
+  /**
+   * An agent session to wake when the measurement keeps failing or the active account passes the threshold without
+   * a swap (`wa notify --kind question --session <id>`); null = a plain report to the owner.
+   */
+  alarmSessionId: z.string().min(1).nullable().default(null),
   // Swap delivery block.
   swapPersistMinutes: z.number().min(0).default(DEFAULT_SWAP_PERSIST_MINUTES),
   swapRetryInitialMs: z.number().min(100).default(DEFAULT_SWAP_RETRY_INITIAL_MS),
