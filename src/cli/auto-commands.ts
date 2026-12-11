@@ -151,6 +151,8 @@ interface SmartSwapParameter {
     | "checkMaxSeconds"
     | "minMeasureSeconds"
     | "measureLatencySeconds"
+    | "weekPerFiveHourPoint"
+    | "fiveHourRenewalMinutes"
     | "minDestinationGainPercent"
     | "emergencySlackPercent"
     | "inactiveMeasureSeconds"
@@ -308,6 +310,21 @@ const SMART_SWAP_PARAMETERS: readonly SmartSwapParameter[] = [
     key: "emergencySlackPercent",
     min: 0,
     max: MAX_PERCENT,
+  },
+  {
+    flag: "--week-per-five-hour-point <points>",
+    description:
+      "effective slack: week points that one 5 h point costs (learned per account from the history when it is long enough)",
+    key: "weekPerFiveHourPoint",
+    min: 0.001,
+    max: null,
+  },
+  {
+    flag: "--five-hour-renewal-min <minutes>",
+    description: "effective slack: a 5 h window resetting within this many minutes counts as renewed",
+    key: "fiveHourRenewalMinutes",
+    min: 0,
+    max: null,
   },
   {
     flag: "--min-measure-seconds <seconds>",

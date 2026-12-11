@@ -204,6 +204,22 @@ To react the moment a limit is hit, add a Claude Code `StopFailure` hook that ru
 
 Put this in `~/.claude/settings.json`. Remove the hook to turn the instant run off. If you installed the hook before the wake feature existed, nothing has to change in `settings.json`: the script is the same file, and an updated checkout (plus `pnpm build`) is enough.
 
+### Effective slack and precision
+
+The goal is to spend every account up to about 99% before its reset, without the active one ever running out. The swap threshold (85% by default) is where the active account leaves; the other accounts are ranked by how much they can really spend, with the soonest-expiring quota first (use it or lose it).
+
+Effective slack combines the two windows, in 5 h points:
+
+```
+five       = (100 - 5h used) + (100 if the 5 h window resets within fiveHourRenewalMinutes)
+weekInFive = (100 - week used) / weekPerFiveHourPoint
+slack      = min(five, weekInFive)      # the binding window decides
+```
+
+An account at 5 h 10% / week 97% has 3 real week points (about 20 five-hour points) and is not a destination; one at 5 h 80% resetting in 20 min with the week at 30% has more than 100 points. `weekPerFiveHourPoint` defaults to 0.15 (measured: +80 points of 5 h cost +13 of the week) and is learned per account from the history when it has at least 10 points of 5 h rise. The same value, in the binding window's own percent, is the minimum headroom a destination needs.
+
+Precision: `claude -p /usage` prints whole percents, so a reading of 99% means 99.0 to 99.99 and is treated as at the ceiling. Header and statusline sources keep their fraction (for example 99.5) and the projection uses it; no file in the default setup writes header captures, so decisions run on whole percents today.
+
 ### Waking stopped sessions
 
 When an account hits its limit, every Claude Code session on it stops, and swapping the login does not restart them. `cca` keeps track of them and brings them back:

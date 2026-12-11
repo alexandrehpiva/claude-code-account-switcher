@@ -22,6 +22,7 @@ import {
   orderByRunway,
   type RunwayEstimate,
 } from "./capacity.js";
+import { effectiveSlack, learnWeekPerFiveHourPoint } from "./effective-slack.js";
 import {
   compareDestinations,
   describeDestination,
@@ -152,8 +153,10 @@ export interface DestinationView {
   readonly accountId: AccountId;
   readonly class: AccountClass;
   readonly worst: WorstUsage;
-  /** 100 minus the worst window. */
+  /** Effective headroom in the percentage of the window that binds it (100 minus the worst window when not computed). */
   readonly slackPercent: number;
+  /** Effective headroom in 5 h points (see effective-slack.ts): the ranking unit; absent = use `slackPercent`. */
+  readonly effectivePoints?: number;
   /** When the headroom expires (reset of the window limiting it); null = unknown. */
   readonly slackExpiresAt: Date | null;
   readonly tier: DestinationTier;
@@ -896,7 +899,9 @@ function assessCandidates(
       });
       continue;
     }
-    const slack = FULL_PERCENT - worst.percent;
+    // Real headroom: what is left before ANY window stops the account, not just the worst window's leftover.
+    const candidateParams = withLearnedWeekRatio(config, input.history?.get(account.id) ?? []);
+    const slack = effectiveSlack(sample, now, candidateParams)?.slackPercent ?? FULL_PERCENT - worst.percent;
     const minSlack = emergency ? config.emergencySlackPercent : config.minCandidateSlackPercent;
     if (slack < minSlack) {
       reject(
@@ -907,7 +912,7 @@ function assessCandidates(
       if (worst.percent >= threshold) limited.push({ accountId: account.id, worst, sample });
       continue;
     }
-    const destination = destinationOf(account.id, account.class, sample, worst, config, now);
+    const destination = destinationOf(account.id, account.class, sample, worst, candidateParams, now);
     const candidateCapacity = capacityOf(input, view);
     const ratio = capacityRatio(activeCapacity, candidateCapacity);
     const load = loadForCandidate(measuredLoad, {
@@ -1064,4 +1069,11 @@ function returnTime(sample: UsageSample, now: Date, threshold: number): Date | n
   );
   if (resets.length > 0) return new Date(Math.max(...resets));
   return block.blocked ? block.until : null;
+}
+
+/** The config with this account's own week-per-5 h cost when its history is long enough to learn it (kept sane). */
+function withLearnedWeekRatio(config: AutoConfig, history: readonly UsageSample[]): AutoConfig {
+  const learned = learnWeekPerFiveHourPoint(history);
+  if (learned === null) return config;
+  return { ...config, weekPerFiveHourPoint: Math.min(1, Math.max(0.02, learned)) };
 }

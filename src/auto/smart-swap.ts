@@ -5,6 +5,7 @@ import { formatInstant } from "../meter/time.js";
 import { effectivePercent } from "../meter/usage-math.js";
 import type { AutoConfig } from "./auto-config.js";
 import { type CheckPaceParams, lookaheadMinutes } from "./check-pace.js";
+import { effectiveSlack } from "./effective-slack.js";
 import { projectUsage } from "./projection.js";
 import {
   DestinationTier,
@@ -46,6 +47,8 @@ export type SmartSwapParams = Pick<
   | "projectionMinSpanMinutes"
   | "projectionSafetyFactor"
   | "minRunwayMinutes"
+  | "weekPerFiveHourPoint"
+  | "fiveHourRenewalMinutes"
   | "checkMinSeconds"
   | "checkMaxSeconds"
   | "measureLatencySeconds"
@@ -221,7 +224,8 @@ export function destinationTier(
   params: SmartSwapParams,
   now: Date,
 ): DestinationTier {
-  const slack = FULL_PERCENT - worst.percent;
+  // The harvest minimum is real headroom (effective slack), not just the worst window's leftover.
+  const slack = effectiveSlack(sample, now, params)?.slackPercent ?? FULL_PERCENT - worst.percent;
   if (weekHarvestable(sample, params, now) && slack >= params.harvestMinSlackPercent)
     return DestinationTier.Harvest;
   return worst.percent < params.thresholdPercent
@@ -240,17 +244,19 @@ export function destinationOf(
 ): DestinationView {
   const tier = destinationTier(sample, worst, params, now);
   const weekReset = readingOf(sample, WorstWindow.Week, now)?.resetsAt ?? null;
+  const effective = effectiveSlack(sample, now, params);
   return {
     accountId,
     class: accountClass,
     worst,
-    slackPercent: FULL_PERCENT - worst.percent,
+    slackPercent: effective?.slackPercent ?? FULL_PERCENT - worst.percent,
+    ...(effective === null ? {} : { effectivePoints: effective.points }),
     slackExpiresAt: tier === DestinationTier.Harvest ? weekReset : slackExpiresAt(sample, worst, now),
     tier,
   };
 }
 
-/** Order: tier, headroom that expires first (unknown last), more headroom, preferred class, id. */
+/** Order: tier, headroom that expires first (unknown last), more effective headroom (5 h points, see effective-slack.ts), preferred class, id. */
 export function compareDestinations(
   preferClass: AccountClass,
 ): (a: DestinationView, b: DestinationView) => number {
@@ -259,7 +265,9 @@ export function compareDestinations(
     const aExpiry = a.slackExpiresAt?.getTime() ?? Number.POSITIVE_INFINITY;
     const bExpiry = b.slackExpiresAt?.getTime() ?? Number.POSITIVE_INFINITY;
     if (aExpiry !== bExpiry) return aExpiry < bExpiry ? -1 : 1;
-    if (a.slackPercent !== b.slackPercent) return b.slackPercent - a.slackPercent;
+    const aPoints = a.effectivePoints ?? a.slackPercent;
+    const bPoints = b.effectivePoints ?? b.slackPercent;
+    if (aPoints !== bPoints) return bPoints - aPoints;
     const aPreferred = a.class === preferClass;
     const bPreferred = b.class === preferClass;
     if (aPreferred !== bPreferred) return aPreferred ? -1 : 1;

@@ -132,6 +132,21 @@ The decision carries each candidate's `runway` (minutes, limiting window, load, 
 
 Example: fifteen agents on a Pro account at 91% (6 points per minute, 7.5 pessimistic). `personal` (Pro, 20%) would take 80 / 7.5 = about 11 min; `work-b` (Max, 40%) takes 60 / (7.5 / 5) = 40 min. `personal` comes first by deadline, but it is passed over and `work-b` receives the slot.
 
+### Effective slack
+
+Candidates are judged by what they can really spend, not by the worst window alone. `effective-slack.ts` computes
+`min(five, weekInFive)` in 5 h points, where `five` is the 5 h leftover (plus a whole renewal when that window resets
+within `fiveHourRenewalMinutes`, default 30) and `weekInFive` is the week leftover divided by `weekPerFiveHourPoint`
+(default 0.15; learned per account from the history once it holds 10 points of 5 h rise). The minimum headroom
+(`minCandidateSlackPercent`, `emergencySlackPercent`, the harvest minimum) is checked on the binding window's own percent;
+the ranking uses the points as the tiebreak after the tier and the expiry. Goal: spend every account up to about 99%
+before its reset without running the active one out; the active account still leaves at the threshold, and when it is
+the last usable account it stays on it up to the ceiling. A 5 h leftover is not harvested with a swap there and back
+(a 30 min gain does not pay for two swaps); only the week is.
+
+Precision: `/usage` prints whole percents (checked on this machine), so 99% means 99.0 to 99.99 and exits at once (ceiling
+97). Header and statusline sources keep the fraction and the projection uses it; nothing writes `meter-input` files by default.
+
 ## 3. Harvesting expiring headroom
 
 When the active account does not need to leave, and a candidate is in the harvest tier, and the active account is not itself harvesting (its own week does not reset within `harvestWeekHours`), the run swaps to that candidate (`harvest-expiring`). It respects the minimum interval and a reservation of the active account, and it is skipped when the harvested account would not last the minimum runway under the current load. The harvest is remembered in `auto-state.json`: the harvested account, the account it came from, and the reset of the harvested week.

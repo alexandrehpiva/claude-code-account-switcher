@@ -53,6 +53,13 @@ export const DEFAULT_MIN_RUNWAY_MINUTES = 15;
 export const DEFAULT_UNKNOWN_LOAD_PERCENT_PER_MINUTE = 1;
 /** The active account could not be measured in this many runs in a row: it leaves for a measured account with headroom. */
 export const DEFAULT_UNMEASURED_SWAP_ROUNDS = 3;
+/**
+ * Effective slack: week points one 5 h point costs. Measured on one Team account on 2026-12-11 (5 h +80 points while
+ * the week rose +13), so 0.16; the run learns its own value per account from the history when it has enough.
+ */
+export const DEFAULT_WEEK_PER_FIVE_HOUR_POINT = 0.15;
+/** Effective slack: a 5 h window that resets within this many minutes counts as renewed (its leftover is spent first). */
+export const DEFAULT_FIVE_HOUR_RENEWAL_MINUTES = 30;
 const MAX_PERCENT = 100;
 
 // Waking sessions that a usage limit stopped (`cca wake`); see docs/SMART-SWAP.md, "Waking stopped sessions".
@@ -137,6 +144,8 @@ const autoConfigShape = z.strictObject({
   checkMaxSeconds: z.number().min(5).default(DEFAULT_CHECK_MAX_SECONDS),
   minMeasureSeconds: z.number().min(0).default(DEFAULT_MIN_MEASURE_SECONDS),
   measureLatencySeconds: z.number().min(0).default(DEFAULT_MEASURE_LATENCY_SECONDS),
+  weekPerFiveHourPoint: z.number().positive().default(DEFAULT_WEEK_PER_FIVE_HOUR_POINT),
+  fiveHourRenewalMinutes: z.number().min(0).default(DEFAULT_FIVE_HOUR_RENEWAL_MINUTES),
   inactiveMeasureSeconds: z.number().min(0).default(DEFAULT_INACTIVE_MEASURE_SECONDS),
   unmeasuredSwapRounds: z.number().int().min(1).default(DEFAULT_UNMEASURED_SWAP_ROUNDS),
   /**
