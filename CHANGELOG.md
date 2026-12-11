@@ -4,6 +4,29 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-11
+
+This release answers the request that the monitor never again leaves an account to run out while another one has room: it leaves earlier, looks faster the closer it gets, tells an agent exactly what broke when it cannot measure, and refuses an account whose folder was logged in as someone else.
+
+### Changed
+
+- The default swap threshold is 85% (it was 90%), for the 5 h window and the week. `auto.json` keeps whatever it already says.
+- The default `checkMinSeconds` is 10 and `minMeasureSeconds` is 5. The interval now counts from the start of a measurement.
+- An account that cannot be measured is retried once a minute instead of twice the minimum.
+- `cca status --live` measures for real (it ignored a cache younger than 5 minutes before).
+
+### Added
+
+- Adaptive pace of the active account: 5 minutes below 60%, 2 minutes from 60 to 75%, then 60 seconds shrinking to the minimum at the exit, and never so long that six readings do not fit before the exit at the current rate. A scheduled run stays in the process and measures again by itself while the wait is 45 seconds or less (a burst of up to 10 minutes), under a measurement lock so two measurements never overlap.
+- Projection to the threshold: a window that would reach the exit before the next reading is in hand makes the account leave now (`exit-projected`).
+- Only the active account is measured every run; the others every `inactiveMeasureSeconds` (240) and from the cache in between. New `measureLatencySeconds` (30).
+- Alarm for a failing measurement: after `unmeasuredSwapRounds` runs (3) one alarm wakes the session with the exact error (kind of process failure, or the shape of an unrecognized `/usage` output), what may have changed and what to do; it is not repeated while the error is the same, and one message goes out when the measurement works again. With it the slot already moves to the account with the most real headroom, or, when none qualifies, the alarm lists every account with the reason and the time the first one returns.
+- Identity guard: a registered folder logged in as a different account, or as another registered account, is not eligible, is not measured and is not counted as headroom; `cca status` and `cca_status` say why, the owner is told once, and it is accepted again on its own when the folder holds the right login. The usage cache drops a sample taken under another identity.
+- Minimum gain (`minDestinationGainPercent`, 5) for a destination above the threshold, so two accounts between 85 and 96% do not trade places; the last headroom (`emergencySlackPercent`, 1) is accepted when the active account is blocked, at 99% or about to overflow.
+- Effective slack across the two windows (`weekPerFiveHourPoint`, `fiveHourRenewalMinutes`): the points of 5 h an account can still spend before any limit, weighing the week against the window and the window's coming reset. See the README.
+- When every account is spent, the slot moves to the one that returns first (`moveToFirstReturn`), one notice names the time, and when one returns a single alarm lists the sessions that stopped (id, folder, time, last action, resume command) without waking any. Transcripts with a limit record trigger an immediate fresh measurement.
+- A reserved active account at the ceiling leaves; an old reading no longer stands in for an account that could not be measured now; the first tick after a silent gap raises an alarm.
+
 ## [0.3.0] - 2026-12-11
 
 This release answers an incident in which the active account hit its limit while the automatic swap kept saying "not measured": `claude -p /usage` had started to print elapsed-time segments, which the parser could not read.

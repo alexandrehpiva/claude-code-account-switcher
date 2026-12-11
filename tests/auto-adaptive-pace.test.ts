@@ -20,7 +20,6 @@ import {
 
 const PARAMS = defaultAutoConfig();
 const EXIT = DEFAULT_THRESHOLD_PERCENT;
-const WEEK_RESET = at(3 * 24 * 60 * MIN);
 
 function paceAt(percent: number, rate: number | null = null): number {
   return intervalByDistance(EXIT - percent, rate, PARAMS);

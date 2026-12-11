@@ -238,7 +238,7 @@ When an account hits its limit, every Claude Code session on it stops, and swapp
 **Smart swap.** The rule aims to use as much of every account's limit as possible. In short:
 
 - with the reset of the window that holds the active account near, it keeps using it until about 98%;
-- with the reset far away, it leaves at the threshold (90%) so more than one account keeps headroom;
+- with the reset far away, it leaves at the threshold (85%) so more than one account keeps headroom;
 - if the recent pace says the account will run out soon, or any window reaches the 97% ceiling, or the account is blocked, it leaves at once, before the limit is hit;
 - leftover weekly headroom that expires within hours (12 h by default) is spent first and then control returns to the original account;
 - among destinations, the headroom that expires first comes first.
