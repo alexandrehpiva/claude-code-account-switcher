@@ -260,6 +260,7 @@ export class Vault {
       state: isActive ? VaultState.Active : VaultState.Parked,
       accountHash: hash,
       vaultObsolete: isActive,
+      vaultIndependent: true,
       label: label ?? existing?.label ?? null,
       source: SourceKind.Login,
       sourceFolder: null,

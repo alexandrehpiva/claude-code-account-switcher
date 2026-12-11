@@ -92,7 +92,7 @@ export function buildAccountViews(
       account: { ...record, vaulted: entry !== undefined },
       role,
       inSlot: state.activeAccountId === record.id,
-      vault: entry === undefined ? null : { state: entry.state, copyObsolete: entry.vaultObsolete },
+      vault: entry === undefined ? null : { state: entry.state, copyObsolete: entry.vaultObsolete && entry.vaultIndependent !== true },
       runnableNow: blockedReason === null,
       blockedReason,
       identityIssue,
