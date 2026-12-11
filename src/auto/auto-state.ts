@@ -51,6 +51,15 @@ const autoStateSchema = z.strictObject({
   alarmKey: z.string().nullable().default(null),
   /** Identity problems already told to the owner (see `identityAlertKey`); null = none told. */
   identityAlertKey: z.string().nullable().default(null),
+  /** The guard's heartbeat went stale: since when it is suspected, and whether the owner was already told. null = guard fine. */
+  guardAlert: z
+    .strictObject({
+      heartbeatAt: z.string().min(1),
+      suspectSince: z.iso.datetime({ offset: true }),
+      alerted: z.boolean(),
+    })
+    .nullable()
+    .default(null),
   /** The last `auto.decision` event written (action, reason, time): a repeated `keep` is not written again for a while. */
   lastDecisionEvent: z
     .strictObject({
@@ -97,6 +106,7 @@ export function emptyAutoState(): AutoState {
     unmeasuredRounds: 0,
     alarmKey: null,
     identityAlertKey: null,
+    guardAlert: null,
     lastDecisionEvent: null,
     observedRejections: [],
   };

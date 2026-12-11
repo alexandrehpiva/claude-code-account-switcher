@@ -12,8 +12,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Preventive swap: every answered request writes the `anthropic-ratelimit-unified-*` utilization to `meter-input/<account>.txt` (the file the meter already reads; the meter now ignores a capture older than 10 minutes), and a swap is asked for when the worse window reaches `preventivePercent` (default 99).
 - `router.json` gets an `interceptor` block (`enabled`, `maxWaitSeconds`, `releaseSpacingMs`, `preventivePercent`, `maxQueued`). Held request bodies are limited in memory (24 MiB each, 256 MiB together); beyond the limits, or if the gate itself fails, the request is forwarded straight (fail-open).
 
+- Watchdog from outside the monitor: the `guard` job now runs every 5 minutes and reads the heartbeat of the `auto` job. A stopped job, a hung one (live process, no tick) or one that ticks but does not measure is restarted with `launchctl kickstart -k` (up to 3 times per incident) and the assistant is told once per incident (once more if the restarts did not cure it). `cca guard watchdog` runs one pass by hand.
+- The `auto` job checks the guard heartbeat in turn (restarts the guard and tells once if it stays silent), `cca guard status` warns about a silent guard and `cca_status` (MCP) returns a `health` block for both jobs.
+
 ### Fixed
 
+- An independent login (`cca vault login <id> --replace`) done while the account was still live in the slot is no longer overwritten by the older, shared slot token when the account leaves the slot, and `cca status` no longer calls it an obsolete copy.
 - A usage limit that Claude Code already refused (a 429 or a `rate_limit_event` with status `rejected`, or a window measured at 100%) stays on that account until the window resets. A later `/usage` that still shows headroom no longer heals the vault copy and swaps the slot back onto the account that just ran out.
 
 ## [0.4.0] - 2026-12-11

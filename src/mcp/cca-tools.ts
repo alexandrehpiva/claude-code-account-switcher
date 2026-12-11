@@ -4,6 +4,7 @@ import { labelOf } from "../auto/messages.js";
 import { Origin } from "../core/origin.js";
 import type { CcaPaths } from "../core/paths.js";
 import type { ClockPort, UsageSample } from "../core/types.js";
+import { readHealth } from "../guard/watchdog.js";
 import { AccountSource } from "../integration/account-source.js";
 import { type AccountView, type IdentityIssue, isAnthropicMeasurable } from "../integration/slot-model.js";
 import { createDefaultMeter } from "../meter/default-meter.js";
@@ -245,6 +246,7 @@ export function createCcaTools(deps: CcaToolsDeps): ToolDefinition[] {
           activeAccountId: result.activeId,
           thresholdPercent: result.config.thresholdPercent,
           accounts: result.accounts,
+          health: await readHealth(deps.paths, result.config, deps.clock.now()),
         }),
       };
     },

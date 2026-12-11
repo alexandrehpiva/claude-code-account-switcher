@@ -52,6 +52,33 @@ const routerCheckSchema = z.strictObject({
 });
 export type RouterCheckState = z.infer<typeof routerCheckSchema>;
 
+export const WatchVerdict = {
+  Healthy: "healthy",
+  /** No heartbeat for longer than the limit and no live process: the job is not running at all. */
+  Stopped: "stopped",
+  /** No heartbeat for longer than the limit but the process is alive: it is stuck. */
+  Hung: "hung",
+  /** The job ticks but the measurement that was due has not happened. */
+  NotMeasuring: "not-measuring",
+} as const;
+export type WatchVerdict = (typeof WatchVerdict)[keyof typeof WatchVerdict];
+
+export const WatchAlertStage = { Detected: "detected", Persisting: "persisting" } as const;
+export type WatchAlertStage = (typeof WatchAlertStage)[keyof typeof WatchAlertStage];
+
+const watchdogSchema = z.strictObject({
+  /** When the watchdog last ran: the guard's own heartbeat, which the auto job and `cca_status` read. */
+  at: isoSchema,
+  verdict: z.enum([WatchVerdict.Healthy, WatchVerdict.Stopped, WatchVerdict.Hung, WatchVerdict.NotMeasuring]),
+  /** Identifies the incident being handled (verdict + the heartbeat it was stale at); null = none. */
+  incidentKey: z.string().nullable(),
+  /** Restarts of the auto job tried for this incident. */
+  restarts: z.number().int().min(0),
+  /** Alerts already sent for this incident: never repeated. */
+  alerted: z.array(z.enum([WatchAlertStage.Detected, WatchAlertStage.Persisting])),
+});
+export type WatchdogState = z.infer<typeof watchdogSchema>;
+
 export const guardStateSchema = z.strictObject({
   version: z.literal(1),
   verified: z.record(z.string(), verifiedSchema),
@@ -65,6 +92,8 @@ export const guardStateSchema = z.strictObject({
   healDeferred: z.record(z.string(), healDeferredSchema).optional(),
   /** Last check of the local router (only exists while the router is installed). */
   router: routerCheckSchema.nullable().optional(),
+  /** Last run of the watchdog of the auto job and the incident it is handling. */
+  watchdog: watchdogSchema.nullable().optional(),
 });
 export type GuardState = z.infer<typeof guardStateSchema>;
 

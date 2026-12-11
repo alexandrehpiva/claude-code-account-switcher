@@ -659,7 +659,7 @@ describe("guard: notification channels", () => {
 });
 
 describe("guard: launchd scheduling (fakes)", () => {
-  it("given install-schedule, when it runs, then it writes the plist with WatchPaths, StartInterval 3600, RunAtLoad and loads it with bootstrap", async () => {
+  it("given install-schedule, when it runs, then it writes the plist with WatchPaths, StartInterval 300, RunAtLoad and loads it with bootstrap", async () => {
     // Given
     const env = await setupEnv();
     const plistFile = join(env.lab.root, "LaunchAgents", "com.claude-accounts.guard.plist");
@@ -675,7 +675,7 @@ describe("guard: launchd scheduling (fakes)", () => {
     expect(plist).toContain("<key>WatchPaths</key>");
     expect(plist).toContain(`<string>${join(env.lab.root, "path-bin", PATH_VERSION)}</string>`);
     expect(plist).toContain(`<string>${env.extensionsDir}</string>`);
-    expect(plist).toMatch(/<key>StartInterval<\/key>\s*<integer>3600<\/integer>/u);
+    expect(plist).toMatch(/<key>StartInterval<\/key>\s*<integer>300<\/integer>/u);
     expect(plist).toMatch(/<key>RunAtLoad<\/key>\s*<true\/>/u);
     expect(plist).toContain(env.lab.paths.guardLogFile);
     const launchctl = env.commands.of("launchctl").map((call) => call.args[0]);
