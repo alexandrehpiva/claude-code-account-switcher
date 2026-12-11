@@ -228,6 +228,12 @@ export function registerRouterCommands(program: Command, deps: RouterCliDeps = {
           clock,
           commands,
           anthropicBaseUrl: resolveUpstreamUrl(env),
+          interceptor: config.interceptor,
+          mainScript:
+            deps.mainScript ??
+            resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "dist", "cli", "main.js"),
+          nodePath: deps.nodePath ?? stableNodePath(process.execPath),
+          env,
           ...(deps.serveOverrides ?? {}),
         });
         let port: number;

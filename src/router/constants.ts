@@ -42,5 +42,11 @@ export const RouterReason = {
   UpstreamError: "upstream-error",
   /** A 429 that is not a plan limit (burst or another window): passed through intact. */
   RateLimitNotPlan: "rate-limit-not-plan",
+  /** A plan limit came back, the slot was swapped and the request was repeated with the new credential. */
+  PlanLimitRetried: "plan-limit-retried-after-swap",
+  /** A plan limit came back and no swap happened in time (or none was possible): the 429 was handed back untouched. */
+  PlanLimitGaveUp: "plan-limit-gave-up",
+  /** An event of the gate (held, swap started/done/failed, released, timeout...). The kind is in `detail`. */
+  Interceptor: "interceptor",
 } as const;
 export type RouterReason = (typeof RouterReason)[keyof typeof RouterReason];

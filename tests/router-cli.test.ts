@@ -147,6 +147,13 @@ describe("cca router install / uninstall", () => {
     expect(JSON.parse(await readFile(box.paths.routerConfigFile, "utf8"))).toEqual({
       version: 1,
       port: 21000,
+      interceptor: {
+        enabled: true,
+        maxWaitSeconds: 90,
+        releaseSpacingMs: 150,
+        preventivePercent: 99,
+        maxQueued: 256,
+      },
     });
     expect(((await readSettings()).env as Record<string, string>).ANTHROPIC_BASE_URL).toBe(
       "http://127.0.0.1:21000",
