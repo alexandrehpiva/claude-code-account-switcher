@@ -4,6 +4,21 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-11
+
+This release answers an incident in which the active account hit its limit while the automatic swap kept saying "not measured": `claude -p /usage` had started to print elapsed-time segments, which the parser could not read.
+
+### Fixed
+
+- `/usage` parser: the lines now carry elapsed-time segments (`23% used · 19m of 5h · resets ...`, `... · day 3 of 7 · resets ...`), which made the whole line unreadable, so the account counted as "not measured" or lost its weekly figure. The `Session (5hr)`, `Weekly (7 day)` and `Weekly <model>` headings are read too.
+- An account whose week (or 5 h) was not measured no longer counts as free: headroom is the larger of both windows, and the auto-swap and `cca choose` do not pick it.
+- `cca swap --wait` now also retries a swap refused only because open sessions wrote the slot a moment ago.
+
+### Added
+
+- `cca mcp`: MCP server (`cca_status`, `cca_recommend`, `cca_swap`, `cca_undo`) so agents swap without the typed confirmation; the checks live in the tools, who asked goes to the journal (`requestedBy`, origin `agent`) and the owner is told on every swap.
+- Auto-swap leaves an active account that cannot be measured for `unmeasuredSwapRounds` runs (default 3) when another account is measured in both windows with headroom, and raises an alarm (`wa notify`, optional `alarmSessionId` to wake a session) when measuring keeps failing or the active account is past the threshold without a swap.
+
 ## [0.2.0] - 2026-12-09
 
 This release answers an incident in which every account ran out of window in turn, the monitor looked at the clock only every five minutes while it waited, the open sessions that had stopped were never told about the new account, and nobody could say who had triggered a swap.
