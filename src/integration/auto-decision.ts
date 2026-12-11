@@ -19,6 +19,8 @@ import type { AccountView } from "./slot-model.js";
 
 /** Default threshold: swap when the 5 h window goes past this (in %) or the account is blocked. */
 export const DEFAULT_SWITCH_THRESHOLD_PERCENT = 90;
+/** At or above this the active account is in an emergency (see the unattended decision). */
+const EMERGENCY_PERCENT = 99;
 const FULL_PERCENT = 100;
 
 export const AutoAction = { Keep: "keep", Swap: "swap", Undecided: "undecided" } as const;
@@ -153,6 +155,7 @@ export function decideAuto(input: AutoInput): AutoDecision {
   const candidates = input.views.filter(
     (view) =>
       view.vault !== null &&
+      view.identityIssue === null &&
       view.account.id !== input.activeAccountId &&
       (activeHash === null || view.account.accountHash !== activeHash),
   );
@@ -179,9 +182,10 @@ export function decideAuto(input: AutoInput): AutoDecision {
     if (candidateWorst.window === WorstWindow.Blocked) return [];
     return [{ accountId: entry.accountId, accountClass, sample: candidateSample, worst: candidateWorst }];
   });
-  const tooTight = responding.filter(
-    (entry) => FULL_PERCENT - entry.worst.percent < params.minCandidateSlackPercent,
-  );
+  // Blocked or at 99%: any measured headroom of the emergency floor will do, and any lighter account.
+  const emergency = block.blocked || worst.percent >= EMERGENCY_PERCENT;
+  const minSlack = emergency ? params.emergencySlackPercent : params.minCandidateSlackPercent;
+  const tooTight = responding.filter((entry) => FULL_PERCENT - entry.worst.percent < minSlack);
   const ranking = responding
     .filter((entry) => !tooTight.includes(entry))
     .map((entry) =>
@@ -192,10 +196,10 @@ export function decideAuto(input: AutoInput): AutoDecision {
     ...choice.excluded,
     ...tooTight.map((entry) => ({
       accountId: entry.accountId,
-      reason: `headroom of ${Math.round(FULL_PERCENT - entry.worst.percent)}%, below the ${params.minCandidateSlackPercent}% minimum to receive the slot`,
+      reason: `headroom of ${Math.round(FULL_PERCENT - entry.worst.percent)}%, below the ${minSlack}% minimum to receive the slot`,
     })),
   ];
-  const chosen = pickDestination(ranking, worst);
+  const chosen = pickDestination(ranking, worst, emergency ? 0 : params.minDestinationGainPercent);
   const reason = block.blocked
     ? AutoReason.ActiveBlocked
     : atCeiling

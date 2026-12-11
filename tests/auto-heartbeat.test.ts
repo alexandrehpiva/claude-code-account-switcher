@@ -82,6 +82,19 @@ describe("heartbeat of the scheduled monitor", () => {
     expect(run.out.join("\n")).toContain("gap: the monitor did not tick for 18 min");
   });
 
+  it("given 18 min without a tick, when the next scheduled tick runs, then it raises an alarm once about the silence", async () => {
+    // Given
+    const { lab, commands } = await ready();
+    await runCca(lab, commands, SCHEDULED);
+    lab.clock.advance(18 * MINUTE);
+    // When
+    await runCca(lab, commands, SCHEDULED);
+    await runCca(lab, commands, SCHEDULED);
+    // Then
+    const alarms = commands.messages.filter((text) => text.startsWith("ALARM cca: gap:"));
+    expect(alarms).toHaveLength(1);
+  });
+
   it("given 4 min between two ticks, when the second runs, then no gap is recorded", async () => {
     // Given
     const { lab, commands } = await ready();

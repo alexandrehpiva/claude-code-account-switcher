@@ -5,7 +5,7 @@ import { Origin } from "../core/origin.js";
 import type { CcaPaths } from "../core/paths.js";
 import type { ClockPort, UsageSample } from "../core/types.js";
 import { AccountSource } from "../integration/account-source.js";
-import { type AccountView, isAnthropicMeasurable } from "../integration/slot-model.js";
+import { type AccountView, type IdentityIssue, isAnthropicMeasurable } from "../integration/slot-model.js";
 import { createDefaultMeter } from "../meter/default-meter.js";
 import { blockState, bothWindowsMeasured, headroomPercent } from "../meter/usage-math.js";
 import type { ProcessRunner } from "../meter/usage-source.js";
@@ -15,6 +15,8 @@ import { swapPatiently } from "../swap/patient-swap.js";
 import type { HotSwapper, SwapReport } from "../swap/swapper.js";
 import type { ToolDefinition, ToolResult } from "./server.js";
 
+/** At or above this the active account is in an emergency: a destination needs only the emergency headroom. */
+const EMERGENCY_PERCENT = 99;
 const MS_PER_SECOND = 1000;
 const MS_PER_MINUTE = 60_000;
 /** Longest a swap tool call keeps retrying while open sessions write the slot. */
@@ -53,6 +55,8 @@ interface AccountReport {
   readonly weeklyResetsAt: string | null;
   readonly blocked: boolean;
   readonly headroomPercent: number | null;
+  /** The folder is logged in as another account than the registered one; null = no such problem. */
+  readonly identityIssue: IdentityIssue | null;
   /** null = it can receive the slot; otherwise why not. */
   readonly ineligibleReason: string | null;
   readonly failures: readonly string[];
@@ -76,9 +80,11 @@ function ineligibility(
   activeView: AccountView | undefined,
   config: AutoConfig,
   now: Date,
+  emergency: boolean,
 ): string | null {
   if (activeView !== undefined && view.account.id === activeView.account.id)
     return "it is the active account";
+  if (view.identityIssue !== null) return view.identityIssue.reason;
   if (view.vault === null) return "it is not in the vault";
   const activeHash = activeView?.account.accountHash ?? null;
   if (activeHash !== null && view.account.accountHash === activeHash) {
@@ -91,7 +97,10 @@ function ineligibility(
     return "the vault copy may be stale; log into it once to refresh the copy";
   }
   const headroom = headroomPercent(sample, now) ?? 0;
-  const minimum = Math.max(config.minCandidateSlackPercent, 100 - config.thresholdPercent);
+  // With the active account blocked or at 99%, any measured headroom of the emergency floor will do.
+  const minimum = emergency
+    ? config.emergencySlackPercent
+    : Math.max(config.minCandidateSlackPercent, 100 - config.thresholdPercent);
   if (headroom < minimum) return `headroom of ${Math.round(headroom)}% is below the ${minimum}% required`;
   return null;
 }
@@ -113,13 +122,46 @@ export function createCcaTools(deps: CcaToolsDeps): ToolDefinition[] {
       commandApplies: (account) => !blocked.has(account.id),
     });
     const measurable = snapshot.views.filter(isAnthropicMeasurable).map((view) => view.account);
-    const readings = await meter.measure(measurable, { live: true, fresh: true });
+    const readings = await meter.measure(measurable, {
+      live: true,
+      fresh: true,
+      identity: snapshot.liveHashes,
+    });
     const now = deps.clock.now();
     const activeId = snapshot.state.activeAccountId;
     const activeView = snapshot.views.find((view) => view.account.id === activeId);
+    const activeSample = readings.find((entry) => entry.accountId === activeId);
+    const activeNow = activeSample?.measured
+      ? Math.max(activeSample.sample.fiveHourPercent ?? 0, activeSample.sample.weeklyPercent ?? 0)
+      : 0;
+    const emergency =
+      activeSample?.measured === true &&
+      (blockState(activeSample.sample, now).blocked || activeNow >= EMERGENCY_PERCENT);
     const accounts = snapshot.views.flatMap((view): AccountReport[] => {
       const reading = readings.find((entry) => entry.accountId === view.account.id);
-      if (reading === undefined) return [];
+      if (reading === undefined && view.identityIssue === null) return [];
+      if (reading === undefined) {
+        // Not measured on purpose (the folder is logged in as another account): listed, never eligible.
+        return [
+          {
+            id: view.account.id,
+            label: labelOf(snapshot.views, view.account.id),
+            active: false,
+            inVault: view.vault !== null,
+            measured: false,
+            loginValid: false,
+            fiveHourPercent: null,
+            fiveHourResetsAt: null,
+            weeklyPercent: null,
+            weeklyResetsAt: null,
+            blocked: false,
+            headroomPercent: null,
+            identityIssue: view.identityIssue,
+            ineligibleReason: view.identityIssue?.reason ?? null,
+            failures: [],
+          },
+        ];
+      }
       const sample = reading.sample;
       return [
         {
@@ -135,7 +177,8 @@ export function createCcaTools(deps: CcaToolsDeps): ToolDefinition[] {
           weeklyResetsAt: sample.weeklyResetsAt,
           blocked: reading.measured && blockState(sample, now).blocked,
           headroomPercent: reading.measured ? headroomPercent(sample, now) : null,
-          ineligibleReason: ineligibility(view, sample, reading.measured, activeView, config, now),
+          identityIssue: view.identityIssue,
+          ineligibleReason: ineligibility(view, sample, reading.measured, activeView, config, now, emergency),
           failures: reading.failures,
         },
       ];

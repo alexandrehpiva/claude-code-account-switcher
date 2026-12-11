@@ -1,5 +1,5 @@
 import { realpathSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Command, Option } from "commander";
 import {
@@ -8,9 +8,13 @@ import {
   DEFAULT_CEILING_PERCENT,
   DEFAULT_CHECK_MAX_SECONDS,
   DEFAULT_CHECK_MIN_SECONDS,
+  DEFAULT_EMERGENCY_SLACK_PERCENT,
   DEFAULT_HARVEST_MIN_SLACK_PERCENT,
   DEFAULT_HARVEST_WEEK_HOURS,
+  DEFAULT_INACTIVE_MEASURE_SECONDS,
+  DEFAULT_MEASURE_LATENCY_SECONDS,
   DEFAULT_MIN_CANDIDATE_SLACK_PERCENT,
+  DEFAULT_MIN_DESTINATION_GAIN_PERCENT,
   DEFAULT_MIN_MEASURE_SECONDS,
   DEFAULT_NEAR_RESET_CEILING_PERCENT,
   DEFAULT_NEAR_RESET_FIVE_HOUR_MINUTES,
@@ -37,6 +41,7 @@ import { AutoStateStore } from "../auto/auto-state.js";
 import { type CommandRunner, realCommandRunner } from "../auto/command-runner.js";
 import { describeTickStatus, gapLine, recordTick, tickStatus } from "../auto/heartbeat.js";
 import { trimLogFile } from "../auto/log-retention.js";
+import { RunLock } from "../auto/run-lock.js";
 import { SCENARIO_NAMES, type ScenarioName } from "../auto/scenarios.js";
 import {
   DEFAULT_INTERVAL_SECONDS,
@@ -56,7 +61,14 @@ import {
 } from "../auto/simulate.js";
 import { SWAP_LOCK_WAIT_MS } from "../auto/swap-delivery.js";
 import { UnattendedAction } from "../auto/unattended-decision.js";
-import { isCheckDue, runUnattendedCycle, type Sleep, type UnattendedResult } from "../auto/unattended-run.js";
+import {
+  detectLimitSignal,
+  isCheckDue,
+  realSleep,
+  runUnattendedCycle,
+  type Sleep,
+  type UnattendedResult,
+} from "../auto/unattended-run.js";
 import { Origin, originOfRun } from "../core/origin.js";
 import { resolvePaths, searchPathOf } from "../core/paths.js";
 import { systemClock } from "../core/types.js";
@@ -73,6 +85,7 @@ import { createDefaultMeter } from "../meter/default-meter.js";
 import { realProcessRunner } from "../meter/process-runner.js";
 import { DEFAULT_TIME_ZONE } from "../meter/time.js";
 import type { ProcessRunner } from "../meter/usage-source.js";
+import { raiseAlarm } from "../notify/alarm.js";
 import { stderrTerminalWriter } from "../notify/fallback-notifier.js";
 import type { Notifier } from "../notify/notifier.js";
 import { WA_PROGRAM } from "../notify/whatsapp-notifier.js";
@@ -138,6 +151,12 @@ interface SmartSwapParameter {
     | "checkMinSeconds"
     | "checkMaxSeconds"
     | "minMeasureSeconds"
+    | "measureLatencySeconds"
+    | "weekPerFiveHourPoint"
+    | "fiveHourRenewalMinutes"
+    | "minDestinationGainPercent"
+    | "emergencySlackPercent"
+    | "inactiveMeasureSeconds"
     | "swapPersistMinutes"
     | "swapRetryInitialMs"
     | "swapRetryMaxMs"
@@ -262,6 +281,53 @@ const SMART_SWAP_PARAMETERS: readonly SmartSwapParameter[] = [
     max: null,
   },
   {
+    flag: "--measure-latency-seconds <seconds>",
+    description:
+      "how long one measurement of the active account takes, at most: the floor of the check interval and the lead of the projection",
+    key: "measureLatencySeconds",
+    min: 0,
+    max: null,
+  },
+  {
+    flag: "--inactive-measure-seconds <seconds>",
+    description:
+      "accounts other than the active one are measured for real only when their numbers are older than this (s); the rest of the time the cache answers",
+    key: "inactiveMeasureSeconds",
+    min: 0,
+    max: null,
+  },
+  {
+    flag: "--min-destination-gain <points>",
+    description:
+      "a destination above the threshold must be at least this many points lighter than the active account (stops ping-pong)",
+    key: "minDestinationGainPercent",
+    min: 0,
+    max: MAX_PERCENT,
+  },
+  {
+    flag: "--emergency-slack <percent>",
+    description:
+      "headroom (in %) a destination needs when the active account is blocked, at 99% or about to overflow",
+    key: "emergencySlackPercent",
+    min: 0,
+    max: MAX_PERCENT,
+  },
+  {
+    flag: "--week-per-five-hour-point <points>",
+    description:
+      "effective slack: week points that one 5 h point costs (learned per account from the history when it is long enough)",
+    key: "weekPerFiveHourPoint",
+    min: 0.001,
+    max: null,
+  },
+  {
+    flag: "--five-hour-renewal-min <minutes>",
+    description: "effective slack: a 5 h window resetting within this many minutes counts as renewed",
+    key: "fiveHourRenewalMinutes",
+    min: 0,
+    max: null,
+  },
+  {
     flag: "--min-measure-seconds <seconds>",
     description: "minimum time between two real measurements (a due check closer than this reuses the cache)",
     key: "minMeasureSeconds",
@@ -320,6 +386,15 @@ const SMART_SWAP_PARAMETERS: readonly SmartSwapParameter[] = [
     max: null,
   },
 ];
+
+/** The scheduled run holds this lock while it measures: one measurement at a time, however many ticks overlap. */
+const MEASURE_LOCK_FILE = "auto-measure.lock";
+/** A scheduled run stays and measures again by itself for at most this long; the next tick starts a new burst. */
+const BURST_MAX_MS = 10 * 60_000;
+/** A lock this much older than the longest burst is taken over even if its pid is alive. */
+const BURST_LOCK_MARGIN_MS = 60_000;
+/** The job fires every minute: waits up to this long stay in the process, longer ones are left to the next tick. */
+const BURST_STAY_MAX_SECONDS = 45;
 
 interface AutoOptions extends LiveFlags {
   folder?: string;
@@ -423,7 +498,10 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
         commandApplies: (account) => !blocked.has(account.id),
       });
       const measurable = snapshot.views.filter(isAnthropicMeasurable).map((view) => view.account);
-      const readings = await meter.measure(measurable, { live: options.measure === true });
+      const readings = await meter.measure(measurable, {
+        live: options.measure === true,
+        identity: snapshot.liveHashes,
+      });
       const { policy } = await new PolicyStore(paths.policyFile).load();
       const decision = decideAuto({
         folder,
@@ -505,10 +583,50 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
   const resolveExecutable = deps.resolveExecutable ?? executableFinder(searchPathOf(deps.env));
   const configStore = (): AutoConfigStore => new AutoConfigStore(runtime.context().paths.autoConfigFile);
 
-  /** Runs the unattended machinery (authorization, minimum interval, run lock, swap, wake) and reports what happened. */
+  /**
+   * Runs the unattended machinery (authorization, minimum interval, run lock, swap, wake) and reports what happened.
+   * A scheduled run takes the measurement lock, so only one measurement happens at a time; while the pace asks for
+   * a wait shorter than a launchd tick it stays and measures again by itself (a burst), because a job that fires
+   * every minute could not go faster than that.
+   */
   async function performUnattended(
     options: AutoOptions,
     logOverride?: (line: string) => void,
+  ): Promise<UnattendedRun> {
+    const forced = options.fresh === true || options.limitHit === true;
+    if (options.scheduled !== true || forced) return performCycle(options, logOverride, false);
+    const { paths } = runtime.context(
+      options.recentWindowMs === undefined ? undefined : Number(options.recentWindowMs),
+    );
+    const lock = new RunLock({
+      file: join(paths.home, MEASURE_LOCK_FILE),
+      clock,
+      staleMs: BURST_MAX_MS + BURST_LOCK_MARGIN_MS,
+    });
+    const handle = await lock.tryAcquire("scheduled");
+    // Another run is measuring: this one has nothing to add.
+    if (handle === null) return { kind: "not-due" };
+    const sleep = deps.sleep ?? realSleep;
+    const startedAt = clock.now().getTime();
+    try {
+      let run = await performCycle(options, logOverride, false);
+      while (run.kind === "done" && run.result.nextCheck !== null) {
+        const waitMs = Date.parse(run.result.nextCheck.at) - clock.now().getTime();
+        if (run.result.nextCheck.seconds > BURST_STAY_MAX_SECONDS) break;
+        if (clock.now().getTime() + Math.max(0, waitMs) - startedAt > BURST_MAX_MS) break;
+        await sleep(Math.max(0, waitMs));
+        run = await performCycle(options, logOverride, true);
+      }
+      return run;
+    } finally {
+      await handle.release();
+    }
+  }
+
+  async function performCycle(
+    options: AutoOptions,
+    logOverride: ((line: string) => void) | undefined,
+    inBurst: boolean,
   ): Promise<UnattendedRun> {
     const { paths, swapper } = runtime.context(
       options.recentWindowMs === undefined ? undefined : Number(options.recentWindowMs),
@@ -537,17 +655,31 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       timeZone: deps.timeZone ?? DEFAULT_TIME_ZONE,
     };
     // launchd never rotates the redirected log: the scheduled run keeps it bounded.
-    if (options.scheduled === true) await trimLogFile(paths.autoLogFile);
-    if (options.scheduled === true) {
+    if (options.scheduled === true && !inBurst) await trimLogFile(paths.autoLogFile);
+    if (options.scheduled === true && !inBurst) {
       // Heartbeat: every tick, due or not, so a silent stretch leaves a trace (event and log line).
       try {
         const gap = await recordTick(paths, due.config, clock.now());
-        if (gap !== null) stamp(gapLine(gap));
+        if (gap !== null) {
+          stamp(gapLine(gap));
+          // Nothing was measured or swapped in the silence: an account may have overflowed meanwhile. Tell once, now that it is back.
+          await raiseAlarm({
+            runner: commands,
+            resolveExecutable,
+            sessionId: due.config.alarmSessionId,
+            text: `ALARM cca: ${gapLine(gap)} The active account may have reached its limit meanwhile; check cca_status and the job (launchctl print gui/$(id -u)/com.claude-accounts.auto).`,
+          });
+        }
       } catch {
         // The heartbeat is a diagnostic aid: failing to write it must never stop a swap.
       }
     }
-    if (options.scheduled === true && !forced && !(await isCheckDue(due))) return { kind: "not-due" };
+    // A limit record in a session transcript is a concrete overflow: it makes the run due at once and urgent.
+    const limitSignal = options.scheduled === true && !forced && (await detectLimitSignal(due, apply));
+    if (limitSignal) stamp("A session transcript shows a usage limit; measuring now.");
+    if (options.scheduled === true && !forced && !limitSignal && !(await isCheckDue(due))) {
+      return { kind: "not-due" };
+    }
     const result = await runUnattendedCycle({
       paths,
       config: config ?? defaultAutoConfig(),
@@ -564,7 +696,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       ...(deps.sleep === undefined ? {} : { sleep: deps.sleep }),
       apply,
       fresh: options.fresh === true,
-      limitHit: options.limitHit === true,
+      limitHit: options.limitHit === true || limitSignal,
       scheduled: options.scheduled === true,
       client: options.client === true,
       log: stamp,
@@ -1029,11 +1161,12 @@ function describeConfig(config: AutoConfig): string {
         : `custom command ${config.notify.command.join(" ")}`
     }`,
     `Near reset: 5 h window within ${config.nearResetFiveHourMinutes} min (default ${DEFAULT_NEAR_RESET_FIVE_HOUR_MINUTES}) or week within ${config.nearResetWeekHours} h (default ${DEFAULT_NEAR_RESET_WEEK_HOURS}); the active account stays until ${config.nearResetCeilingPercent}% (default ${DEFAULT_NEAR_RESET_CEILING_PERCENT}%)`,
-    `Minimum headroom of a destination account: ${config.minCandidateSlackPercent}% (default ${DEFAULT_MIN_CANDIDATE_SLACK_PERCENT}%)`,
+    `Minimum headroom of a destination account: ${config.minCandidateSlackPercent}% (default ${DEFAULT_MIN_CANDIDATE_SLACK_PERCENT}%); with the active account blocked, at 99% or about to overflow: ${config.emergencySlackPercent}% (default ${DEFAULT_EMERGENCY_SLACK_PERCENT}%)`,
+    `Minimum gain of a destination above the threshold: ${config.minDestinationGainPercent} points lighter than the active account (default ${DEFAULT_MIN_DESTINATION_GAIN_PERCENT}; an emergency takes any lighter one)`,
     `Usage projection: horizon of ${config.projectionHorizonMinutes} min (default ${DEFAULT_PROJECTION_HORIZON_MINUTES}), history of ${config.projectionLookbackMinutes} min (default ${DEFAULT_PROJECTION_LOOKBACK_MINUTES}), short window of ${config.projectionShortMinutes} min (default ${DEFAULT_PROJECTION_SHORT_MINUTES}), minimum span of ${config.projectionMinSpanMinutes} min (default ${DEFAULT_PROJECTION_MIN_SPAN_MINUTES}), safety factor ${config.projectionSafetyFactor} (default ${DEFAULT_PROJECTION_SAFETY_FACTOR})`,
     `Preventive exit: leaves when the projection reaches ${100 - config.safetyMarginPercent}% (safety margin ${config.safetyMarginPercent}%, default ${DEFAULT_SAFETY_MARGIN_PERCENT}%) inside the horizon`,
     `Absolute ceiling: any window at or above ${config.ceilingPercent}% (default ${DEFAULT_CEILING_PERCENT}%) leaves at once, skipping the minimum interval between swaps`,
-    `Check interval: ${config.checkMinSeconds}-${config.checkMaxSeconds} s (default ${DEFAULT_CHECK_MIN_SECONDS}-${DEFAULT_CHECK_MAX_SECONDS}), at least ${config.minMeasureSeconds} s between real measurements (default ${DEFAULT_MIN_MEASURE_SECONDS})`,
+    `Check interval: ${config.checkMinSeconds}-${config.checkMaxSeconds} s (default ${DEFAULT_CHECK_MIN_SECONDS}-${DEFAULT_CHECK_MAX_SECONDS}), at least ${config.minMeasureSeconds} s between real measurements (default ${DEFAULT_MIN_MEASURE_SECONDS}); a measurement is assumed to take up to ${config.measureLatencySeconds} s (default ${DEFAULT_MEASURE_LATENCY_SECONDS}), which is also the floor of the interval; the other accounts are measured for real every ${config.inactiveMeasureSeconds} s at most (default ${DEFAULT_INACTIVE_MEASURE_SECONDS})`,
     `Swap delivery: an urgent swap retries for up to ${config.swapPersistMinutes} min (default ${DEFAULT_SWAP_PERSIST_MINUTES}; 0 = few attempts only), waiting ${config.swapRetryInitialMs}-${config.swapRetryMaxMs} ms between attempts, with a ${config.urgentRecentWriteMs} ms recent-write window (default ${DEFAULT_URGENT_RECENT_WRITE_MS}); a run that loses the single-flight lock waits up to ${config.runLockWaitSeconds} s; the notification mentions a swap that needed ${config.swapSlowNotifySeconds} s or more`,
     `Unknown load: when the active account shows no load and sessions are open, a destination is judged at its own recent burn, then the active account's, then a floor of ${config.unknownLoadPercentPerMinute} points per minute (default ${DEFAULT_UNKNOWN_LOAD_PERCENT_PER_MINUTE}; 0 = no floor)`,
     `Waking stopped sessions: mode ${config.wake.mode} (default ${DEFAULT_WAKE_MODE}; off, notify or resume), prompt "${config.wake.prompt}" for resumed sessions, up to ${config.wake.maxSessions} sessions per run (default ${DEFAULT_WAKE_MAX_SESSIONS}); see cca wake list`,

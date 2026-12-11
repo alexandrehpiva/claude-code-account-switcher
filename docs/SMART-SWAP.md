@@ -9,7 +9,7 @@ Get the most tokens out of every account, and leave an account before it hits it
 The rule in short:
 
 - If the window that holds the active account resets soon, keep using the account until it is nearly full instead of spending the headroom of another account that would not have expired.
-- If the reset is far away, leave at the threshold (90% by default) so more than one account keeps headroom. If no account is below the threshold, keep using the accounts until all of them run out.
+- If the reset is far away, leave at the threshold (85% by default) so more than one account keeps headroom. If no account is below the threshold, keep using the accounts until all of them run out.
 - If the recent pace says the account will run out soon, leave early, before the limit is hit.
 - If any window is at or above the absolute ceiling (97% by default), or the account is blocked, leave immediately, without waiting for the next round and without the minimum interval between swaps.
 - Weekly headroom of another account that is about to reset is spent first ("harvest"), then control returns to the original account.
@@ -26,7 +26,7 @@ The rule in short:
 
 1. **Blocked.** The active account is blocked by a usage limit: leave (`exit-blocked`). This ignores the minimum interval between swaps, a reservation and the adaptive check interval.
 2. **Reset near.** The limiting window resets within `nearResetFiveHourMinutes` (5 hour window, default 45 minutes) or `nearResetWeekHours` (weekly window, default 12 hours). The account stays until `nearResetCeilingPercent` (default 98%). Between the threshold and that ceiling it is kept (`stay-near-reset`): swapping now would only spend the headroom of another account that was not going to expire. The exit percentage is the larger of that ceiling and the threshold.
-3. **Reset far.** The account leaves at the threshold (`thresholdPercent`, default 90%), to keep capacity in more than one account (`exit-threshold`).
+3. **Reset far.** The account leaves at the threshold (`thresholdPercent`, default 85%), to keep capacity in more than one account (`exit-threshold`).
 4. **Absolute ceiling.** Any window of the active account at or above `ceilingPercent` (default 97%) is an exit, whatever the threshold says (`exit-ceiling` when the threshold alone would not have left yet, for example with a threshold of 100%). Outside a near reset it applies to every window; with a near reset the pin of rule 2 holds until its own ceiling. An exit at or above the ceiling is urgent (see below). With the defaults, an active account at 99.6% leaves for the best alternative on the very check that sees it, even right after another swap.
 5. **Projection.** See the next section. If the projected usage reaches 100% minus `safetyMarginPercent` inside `projectionHorizonMinutes`, the account leaves early (`exit-projected`), even below the threshold or the ceiling.
 6. **A resetting window is not enough if the other one is full.** With the 5 hour window at 95% resetting in 20 minutes and the weekly window at 92% resetting in days, the limiting window is the weekly one (it resets last), so the reset is far and the account leaves at the threshold.
@@ -83,7 +83,9 @@ An account that was never measured is never a candidate.
 
 1. **Harvest.** The weekly window resets within `harvestWeekHours` (default 12 hours) and at least `harvestMinSlackPercent` (default 5%) is left, both in the week and in the worst window.
 2. **Below the threshold.**
-3. **At or above the threshold.** It qualifies only if it is lighter than the active account, so with nobody below 90% the accounts are used until all run out.
+3. **At or above the threshold.** It qualifies only if it is lighter than the active account by at least `minDestinationGainPercent` points (default 5), so with nobody below the threshold the accounts are used until all run out, but two accounts between 85% and 96% do not trade the slot back and forth for a point or two. With only such candidates the account stays (`no-lighter`) and the owner is told once per situation (`noGainKey` in `auto-state.json`).
+
+**Emergency.** When the active account is blocked, a limit was just reported, it is at 99% or more, or it is projected to overflow before the next reading, the floor is relaxed: a destination needs only `emergencySlackPercent` (default 1) points of measured headroom in both windows (5 h and week still have to be measured, the login valid, the vault copy fresh), and the minimum gain does not apply, so the last drops of an account are used instead of waiting for a reset. The origin is left at or near 100%, so no swap goes back. When every account is spent the existing `wait` notice says when the first one returns, once.
 
 Within each tier: the headroom that **expires first** goes first (earliest deadline first; an unknown expiry goes last), then the one with more headroom, then the preferred class (`preferClass`, default `work`), then the id.
 
@@ -130,6 +132,21 @@ The decision carries each candidate's `runway` (minutes, limiting window, load, 
 
 Example: fifteen agents on a Pro account at 91% (6 points per minute, 7.5 pessimistic). `personal` (Pro, 20%) would take 80 / 7.5 = about 11 min; `work-b` (Max, 40%) takes 60 / (7.5 / 5) = 40 min. `personal` comes first by deadline, but it is passed over and `work-b` receives the slot.
 
+### Effective slack
+
+Candidates are judged by what they can really spend, not by the worst window alone. `effective-slack.ts` computes
+`min(five, weekInFive)` in 5 h points, where `five` is the 5 h leftover (plus a whole renewal when that window resets
+within `fiveHourRenewalMinutes`, default 30) and `weekInFive` is the week leftover divided by `weekPerFiveHourPoint`
+(default 0.15; learned per account from the history once it holds 10 points of 5 h rise). The minimum headroom
+(`minCandidateSlackPercent`, `emergencySlackPercent`, the harvest minimum) is checked on the binding window's own percent;
+the ranking uses the points as the tiebreak after the tier and the expiry. Goal: spend every account up to about 99%
+before its reset without running the active one out; the active account still leaves at the threshold, and when it is
+the last usable account it stays on it up to the ceiling. A 5 h leftover is not harvested with a swap there and back
+(a 30 min gain does not pay for two swaps); only the week is.
+
+Precision: `/usage` prints whole percents (checked on this machine), so 99% means 99.0 to 99.99 and exits at once (ceiling
+97). Header and statusline sources keep the fraction and the projection uses it; nothing writes `meter-input` files by default.
+
 ## 3. Harvesting expiring headroom
 
 When the active account does not need to leave, and a candidate is in the harvest tier, and the active account is not itself harvesting (its own week does not reset within `harvestWeekHours`), the run swaps to that candidate (`harvest-expiring`). It respects the minimum interval and a reservation of the active account, and it is skipped when the harvested account would not last the minimum runway under the current load. The harvest is remembered in `auto-state.json`: the harvested account, the account it came from, and the reset of the harvested week.
@@ -151,12 +168,18 @@ The minimum interval between swaps holds the return, except when the active acco
 
 launchd runs the job at a fixed `StartInterval` (60 seconds by default; `cca auto install-schedule --every <seconds>` changes it, minimum 30). Every run starts by reading `nextCheckAt` from `auto-state.json`. Before that time it exits at once, without measuring, deciding or logging. From that time on (with 10 seconds of slack for launchd jitter) it measures, decides and then writes the next `nextCheckAt`. The tick is therefore the shortest possible interval.
 
-The next interval is a pure function of the active account's worst window, its exit percentage (the smaller of the exit percentage and the ceiling), its pessimistic rate and whether it is blocked. It is clamped between `checkMinSeconds` (default 30) and `checkMaxSeconds` (default 300, the idle ceiling):
+The next interval is a pure function of the active account's worst window, its exit percentage (the smaller of the exit percentage and the ceiling), its pessimistic rate and whether it is blocked. It is clamped between `checkMinSeconds` (default 10) and `checkMaxSeconds` (default 300, the idle ceiling). With the 85% threshold the scale is: below 60%, 5 minutes; 60 to 75%, 2 minutes; 75 to 85%, from 60 seconds down to `checkMinSeconds` as it nears the exit. A rising account is looked at often enough to leave six readings before it would reach the exit at its pessimistic rate. The interval counts from the start of a measurement, so the shortest real wait is the time a measurement takes (`measureLatencySeconds`, default 30, plus 2 seconds):
 
 - blocked, at the exit, or at or above the ceiling: `checkMinSeconds`;
 - the decision is to wait (no destination) and the first account's return is known (`comebackAt`): the seconds until that instant plus 5, clamped to the same range, so the check lands right after the account comes back. A return further away than `checkMaxSeconds` is approached in steps of `checkMaxSeconds`: the monitor never goes quiet while every account is blocked. With no known return: `checkMaxSeconds`;
-- not evaluated (no measurement): twice `checkMinSeconds`;
-- otherwise the smaller of `checkMinSeconds + (checkMaxSeconds - checkMinSeconds) * min(1, distance / 20)`, where `distance` is the percentage points left until the exit, and, when the account is rising, `distance / rate * 60 / 4` seconds (four measurements before it would reach the exit).
+- not evaluated (no measurement): one minute (a failing measurement is retried calmly, and escalated to the alarm after `unmeasuredSwapRounds` runs);
+- otherwise, with `distance` the percentage points left until the exit: more than 25 points, `checkMaxSeconds`; 10 to 25 points, 120 seconds; below 10 points, `checkMinSeconds + (60 - checkMinSeconds) * distance / 10`. When the account is rising the result is capped at `distance / rate * 60 / 6` seconds (six readings before it would reach the exit).
+
+**Projection to the threshold.** If at its pessimistic rate a window still below the exit reaches it before the next reading is in hand (the pace's wait plus one measurement), the account leaves now (`exit-projected`, urgent) instead of crossing the threshold between two readings. A window that resets before then does not count.
+
+**Bursts and the measurement lock.** launchd fires once a minute, so a wait of 45 seconds or less is kept inside the process: the scheduled run stays and measures again by itself, for at most 10 minutes, then hands over to the next tick. It holds `auto-measure.lock` the whole time, so two measurements never overlap; a tick that finds the lock held exits at once. Forced runs (`--limit-hit`, `--fresh`) do not take the lock: a limit report must not wait for a burst.
+
+**Active account first.** In a scheduled run the active account is measured every run. The other accounts are measured for real only when their numbers are older than `inactiveMeasureSeconds` (default 240, under the 5 minute cache); between those the cache answers, and a measurement that fails is not retried before then. `claude -p /usage` is still the only trusted live source: the statusline file counts only when it is under two minutes old, and no rate-limit header capture is written by anything in this install.
 
 After a swap, or a refused or failed attempt, the next check is `checkMinSeconds` away.
 
@@ -166,7 +189,7 @@ Even before `nextCheckAt` a run becomes due when the files Claude Code keeps cur
 
 **Accounts that cannot be measured live.** The usage command only runs for accounts `claude` can open without a swap. An account parked in the vault with no folder is read from the cache (5 minute TTL), the statusline and the rate-limit header files. When none of them has a current reading, the decision falls back to the latest measurement in `usage-history.json` (up to 6 hours): usage does not drop before a reset and a window whose reset has passed counts as zero, so an old reading either still holds or has become better. A blocked parked account therefore becomes a candidate on the first check after its reset, and a candidate with plenty of headroom is not ignored because its cache entry expired.
 
-**Measurement cache.** The usage cache has a 5 minute TTL, which would make an interval shorter than that pointless. A due scheduled run therefore measures again, ignoring the cache, but never twice within `minMeasureSeconds` (default 30): a due run closer than that to the last real measurement (`lastMeasuredAt`) reuses the cache. Runs that are not scheduled (`cca auto --apply --unattended` by hand) keep using the cache, and `--fresh` or `--limit-hit` always measure.
+**Measurement cache.** The usage cache has a 5 minute TTL, which would make an interval shorter than that pointless. A due scheduled run therefore measures again, ignoring the cache, but never twice within `minMeasureSeconds` (default 5): a due run closer than that to the last real measurement (`lastMeasuredAt`) reuses the cache. Runs that are not scheduled (`cca auto --apply --unattended` by hand) keep using the cache, and `--fresh` or `--limit-hit` always measure.
 
 **Trade-off.** A short interval reacts faster but runs `claude -p /usage` for every measurable account more often (each is a short process that does not use the model) and writes the history, the cache and the state more often. The adaptive policy spends that cost only when an account is near an exit or rising fast, and falls back to one measurement every 5 minutes when everything is calm. If the usage source is a concern, raise `--check-min-seconds`, `--min-measure-seconds` or `--every`; if reaction time matters more, lower them.
 
@@ -181,6 +204,18 @@ A swap changes the login, but the Claude Code sessions that the limit stopped st
 An auto run calls the wake code once after every committed swap, and when the decision is `active-within-limit` while eligible sessions exist (the active account is back within its limit and some session stopped on an earlier account). It is the same code as `cca wake run`: a session is eligible when it was not woken yet and its recorded account differs from the active one (`--force` drops the second condition). One wake run at a time (`wake-run.lock`, the same `RunLock` as the swap delivery), at most `wake.maxSessions` sessions per run, each session woken once. A failed wake is a `wake.run` event with `action: "failed"` and never undoes the swap.
 
 `wake.mode` in `auto.json`: `notify` sends one message listing the sessions (folder name and age) and asking for "continue"; `resume` also starts `claude --resume <id> -p "<wake.prompt>"` for sessions whose process is gone; `off` does nothing. A session that is still open, or whose pid is unknown, is only notified: resuming it from a second process would corrupt the conversation, and `cca` has no way to type into the terminal that owns it. Known limit: a session that stopped on the account that is still active (the account itself reset, no swap) is not picked by the automatic wake, because nothing says its stop was caused by the limit; `cca wake run --force` takes it.
+
+### Every account spent
+
+When the active account is blocked or at 99% and no account has headroom (the decision used to be only "wait"), the slot moves to the account that returns first and one message names it and the return time. The next runs stay quiet about it (the situation key is saved with the swap), and as soon as an account has a measured reading with headroom the normal rules take over: the slot moves there, or stays if it already is the one. The reason is `all-spent`, an urgent exit, and it does nothing when the active account is itself the first to return, when no return time is known, or when `moveToFirstReturn` is `false` in `auto.json` (default `true`; the switch brings back the old behaviour of only waiting).
+
+**The job never stops measuring while everything is spent.** While `exhaustedSince` in `auto-state.json` is set, the accounts that are not active are measured at least every 60 seconds (instead of `inactiveMeasureSeconds`), and the wait is still the seconds to the first known return plus 5, clamped to `checkMinSeconds`..`checkMaxSeconds`: never longer than `checkMaxSeconds`, shorter as the reset gets close.
+
+**The recovery alarm.** On the first run in which an account has headroom again (a swap to it, or the active account within its limit again), cca sends ONE alarm through `raiseAlarm` (the assistant's session `alarmSessionId`, else a report to the owner). It lists the Claude Code sessions that stopped on the limit since the spent period began (at most 8, one hour of lookback before it began): id, folder name, the time they stopped, the last action and the command to resume (`cd '<folder>' && claude --resume <id>`). The last action is only the name of the last tool and, for file tools, the bare file name (never the path, a command, a message or a tool result; names that look like secrets are hidden), or "waiting for the model's answer". cca does not wake anything for this alarm: the sessions it lists are marked as already told, so the generic wake below does not repeat the message; with `wake.mode` `resume` the owner chose to resume, and that wake still runs after the alarm. The alarm is remembered (`exhaustedSince` cleared) only after it went out; a failed delivery is retried on the next run.
+
+### Deterministic overflow signals
+
+A limit that appears is detected from what Claude Code writes, with no model in the loop. Already covered: the `StopFailure` hook (429, `rate_limit`, "usage limit") and `cca limit-hit`, which measure at once and make the exit urgent; and the header files (`meter-input/<id>.txt`: `anthropic-ratelimit-unified-status: rejected`, or utilization at 1.0), which make a run due before `nextCheckAt` when they show the active account blocked or at the ceiling. The header file only exists when an external tool writes it; cca does not create it. The gap closed here is the session transcripts: every scheduled tick looks (a directory listing, a `stat` per file and the last 32 KB of the files changed in the last 10 minutes, at most 200) for a `rate_limit_event` with status `rejected` or an API error record (`rate_limit_error` or status 429) newer than the previous look. A hit records the session as stopped (account: the active one, error `rate_limit`), makes the tick due at once and measures with `--limit-hit` semantics, so a blocked active account becomes an immediate swap. Limits: only the default folder `~/.claude/projects` is read (accounts with their own folder keep their transcripts elsewhere), and a transcript does not say which account the session used, so the signal forces a fresh measurement and does not block an account by itself.
 
 ## 7. Explanation
 
@@ -276,7 +311,10 @@ All parameters live in `auto.json` with defaults; `cca auto enable` changes them
 
 | Option of `cca auto enable`  | Field                         | Default | Purpose                                                                                                                                                          |
 | ---------------------------- | ----------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--threshold`                | `thresholdPercent`            | 90      | Leave here when the reset is far                                                                                                                                 |
+| `--threshold`                | `thresholdPercent`            | 85      | Leave here when the reset is far                                                                                                                                 |
+| (`auto.json` only)           | `moveToFirstReturn`           | true    | With every account spent, move the slot to the one that returns first (and warn once)                                                                            |
+| `--min-destination-gain`     | `minDestinationGainPercent`   | 5       | A destination above the threshold must be this many points lighter than the active account                                                                       |
+| `--emergency-slack`          | `emergencySlackPercent`       | 1       | Headroom a destination needs when the active account is blocked, at 99% or about to overflow                                                                     |
 | `--near-reset-5h-min`        | `nearResetFiveHourMinutes`    | 45      | A 5 hour reset within this many minutes counts as near                                                                                                           |
 | `--near-reset-week-h`        | `nearResetWeekHours`          | 12      | A weekly reset within this many hours counts as near                                                                                                             |
 | `--near-reset-ceiling`       | `nearResetCeilingPercent`     | 98      | How far to go with a near reset                                                                                                                                  |
@@ -290,9 +328,11 @@ All parameters live in `auto.json` with defaults; `cca auto enable` changes them
 | `--projection-short-min`     | `projectionShortMinutes`      | 5       | Window of the short-term rate                                                                                                                                    |
 | `--projection-min-span-min`  | `projectionMinSpanMinutes`    | 2       | Shortest span (min) a usage rate is measured over; points closer than this make no rate                                                                          |
 | `--projection-safety-factor` | `projectionSafetyFactor`      | 1.25    | Multiplier on the measured rate (minimum 1)                                                                                                                      |
-| `--check-min-seconds`        | `checkMinSeconds`             | 30      | Shortest wait between checks (near an exit or rising fast)                                                                                                       |
+| `--check-min-seconds`        | `checkMinSeconds`             | 10      | Shortest wait between checks (near an exit or rising fast); never below the measurement time                                                                     |
+| `--measure-latency-seconds`  | `measureLatencySeconds`       | 30      | How long one measurement takes, at most: the floor of the interval and the lead of the projection                                                                |
+| `--inactive-measure-seconds` | `inactiveMeasureSeconds`      | 240     | Accounts other than the active one are measured for real when their numbers are older than this                                                                  |
 | `--check-max-seconds`        | `checkMaxSeconds`             | 300     | Longest wait between checks (idle)                                                                                                                               |
-| `--min-measure-seconds`      | `minMeasureSeconds`           | 30      | Minimum time between two real measurements                                                                                                                       |
+| `--min-measure-seconds`      | `minMeasureSeconds`           | 5       | Minimum time between two real measurements                                                                                                                       |
 | `--swap-persist-min`         | `swapPersistMinutes`          | 5       | An urgent swap retries for this long (minutes); 0 turns persistence off                                                                                          |
 | `--swap-retry-initial-ms`    | `swapRetryInitialMs`          | 2000    | First wait between attempts of a persistent swap                                                                                                                 |
 | `--swap-retry-max-ms`        | `swapRetryMaxMs`              | 5000    | Longest wait between attempts (the wait grows by half each time)                                                                                                 |
@@ -328,3 +368,9 @@ The history that feeds the projection is `usage-history.json`: the last 6 hours,
 ### Times in messages
 
 Every instant in a notification, log line or `cca auto simulate` output is written as `2026-12-08 14:30 UTC`: date, time and the time zone label. The zone is UTC unless the command is given another one, so a message never leaves the reader guessing which clock it uses.
+
+## Stale vault copies
+
+A parked account whose vault copy is marked stale (`vault-obsolete`: the account was last live in the slot, or the slot changed outside cca) used to be dropped as a destination even when its own folder held a valid login. The run now heals it before deciding, only when it matters: the active account is within 15 points of `thresholdPercent` (or cannot be measured), the stale account has a folder (`configDir`) whose live identity matches the registered one (no identity issue), and both windows were measured with at least the minimum headroom. Healing is `cca vault import <id> --from <folder> --allow-shared-owner` done by the job; it writes a `vault-copy-healed` event and a log line, and the same run goes on to decide with the fresh copy.
+
+Healing leaves two holders of one refresh token (the folder and the vault copy), which can race when both refresh. An independent token needs a login by the owner (`cca vault login <id> --replace`). When the heal fails, or the account has no folder, and the active account is past the threshold, the over-threshold alarm says which free account was left out, its measured headroom, the reason and the exact command, once per situation.

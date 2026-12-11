@@ -1,3 +1,4 @@
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { defaultAutoConfig } from "../src/auto/auto-config.js";
@@ -18,7 +19,8 @@ import {
   UNATTENDED,
 } from "./auto-unattended-support.js";
 
-const config = defaultAutoConfig();
+// These scenarios wait for the first return; the move to the first account to return has its own tests.
+const config = { ...defaultAutoConfig(), moveToFirstReturn: false };
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 
@@ -42,7 +44,7 @@ describe("incident-all-blocked-then-restore (09/12, 22:00-22:11)", () => {
   it("given the schedule, when it waits, then no check is further apart than checkMaxSeconds and the one before the return is cut to the return", () => {
     const waits = steps.filter((step) => step.decision.action === UnattendedAction.Wait);
     expect(waits.map((step) => step.minute)).toEqual([0, 5, 10]);
-    expect(waits.map((step) => step.nextCheckSeconds)).toEqual([300, 300, config.checkMinSeconds]);
+    expect(waits.map((step) => step.nextCheckSeconds)).toEqual([300, 300, 20]);
     for (let index = 1; index < steps.length; index += 1) {
       expect((steps[index]?.minute ?? 0) - (steps[index - 1]?.minute ?? 0)).toBeLessThanOrEqual(5);
     }
@@ -114,6 +116,7 @@ describe("cca auto simulate --scenario with the incident scenarios", () => {
   it("given each new scenario, when the CLI runs it, then it prints without error and shows the schedule and the rejected accounts", async () => {
     // Given
     const lab = await setup([{ id: "a", cls: "work" }]);
+    await writeFile(lab.paths.autoConfigFile, JSON.stringify(config));
     // When
     const blocked = await runCca(lab, new FakeCommands(), [
       "simulate",

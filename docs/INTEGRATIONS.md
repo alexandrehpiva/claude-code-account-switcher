@@ -57,6 +57,10 @@ To stop WhatsApp notifications, uninstall `wa` or log it out; the messages then 
 
 **Advanced override.** `notify.command` in `auto.json` (an array: program and arguments, run without a shell, message on standard input) replaces the assistant. It is not written by any command; add it by hand. A failing custom command is not replaced by the fallback: the event says `failed`. If its program is not on the `PATH` when scheduling, `install-schedule` warns, as it always did.
 
+### Alarm when an account returns
+
+When every account was spent and one has headroom again, the switcher raises ONE alarm with `wa notify --kind question --session <alarmSessionId> --text -` (the same call as the alarm for a failing measurement; without `alarmSessionId`, or if that fails, `--kind final_report`). The text lists the Claude Code sessions that the limit stopped: id, folder name, when they stopped, the last action (tool name and bare file name only, never content) and the command to resume. The switcher wakes nothing itself: the assistant decides, and runs the listed command only if the owner wants. The message holds no email, token or path beyond the session's folder in the resume command.
+
 ### Failure behaviour
 
 - A failed or skipped notification **never undoes or blocks a swap.** The swap is already committed and journaled when the message is sent.

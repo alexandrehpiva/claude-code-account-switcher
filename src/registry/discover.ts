@@ -194,6 +194,15 @@ async function readOauthIdentity(
   return identity.success ? identity.data : "no-login";
 }
 
+/**
+ * Hash of the real account the folder is logged in as right now (`null` = no login or unreadable file). It reads only
+ * the `oauthAccount` key; the UUID and the e-mail never leave this function.
+ */
+export async function readFolderAccountHash(configDir: string, userHome: string): Promise<string | null> {
+  const identity = await readOauthIdentity(claudeJsonPath(configDir, userHome));
+  return identity === "no-login" || identity === "unreadable" ? null : hashAccountUuid(identity.accountUuid);
+}
+
 function defaultIdFor(configDir: string | null): string {
   if (configDir === null) return DEFAULT_SLOT_ID;
   const slug = basename(resolve(configDir))

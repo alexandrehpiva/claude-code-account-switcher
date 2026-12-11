@@ -10,6 +10,8 @@ const autoStateSchema = z.strictObject({
   lastSwapAt: z.iso.datetime({ offset: true }).nullable(),
   /** "No candidate" situation already notified (set of accounts + comeback time). */
   noCandidateKey: z.string().nullable(),
+  /** Candidates lighter than the active account, but by less than the minimum gain, already notified (situation key). */
+  noGainKey: z.string().nullable().default(null),
   /** Swap failure already notified (from -> to). */
   failureKey: z.string().nullable(),
   /** Harvest in progress: harvested account, origin account and reset of the harvested week. An old file means none. */
@@ -34,12 +36,20 @@ const autoStateSchema = z.strictObject({
   nextCheckAt: z.iso.datetime({ offset: true }).nullable().default(null),
   /** When the last scheduled tick started, measured or not (a heartbeat: a silent monitor leaves a gap here). */
   lastTickAt: z.iso.datetime({ offset: true }).nullable().default(null),
+  /** When the accounts other than the active one were last measured for real; they are measured less often. */
+  othersMeasuredAt: z.iso.datetime({ offset: true }).nullable().default(null),
+  /** Since when every account has been spent (all at the limit or blocked); null = not in that situation. Cleared when one returns. */
+  exhaustedSince: z.iso.datetime({ offset: true }).nullable().default(null),
+  /** Newest limit record seen in the session transcripts; only newer ones count as a new signal. */
+  lastLimitScanAt: z.iso.datetime({ offset: true }).nullable().default(null),
   /** When usage was last really measured (not read from the cache). */
   lastMeasuredAt: z.iso.datetime({ offset: true }).nullable().default(null),
   /** Consecutive runs in which the active account could not be measured. */
   unmeasuredRounds: z.number().int().min(0).default(0),
   /** Alarm already sent for this situation (kind + account), so it is sent once until the situation changes. */
   alarmKey: z.string().nullable().default(null),
+  /** Identity problems already told to the owner (see `identityAlertKey`); null = none told. */
+  identityAlertKey: z.string().nullable().default(null),
   /** The last `auto.decision` event written (action, reason, time): a repeated `keep` is not written again for a while. */
   lastDecisionEvent: z
     .strictObject({
@@ -60,13 +70,18 @@ export function emptyAutoState(): AutoState {
     lastSwapAt: null,
     noCandidateKey: null,
     failureKey: null,
+    noGainKey: null,
     harvest: null,
     refusal: null,
     nextCheckAt: null,
     lastTickAt: null,
     lastMeasuredAt: null,
+    othersMeasuredAt: null,
+    exhaustedSince: null,
+    lastLimitScanAt: null,
     unmeasuredRounds: 0,
     alarmKey: null,
+    identityAlertKey: null,
     lastDecisionEvent: null,
   };
 }

@@ -6,7 +6,7 @@ import { UsageHistoryStore } from "../src/auto/usage-history.js";
 import { at, DAY, decide, HOUR, MIN, NOW_MS } from "./auto-decision-support.js";
 import {
   activeId,
-  enable,
+  enableWaiting,
   FakeCommands,
   runCca,
   seedUsage,
@@ -64,7 +64,7 @@ async function blockedLab(returnsInSeconds: {
     { id: "b", cls: "work" },
   ]);
   const commands = new FakeCommands();
-  await enable(lab, commands);
+  await enableWaiting(lab, commands);
   const base = lab.clock.now().getTime();
   await seedUsage(lab, "a", 100, undefined, Math.round(base / 1000) + returnsInSeconds.a);
   await seedUsage(lab, "b", 100, undefined, Math.round(base / 1000) + returnsInSeconds.b);
@@ -113,7 +113,7 @@ describe("every account blocked: the monitor keeps going and swaps at the first 
       { id: "b", cls: "work" },
     ]);
     const commands = new FakeCommands();
-    await enable(lab, commands);
+    await enableWaiting(lab, commands);
     const now = lab.clock.now();
     await seedUsage(lab, "a", 100, undefined, Math.round(now.getTime() / 1000) + 3 * 3600);
     await new UsageHistoryStore(lab.paths.usageHistoryFile).record(

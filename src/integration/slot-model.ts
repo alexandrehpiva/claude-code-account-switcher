@@ -34,6 +34,18 @@ export interface VaultInfo {
   readonly copyObsolete: boolean;
 }
 
+export const IdentityIssueKind = { Changed: "changed", Duplicate: "duplicate" } as const;
+export type IdentityIssueKind = (typeof IdentityIssueKind)[keyof typeof IdentityIssueKind];
+
+/** The folder of a registered account is logged in as another real account than the one registered for it. */
+export interface IdentityIssue {
+  readonly kind: IdentityIssueKind;
+  /** The other registered account the folder is now a copy of (`duplicate` only). */
+  readonly otherAccountId?: AccountId;
+  /** Text in English, with no e-mail or UUID. */
+  readonly reason: string;
+}
+
 export interface AccountView {
   /** The registry record with `vaulted` derived from the vault. */
   readonly account: AccountRecord;
@@ -45,6 +57,8 @@ export interface AccountView {
   readonly runnableNow: boolean;
   /** Why not (text in English), when `runnableNow` is false. */
   readonly blockedReason: string | null;
+  /** The folder is logged in as another account than the registered one; null = the identity matches (or is unknown). */
+  readonly identityIssue: IdentityIssue | null;
 }
 
 function roleOf(account: AccountRecord, state: SwapState): SlotRole {
@@ -67,11 +81,13 @@ function blockedReasonOf(role: SlotRole, account: AccountRecord, state: SwapStat
 export function buildAccountViews(
   accounts: readonly AccountRecord[],
   state: SwapState,
+  identityIssues: ReadonlyMap<AccountId, IdentityIssue> = new Map(),
 ): readonly AccountView[] {
   return accounts.map((record): AccountView => {
     const entry = state.accounts[record.id];
     const role = roleOf(record, state);
-    const blockedReason = blockedReasonOf(role, record, state);
+    const identityIssue = identityIssues.get(record.id) ?? null;
+    const blockedReason = identityIssue?.reason ?? blockedReasonOf(role, record, state);
     return {
       account: { ...record, vaulted: entry !== undefined },
       role,
@@ -79,6 +95,7 @@ export function buildAccountViews(
       vault: entry === undefined ? null : { state: entry.state, copyObsolete: entry.vaultObsolete },
       runnableNow: blockedReason === null,
       blockedReason,
+      identityIssue,
     };
   });
 }
@@ -117,5 +134,39 @@ export function summarizeSlot(
 
 /** Account whose Anthropic quota can be measured and that takes part in the automatic choice: not a stale registry entry. */
 export function isAnthropicMeasurable(view: AccountView): boolean {
-  return view.role !== SlotRole.Stale;
+  return view.role !== SlotRole.Stale && view.identityIssue === null;
+}
+
+/**
+ * Compares what each registered folder is logged in as now (`liveHashes`: folder accounts only; no entry = no login
+ * or unreadable, which is a different problem and is not flagged) with the registered hash. A folder that now holds
+ * the registered hash of another account, or the same live hash as another folder, is a `duplicate`; any other
+ * difference is `changed`. A folder that matches its registration is never flagged, so fixing the login clears it.
+ */
+export function detectIdentityIssues(
+  accounts: readonly AccountRecord[],
+  liveHashes: ReadonlyMap<AccountId, string>,
+): ReadonlyMap<AccountId, IdentityIssue> {
+  const issues = new Map<AccountId, IdentityIssue>();
+  for (const account of accounts) {
+    const live = liveHashes.get(account.id);
+    if (live === undefined || live === account.accountHash) continue;
+    const other =
+      accounts.find((candidate) => candidate.id !== account.id && candidate.accountHash === live) ??
+      accounts.find((candidate) => candidate.id !== account.id && liveHashes.get(candidate.id) === live);
+    issues.set(
+      account.id,
+      other === undefined
+        ? {
+            kind: IdentityIssueKind.Changed,
+            reason: "folder is logged in as a different account than the registered one",
+          }
+        : {
+            kind: IdentityIssueKind.Duplicate,
+            otherAccountId: other.id,
+            reason: `folder is logged in as account ${other.id} (duplicate)`,
+          },
+    );
+  }
+  return issues;
 }

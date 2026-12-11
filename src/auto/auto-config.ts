@@ -3,7 +3,7 @@ import { readJsonIfExists, writeJsonAtomic } from "../registry/atomic-file.js";
 import { accountClassSchema } from "../registry/schema.js";
 import { UserFacingError } from "../registry/user-error.js";
 
-export const DEFAULT_THRESHOLD_PERCENT = 90;
+export const DEFAULT_THRESHOLD_PERCENT = 85;
 export const DEFAULT_MIN_MINUTES_BETWEEN_SWAPS = 30;
 export const DEFAULT_RETURN_MARGIN_PERCENT = 20;
 export const DEFAULT_PREFER_CLASS = "work";
@@ -13,6 +13,10 @@ export const DEFAULT_NEAR_RESET_FIVE_HOUR_MINUTES = 45;
 export const DEFAULT_NEAR_RESET_WEEK_HOURS = 12;
 /** With a reset nearby, how far (in %) it keeps using the active account. */
 export const DEFAULT_NEAR_RESET_CEILING_PERCENT = 98;
+/** Above the threshold, a destination must be at least this many points lighter than the active account (ping-pong guard). */
+export const DEFAULT_MIN_DESTINATION_GAIN_PERCENT = 5;
+/** With the active account blocked, at 99% or about to overflow, a destination with at least this much headroom (in %) is accepted. */
+export const DEFAULT_EMERGENCY_SLACK_PERCENT = 1;
 /** A candidate with headroom below this (in %) is not considered. */
 export const DEFAULT_MIN_CANDIDATE_SLACK_PERCENT = 5;
 /** Usage projection horizon (min): covers the age of the measurement and the next run. */
@@ -34,17 +38,28 @@ export const DEFAULT_PROJECTION_MIN_SPAN_MINUTES = 2;
 /** Multiplier on the measured rate, for agents that start between two measurements (1 = trust the measured rate). */
 export const DEFAULT_PROJECTION_SAFETY_FACTOR = 1.25;
 /** Adaptive check interval: shortest wait (s) between checks while usage is high or near an exit. */
-export const DEFAULT_CHECK_MIN_SECONDS = 30;
+export const DEFAULT_CHECK_MIN_SECONDS = 10;
+/** How long (s) one measurement of the active account takes, at most: the floor of the interval and the lead of the projection. */
+export const DEFAULT_MEASURE_LATENCY_SECONDS = 30;
+/** Accounts other than the active one are measured for real when their numbers are older than this (s); below the 5 min cache. */
+export const DEFAULT_INACTIVE_MEASURE_SECONDS = 240;
 /** Adaptive check interval: longest wait (s) between checks while the account is idle. */
 export const DEFAULT_CHECK_MAX_SECONDS = 300;
 /** Minimum time (s) between two real measurements; a due check younger than this reuses the cache. */
-export const DEFAULT_MIN_MEASURE_SECONDS = 30;
+export const DEFAULT_MIN_MEASURE_SECONDS = 5;
 /** Capacity: a destination that would last fewer minutes than this under the current load is passed over for one that lasts longer. */
 export const DEFAULT_MIN_RUNWAY_MINUTES = 15;
 /** Capacity: when no load is known and sessions are open, a candidate is judged at this 5 h pace (points per minute; 0 = no floor). */
 export const DEFAULT_UNKNOWN_LOAD_PERCENT_PER_MINUTE = 1;
 /** The active account could not be measured in this many runs in a row: it leaves for a measured account with headroom. */
 export const DEFAULT_UNMEASURED_SWAP_ROUNDS = 3;
+/**
+ * Effective slack: week points one 5 h point costs. Measured on one Team account on 2026-12-11 (5 h +80 points while
+ * the week rose +13), so 0.16; the run learns its own value per account from the history when it has enough.
+ */
+export const DEFAULT_WEEK_PER_FIVE_HOUR_POINT = 0.15;
+/** Effective slack: a 5 h window that resets within this many minutes counts as renewed (its leftover is spent first). */
+export const DEFAULT_FIVE_HOUR_RENEWAL_MINUTES = 30;
 const MAX_PERCENT = 100;
 
 // Waking sessions that a usage limit stopped (`cca wake`); see docs/SMART-SWAP.md, "Waking stopped sessions".
@@ -113,6 +128,8 @@ const autoConfigShape = z.strictObject({
   nearResetFiveHourMinutes: z.number().min(0).default(DEFAULT_NEAR_RESET_FIVE_HOUR_MINUTES),
   nearResetWeekHours: z.number().min(0).default(DEFAULT_NEAR_RESET_WEEK_HOURS),
   nearResetCeilingPercent: z.number().min(1).max(MAX_PERCENT).default(DEFAULT_NEAR_RESET_CEILING_PERCENT),
+  minDestinationGainPercent: z.number().min(0).max(MAX_PERCENT).default(DEFAULT_MIN_DESTINATION_GAIN_PERCENT),
+  emergencySlackPercent: z.number().min(0).max(MAX_PERCENT).default(DEFAULT_EMERGENCY_SLACK_PERCENT),
   minCandidateSlackPercent: z.number().min(0).max(MAX_PERCENT).default(DEFAULT_MIN_CANDIDATE_SLACK_PERCENT),
   projectionHorizonMinutes: z.number().min(0).default(DEFAULT_PROJECTION_HORIZON_MINUTES),
   projectionLookbackMinutes: z.number().min(0).default(DEFAULT_PROJECTION_LOOKBACK_MINUTES),
@@ -126,6 +143,12 @@ const autoConfigShape = z.strictObject({
   checkMinSeconds: z.number().min(5).default(DEFAULT_CHECK_MIN_SECONDS),
   checkMaxSeconds: z.number().min(5).default(DEFAULT_CHECK_MAX_SECONDS),
   minMeasureSeconds: z.number().min(0).default(DEFAULT_MIN_MEASURE_SECONDS),
+  measureLatencySeconds: z.number().min(0).default(DEFAULT_MEASURE_LATENCY_SECONDS),
+  weekPerFiveHourPoint: z.number().positive().default(DEFAULT_WEEK_PER_FIVE_HOUR_POINT),
+  fiveHourRenewalMinutes: z.number().min(0).default(DEFAULT_FIVE_HOUR_RENEWAL_MINUTES),
+  /** Every account spent: move to the one that returns first, so nothing has to be swapped when it resets. false = stay and wait. */
+  moveToFirstReturn: z.boolean().default(true),
+  inactiveMeasureSeconds: z.number().min(0).default(DEFAULT_INACTIVE_MEASURE_SECONDS),
   unmeasuredSwapRounds: z.number().int().min(1).default(DEFAULT_UNMEASURED_SWAP_ROUNDS),
   /**
    * An agent session to wake when the measurement keeps failing or the active account passes the threshold without

@@ -419,6 +419,7 @@ describe("registry: status report rendering", () => {
         inSlot: true,
         vault: { state: "active" as const, copyObsolete: true },
         runnableNow: true,
+        identityIssue: null,
         blockedReason: null,
       },
       {
@@ -427,6 +428,7 @@ describe("registry: status report rendering", () => {
         inSlot: false,
         vault: { state: "parked" as const, copyObsolete: false },
         runnableNow: false,
+        identityIssue: null,
         blockedReason: "swap first",
       },
       {
@@ -435,6 +437,7 @@ describe("registry: status report rendering", () => {
         inSlot: false,
         vault: null,
         runnableNow: false,
+        identityIssue: null,
         blockedReason: "stale entry",
       },
       {
@@ -443,6 +446,7 @@ describe("registry: status report rendering", () => {
         inSlot: false,
         vault: { state: "parked" as const, copyObsolete: false },
         runnableNow: true,
+        identityIssue: null,
         blockedReason: null,
       },
     ];
@@ -508,6 +512,7 @@ describe("registry: status report rendering", () => {
             inSlot: true,
             vault: { state: "active", copyObsolete: false },
             runnableNow: true,
+            identityIssue: null,
             blockedReason: null,
           },
         ],

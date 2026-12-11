@@ -47,11 +47,11 @@ export class ChoiceService {
   }
 
   async choose(request: ChoiceRequest): Promise<ChoiceOutcome> {
-    const { views } = await this.deps.source.load();
+    const { views, liveHashes } = await this.deps.source.load();
     const runnable = views.filter((view) => view.runnableNow).map((view) => view.account);
     const notRunnable = views.filter((view) => !view.runnableNow);
     const { policy, isProposal } = await this.policies.load();
-    const readings = await this.deps.meter.measure(runnable, { live: request.live });
+    const readings = await this.deps.meter.measure(runnable, { live: request.live, identity: liveHashes });
     const base = chooseAccount({
       folder: resolve(request.folder),
       urgency: request.urgency,

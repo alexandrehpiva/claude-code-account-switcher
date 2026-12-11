@@ -343,7 +343,7 @@ describe("cca auto config and enable: the wake settings", () => {
     expect(run.exitCode).toBe(0);
     const saved = await new AutoConfigStore(lab.paths.autoConfigFile).load();
     expect(saved?.wake).toEqual({ mode: "resume", prompt: "carry on", maxSessions: 3 });
-    expect(saved?.thresholdPercent).toBe(90);
+    expect(saved?.thresholdPercent).toBe(85);
   });
 
   it.each([
