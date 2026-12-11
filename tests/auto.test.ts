@@ -179,7 +179,7 @@ describe("cca auto decision", () => {
 
   it("given A above the threshold and B lighter though also above the threshold, when it decides, then it swaps to B", () => {
     // When
-    const decision = decide({ usage: [sample("a", 95), sample("b", 92), sample("c", 97)] });
+    const decision = decide({ usage: [sample("a", 96), sample("b", 91), sample("c", 97)] });
     // Then
     expect(decision.action).toBe(AutoAction.Swap);
     expect(decision.reason).toBe(AutoReason.ActiveOverThreshold);

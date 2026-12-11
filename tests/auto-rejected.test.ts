@@ -144,7 +144,7 @@ describe("decisions explain the accounts they did not choose", () => {
       [
         { id: "unmeasured", win: null },
         { id: "obsolete", win: CALM, obsolete: true },
-        { id: "thin", win: { five: 97, fiveReset: at(3 * HOUR), week: 20, weekReset: FAR_WEEK } },
+        { id: "thin", win: { five: 99.5, fiveReset: at(3 * HOUR), week: 20, weekReset: FAR_WEEK } },
         { id: "reserved", win: CALM },
         { id: "twin", win: CALM, hash: hashFor("a") },
         { id: "private", win: CALM, personal: true },

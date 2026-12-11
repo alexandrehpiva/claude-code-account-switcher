@@ -111,6 +111,8 @@ function decide(scenario: Scenario) {
     preferClass: "work",
     // The scenarios were written for a 90% threshold; the default is now 85%, which the tests of the default cover.
     thresholdPercent: 90,
+    // The scenarios are about order and thresholds, not the ping-pong guard (see auto-destination-gain).
+    minDestinationGainPercent: 0,
     ...scenario.config,
   });
   return decideUnattended({

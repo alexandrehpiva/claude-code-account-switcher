@@ -210,7 +210,7 @@ describe("unattended auto-swap: decision rule", () => {
     ]);
     const commands = new FakeCommands();
     await enable(lab, commands);
-    await seedUsage(lab, "a", 95);
+    await seedUsage(lab, "a", 98);
     await seedUsage(lab, "b", 93);
     // When
     await runCca(lab, commands, UNATTENDED);
