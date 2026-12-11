@@ -675,9 +675,12 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       }
     }
     // A limit record in a session transcript is a concrete overflow: it makes the run due at once and urgent.
-    const limitSignal = options.scheduled === true && !forced && (await detectLimitSignal(due, apply));
-    if (limitSignal) stamp("A session transcript shows a usage limit; measuring now.");
-    if (options.scheduled === true && !forced && !limitSignal && !(await isCheckDue(due))) {
+    const limitSignal =
+      options.scheduled === true && !forced
+        ? await detectLimitSignal(due, apply)
+        : { hit: false, accountId: null, resetsAt: null, window: null };
+    if (limitSignal.hit) stamp("A session transcript shows a usage limit; measuring now.");
+    if (options.scheduled === true && !forced && !limitSignal.hit && !(await isCheckDue(due))) {
       return { kind: "not-due" };
     }
     const result = await runUnattendedCycle({
@@ -696,7 +699,10 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       ...(deps.sleep === undefined ? {} : { sleep: deps.sleep }),
       apply,
       fresh: options.fresh === true,
-      limitHit: options.limitHit === true || limitSignal,
+      limitHit: options.limitHit === true || limitSignal.hit,
+      limitAccountId: limitSignal.accountId,
+      limitResetsAt: limitSignal.resetsAt,
+      limitWindow: limitSignal.window,
       scheduled: options.scheduled === true,
       client: options.client === true,
       log: stamp,
