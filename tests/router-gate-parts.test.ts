@@ -193,3 +193,33 @@ describe("RateLimitSource staleness", () => {
     expect(await source.read(account)).toBeNull();
   });
 });
+
+describe("ProcessSwapTrigger", () => {
+  it("runs `cca auto --unattended --apply --limit-hit --json` and reads its report", async () => {
+    const script = join(box.root, "stub-main.mjs");
+    await writeFile(
+      script,
+      `console.log("[stamp] line");
+const report = { version: 1, decision: { action: process.argv.slice(2).join(" ") === "auto --unattended --apply --limit-hit --json" ? "swap" : "wrong-args", reason: "exit-blocked" }, outcome: "committed", journalId: "j-stub" };
+console.log(JSON.stringify(report, null, 2));
+`,
+    );
+    const { ProcessSwapTrigger } = await import("../src/router/swap-trigger.js");
+    const attempt = await new ProcessSwapTrigger({
+      nodePath: process.execPath,
+      mainScript: script,
+      env: {},
+    }).run();
+    expect(attempt).toEqual({ outcome: "committed", journalId: "j-stub", detail: "swap/exit-blocked" });
+  });
+
+  it("a script that does not exist is a failed attempt, not an exception", async () => {
+    const { ProcessSwapTrigger } = await import("../src/router/swap-trigger.js");
+    const attempt = await new ProcessSwapTrigger({
+      nodePath: process.execPath,
+      mainScript: join(box.root, "missing.mjs"),
+      env: {},
+    }).run();
+    expect(attempt.outcome).toBeNull();
+  });
+});

@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- The router is now an interceptor. A plan-limit 429 no longer reaches the agents while another account has room: the first one puts the account on hold until its window resets (in the same `observedRejections` registry auto-swap uses), a single swap runs for everyone (`cca auto --unattended --apply --limit-hit`, journaled as always), requests that would have used the held account wait in the router, and when the slot has moved they are released in order, `releaseSpacingMs` apart, and repeated with the credential now in the slot. In-flight requests that come back with a plan limit join the same swap. A request never waits more than `maxWaitSeconds` (default 90): after it, or when no account has room or the swap fails, the original 429 is handed back untouched and the owner is told once on WhatsApp. Sessions of another account (their own `CLAUDE_CONFIG_DIR`) are never moved onto the slot's account. Streams in progress are never cut.
+- Preventive swap: every answered request writes the `anthropic-ratelimit-unified-*` utilization to `meter-input/<account>.txt` (the file the meter already reads; the meter now ignores a capture older than 10 minutes), and a swap is asked for when the worse window reaches `preventivePercent` (default 99).
+- `router.json` gets an `interceptor` block (`enabled`, `maxWaitSeconds`, `releaseSpacingMs`, `preventivePercent`, `maxQueued`). Held request bodies are limited in memory (24 MiB each, 256 MiB together); beyond the limits, or if the gate itself fails, the request is forwarded straight (fail-open).
+
 ### Fixed
 
 - A usage limit that Claude Code already refused (a 429 or a `rate_limit_event` with status `rejected`, or a window measured at 100%) stays on that account until the window resets. A later `/usage` that still shows headroom no longer heals the vault copy and swaps the slot back onto the account that just ran out.
