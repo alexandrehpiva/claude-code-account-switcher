@@ -43,7 +43,7 @@ export function intervalByDistance(
 ): number {
   if (distance <= 0) return params.checkMinSeconds;
   let byDistance: number;
-  if (distance >= IDLE_DISTANCE_PERCENT) byDistance = params.checkMaxSeconds;
+  if (distance > IDLE_DISTANCE_PERCENT) byDistance = params.checkMaxSeconds;
   else if (distance >= CLOSE_DISTANCE_PERCENT) byDistance = MIDDLE_BAND_SECONDS;
   else {
     byDistance =

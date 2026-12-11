@@ -157,6 +157,10 @@ export async function runCommand(
     commandRunner: commands,
     resolveExecutable: async (name) => (name === "wa" ? WA_PATH : null),
     writeTerminal: null,
+    // A wait only moves the fake clock: the scheduled burst and the swap retries must not really sleep.
+    sleep: async (ms) => {
+      lab.clock.advance(ms);
+    },
     ...deps,
   });
   await program.parseAsync(argv, { from: "user" });
