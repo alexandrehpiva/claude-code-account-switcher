@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- A usage limit that Claude Code already refused (a 429 or a `rate_limit_event` with status `rejected`, or a window measured at 100%) stays on that account until the window resets. A later `/usage` that still shows headroom no longer heals the vault copy and swaps the slot back onto the account that just ran out.
+
 ## [0.4.0] - 2026-12-11
 
 This release answers the request that the monitor never again leaves an account to run out while another one has room: it leaves earlier, looks faster the closer it gets, tells an agent exactly what broke when it cannot measure, and refuses an account whose folder was logged in as someone else.

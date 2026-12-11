@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { AccountId } from "../core/types.js";
 import { readJsonIfExists, withFileLock, writeJsonAtomic } from "../registry/atomic-file.js";
 import { SwapOutcome } from "../swap/constants.js";
+import { ObservedWindow } from "./observed-rejection.js";
 import { type HarvestState, type UnattendedDecision, UnattendedReason } from "./unattended-decision.js";
 
 const autoStateSchema = z.strictObject({
@@ -59,6 +60,20 @@ const autoStateSchema = z.strictObject({
     })
     .nullable()
     .default(null),
+  /**
+   * Usage limits already observed, kept until that window resets. A later `/usage` that still shows headroom
+   * does not make the account a destination again. An old file means none.
+   */
+  observedRejections: z
+    .array(
+      z.strictObject({
+        accountId: z.string().min(1),
+        at: z.iso.datetime({ offset: true }),
+        until: z.iso.datetime({ offset: true }),
+        window: z.enum([ObservedWindow.FiveHour, ObservedWindow.Week]),
+      }),
+    )
+    .default([]),
 });
 export type AutoState = z.infer<typeof autoStateSchema>;
 /** What can be saved: the newer fields are optional (default to null), as in the older file. */
@@ -83,6 +98,7 @@ export function emptyAutoState(): AutoState {
     alarmKey: null,
     identityAlertKey: null,
     lastDecisionEvent: null,
+    observedRejections: [],
   };
 }
 

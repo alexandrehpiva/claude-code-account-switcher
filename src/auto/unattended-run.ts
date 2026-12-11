@@ -43,6 +43,7 @@ import {
   swapRefusedText,
   unmeasuredAlarmText,
 } from "./messages.js";
+import { applyObservedRejections, nextObservedRejections, observedWindowOf } from "./observed-rejection.js";
 import { discoverOpenFolders } from "./open-folders.js";
 import { RunLock } from "./run-lock.js";
 import {
@@ -92,6 +93,12 @@ export interface UnattendedContext {
   readonly fresh?: boolean;
   /** Claude Code just reported a limit (the limit hook): measures fresh and any exit skips the minimum interval between swaps. */
   readonly limitHit?: boolean;
+  /** Account that was active when the transcript limit was seen. Absent = the active account of this run. */
+  readonly limitAccountId?: string | null;
+  /** `resetsAt` from that transcript record, when it names one. */
+  readonly limitResetsAt?: string | null;
+  /** Window named by that record, already mapped (`five-hour` / `week`). */
+  readonly limitWindow?: "five-hour" | "week" | null;
   /** The run was asked for by an external client (`cca limit-hit`): only changes the origin written to events, journals and the log. */
   readonly client?: boolean;
   /** A run of the schedule: it measures again (ignoring the cache) when the last real measurement is older than `minMeasureSeconds`. */
@@ -150,13 +157,24 @@ export interface DueContext {
  * Concrete limit signal: a session transcript (`~/.claude/projects`) got a limit record (`rate_limit_event` rejected,
  * or an API error 429 / `rate_limit_error`) since the last look. It does not wait for the next check: the run that
  * follows measures fresh and treats the active account as having hit a limit (`limitHit`), and the sessions that
- * stopped are recorded for the alarm. Only the default slot's sessions are covered (accounts with their own folder keep
- * their transcripts elsewhere). Reads only the end of the few transcripts changed in the last minutes.
+ * stopped are recorded for the alarm. The rejection also sticks (`observedRejections`) until that window resets,
+ * so a later `/usage` that still shows headroom cannot swap the slot back onto it. Only the default slot's
+ * sessions are covered (accounts with their own folder keep their transcripts elsewhere). Reads only the end of
+ * the few transcripts changed in the last minutes.
  */
+export interface LimitDetection {
+  readonly hit: boolean;
+  readonly accountId: string | null;
+  readonly resetsAt: string | null;
+  readonly window: "five-hour" | "week" | null;
+}
+
+const NO_LIMIT: LimitDetection = { hit: false, accountId: null, resetsAt: null, window: null };
+
 export async function detectLimitSignal(
   context: Pick<DueContext, "paths" | "clock">,
   apply: boolean,
-): Promise<boolean> {
+): Promise<LimitDetection> {
   const { paths, clock } = context;
   const store = new AutoStateStore(paths.autoStateFile);
   const state = await store.load();
@@ -166,12 +184,12 @@ export async function detectLimitSignal(
   try {
     signals = await scanTranscriptsForLimit(join(paths.userHome, ".claude", "projects"), now, since);
   } catch {
-    return false;
+    return NO_LIMIT;
   }
   if (apply) await store.update({ lastLimitScanAt: now.toISOString() });
-  if (signals.length === 0) return false;
+  if (signals.length === 0) return NO_LIMIT;
+  const active = (await new AccountSource(paths).load()).state.activeAccountId;
   if (apply) {
-    const active = (await new AccountSource(paths).load()).state.activeAccountId;
     const stalled = new StalledSessionStore(paths.stalledSessionsFile, clock);
     for (const signal of signals) {
       await stalled.record({
@@ -185,7 +203,15 @@ export async function detectLimitSignal(
       });
     }
   }
-  return true;
+  const newest = signals.reduce((best, signal) =>
+    Date.parse(signal.at) >= Date.parse(best.at) ? signal : best,
+  );
+  return {
+    hit: true,
+    accountId: active,
+    resetsAt: newest.resetsAt,
+    window: observedWindowOf(newest.window),
+  };
 }
 
 /**
@@ -342,12 +368,38 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
     await save({ lastMeasuredAt: now.toISOString() });
   }
 
+  // A rejection already seen (this run, or an earlier one whose window has not reset) blocks the account even
+  // when the raw reading still shows headroom. The history keeps the raw sample; the decision and the heal see
+  // the hold. Otherwise a stale 9% sends the slot back onto the account Claude Code just refused.
+  const measuredSamples = readings.filter((reading) => reading.measured).map((reading) => reading.sample);
+  const rejection = nextObservedRejections({
+    previous: state.observedRejections,
+    now,
+    limitAccountId: context.limitHit === true ? (context.limitAccountId ?? activeId) : null,
+    limitResetsAt: context.limitResetsAt ?? null,
+    limitWindow: context.limitWindow ?? null,
+    thresholdPercent: config.thresholdPercent,
+    samples: measuredSamples,
+  });
+  if (context.apply) await save({ observedRejections: [...rejection.holds] });
+  for (const entry of rejection.added) {
+    log(
+      `Remembering the usage limit of ${entry.accountId} (${entry.window}) until ${entry.until}: a later reading that still shows headroom will not put this account back in the slot.`,
+    );
+  }
+  const decisionUsage = applyObservedRejections(
+    new Map(measuredSamples.map((sample) => [sample.accountId, sample])),
+    rejection.holds,
+    now,
+  );
+
   // A stale vault copy of an account whose own folder is logged in and measured with headroom is refreshed from the
   // folder before deciding, but only when the active account is close to its exit (or cannot be measured): then the
-  // account is a real destination and the swap would otherwise drop it.
+  // account is a real destination and the swap would otherwise drop it. A held rejection is already blocked above,
+  // so it is not healed back into a destination.
   let healFailures: readonly HealFailure[] = [];
   if (context.apply) {
-    const usageNow = new Map(readings.map((reading) => [reading.accountId, reading.sample]));
+    const usageNow = decisionUsage;
     const activeSample = activeId === null ? undefined : usageNow.get(activeId);
     const activeWorstNow =
       activeSample === undefined ||
@@ -373,7 +425,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
     config,
     views: snapshot.views,
     activeAccountId: snapshot.state.activeAccountId,
-    usage: new Map(readings.map((reading) => [reading.accountId, reading.sample])),
+    usage: decisionUsage,
     policy,
     reservations: await new ReservationStore(paths.reservationsFile, clock).list(),
     now,

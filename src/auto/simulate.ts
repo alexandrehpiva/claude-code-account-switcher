@@ -15,6 +15,7 @@ import { AutoStateStore } from "./auto-state.js";
 import { describeRunwayMinutes, LoadSource, type RunwayEstimate } from "./capacity.js";
 import type { CommandRunner } from "./command-runner.js";
 import { labelOf } from "./messages.js";
+import { applyObservedRejections } from "./observed-rejection.js";
 import { discoverOpenFolders } from "./open-folders.js";
 import { runScenario, type ScenarioName, type ScenarioRun } from "./scenarios.js";
 import type { SwapOutcomeFn, TimelineStep } from "./timeline.js";
@@ -102,12 +103,16 @@ export async function simulateUnattended(context: SimulationContext): Promise<Si
   const stored = await new AutoConfigStore(paths.autoConfigFile).load();
   const config: AutoConfig = stored ?? defaultAutoConfig();
   const snapshot = await new AccountSource(paths).load();
-  const usage = new Map<AccountId, UsageSample>(
-    await new UsageCache(join(paths.home, USAGE_CACHE_FILE), clock, ANY_AGE_MS).fresh(),
+  const state = await new AutoStateStore(paths.autoStateFile).load();
+  const usage = applyObservedRejections(
+    new Map<AccountId, UsageSample>(
+      await new UsageCache(join(paths.home, USAGE_CACHE_FILE), clock, ANY_AGE_MS).fresh(),
+    ),
+    state.observedRejections,
+    now,
   );
   const open = await discoverOpenFolders(commands);
   const { policy } = await new PolicyStore(paths.policyFile).load();
-  const state = await new AutoStateStore(paths.autoStateFile).load();
   const decision = decideUnattended({
     config,
     views: snapshot.views,
