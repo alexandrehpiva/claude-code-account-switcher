@@ -88,11 +88,14 @@ export const GuardEventType = {
   Resume: "guard.resume",
   Heal: "guard.heal",
   Notify: "guard.notify",
+  /** The watchdog found the auto job stopped, hung or not measuring (or back to normal). */
+  Watchdog: "guard.watchdog",
 } as const;
 export type GuardEventType = (typeof GuardEventType)[keyof typeof GuardEventType];
 
 export const GUARD_LAUNCH_AGENT_LABEL = "com.claude-accounts.guard";
-export const GUARD_INTERVAL_SECONDS = 3600;
+/** The guard also carries the watchdog of the auto job, so it wakes every 5 min (a verified version returns quickly). */
+export const GUARD_INTERVAL_SECONDS = 300;
 export const EXTENSION_FOLDER_PREFIX = "anthropic.claude-code-";
 export const EXTENSION_BINARY_PARTS: readonly string[] = ["resources", "native-binary", "claude"];
 export const HEAL_BRANCH_PREFIX = "guard/fix-";

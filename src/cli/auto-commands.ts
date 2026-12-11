@@ -72,6 +72,7 @@ import {
 import { Origin, originOfRun } from "../core/origin.js";
 import { resolvePaths, searchPathOf } from "../core/paths.js";
 import { systemClock } from "../core/types.js";
+import { checkGuardHeartbeat } from "../guard/watchdog.js";
 import { AccountSource } from "../integration/account-source.js";
 import {
   AutoAction,
@@ -672,6 +673,26 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
         }
       } catch {
         // The heartbeat is a diagnostic aid: failing to write it must never stop a swap.
+      }
+    }
+    // The guard watches this job; this job watches the guard's heartbeat, so neither is unwatched.
+    if (options.scheduled === true && !inBurst) {
+      try {
+        const uid = deps.uid ?? process.getuid?.();
+        if (uid !== undefined) {
+          await checkGuardHeartbeat({
+            paths,
+            clock,
+            commands,
+            resolveExecutable,
+            config: due.config,
+            uid,
+            guardPlistExists: await fileExistsAt(paths.guardLaunchAgentFile),
+            log: stamp,
+          });
+        }
+      } catch {
+        // A diagnostic aid: never stops a swap.
       }
     }
     // A limit record in a session transcript is a concrete overflow: it makes the run due at once and urgent.
