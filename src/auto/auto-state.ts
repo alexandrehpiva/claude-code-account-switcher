@@ -38,6 +38,10 @@ const autoStateSchema = z.strictObject({
   lastTickAt: z.iso.datetime({ offset: true }).nullable().default(null),
   /** When the accounts other than the active one were last measured for real; they are measured less often. */
   othersMeasuredAt: z.iso.datetime({ offset: true }).nullable().default(null),
+  /** Since when every account has been spent (all at the limit or blocked); null = not in that situation. Cleared when one returns. */
+  exhaustedSince: z.iso.datetime({ offset: true }).nullable().default(null),
+  /** Newest limit record seen in the session transcripts; only newer ones count as a new signal. */
+  lastLimitScanAt: z.iso.datetime({ offset: true }).nullable().default(null),
   /** When usage was last really measured (not read from the cache). */
   lastMeasuredAt: z.iso.datetime({ offset: true }).nullable().default(null),
   /** Consecutive runs in which the active account could not be measured. */
@@ -73,6 +77,8 @@ export function emptyAutoState(): AutoState {
     lastTickAt: null,
     lastMeasuredAt: null,
     othersMeasuredAt: null,
+    exhaustedSince: null,
+    lastLimitScanAt: null,
     unmeasuredRounds: 0,
     alarmKey: null,
     identityAlertKey: null,

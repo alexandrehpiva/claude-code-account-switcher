@@ -77,6 +77,8 @@ export const UnattendedReason = {
   StayNearReset: "stay-near-reset",
   /** At the pace of the latest measurements the active account overflows before the next run: leave early. */
   ExitProjected: "exit-projected",
+  /** Every account is spent: it moves to the one that returns first, so the way back is immediate. */
+  ExitAllSpent: "all-spent",
   /** Another account has leftover in a week that resets soon: go spend its leftover first. */
   HarvestExpiring: "harvest-expiring",
   /** The harvest is over (the harvested account's week reset): go back to the account it came from. */
@@ -360,6 +362,17 @@ function decideCore(input: UnattendedInput): UnattendedDecision {
     }
     const best = pickDestination(assessment.ranking, activeWorst, gainFor(config, emergency));
     if (best === undefined) {
+      const spent = allSpentDecision(
+        input,
+        activeView,
+        activeWorst,
+        assessment,
+        base,
+        blocked,
+        intervalHolds,
+        zone,
+      );
+      if (spent !== null) return spent;
       if (!blocked) {
         // Candidates that are lighter but by less than the minimum gain: said once per situation (see `noGainKey`).
         const noGain = assessment.ranking
@@ -1064,4 +1077,51 @@ function returnTime(sample: UsageSample, now: Date, threshold: number): Date | n
   );
   if (resets.length > 0) return new Date(Math.max(...resets));
   return block.blocked ? block.until : null;
+}
+
+/** At or above this the active account counts as spent for `allSpentDecision` (a blocked one always does). */
+const SPENT_PERCENT = 99;
+
+/**
+ * Every account is spent (the active one blocked or at 99% or more, nobody else has headroom): the slot goes to the
+ * account that returns first, so that the moment it resets it is already the one in use and nothing has to be
+ * swapped (or noticed) at that instant. null when the active account is itself the first to return (it stays), when
+ * no return time is known for another account, or when the minimum interval between swaps holds a non-blocked move.
+ * No ping-pong: after the move the active account is the one that returns first, so the rule no longer fires.
+ */
+function allSpentDecision(
+  input: UnattendedInput,
+  activeView: AccountView,
+  activeWorst: WorstUsage,
+  assessment: Assessment,
+  base: Omit<UnattendedDecision, "action" | "reason" | "message">,
+  blocked: boolean,
+  intervalHolds: boolean,
+  zone: string,
+): UnattendedDecision | null {
+  if (!input.config.moveToFirstReturn) return null;
+  if (!blocked && activeWorst.percent < SPENT_PERCENT) return null;
+  if (intervalHolds && !blocked) return null;
+  const obsolete = new Set(
+    assessment.rejected
+      .filter((entry) => entry.reason === RejectionCode.VaultObsolete)
+      .map((entry) => entry.accountId),
+  );
+  const usable = assessment.limited.filter((entry) => !obsolete.has(entry.accountId));
+  const comeback = comebackOf(input, activeView, activeWorst, input.config.thresholdPercent, usable);
+  if (comeback.accountId === null || comeback.at === null || comeback.accountId === activeView.account.id)
+    return null;
+  const target = usable.find((entry) => entry.accountId === comeback.accountId);
+  if (target === undefined) return null;
+  return {
+    ...base,
+    action: UnattendedAction.Swap,
+    reason: UnattendedReason.ExitAllSpent,
+    to: target.accountId,
+    toWorst: target.worst,
+    comebackAt: comeback.at,
+    comebackAccountId: target.accountId,
+    waitingAccountIds: comeback.waiting,
+    message: `Every account is spent; ${target.accountId} returns first, at ${formatInstant(comeback.at, zone)}, so the slot moves to it now and no swap is needed when it resets.`,
+  };
 }

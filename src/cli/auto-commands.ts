@@ -62,6 +62,7 @@ import {
 import { SWAP_LOCK_WAIT_MS } from "../auto/swap-delivery.js";
 import { UnattendedAction } from "../auto/unattended-decision.js";
 import {
+  detectLimitSignal,
   isCheckDue,
   realSleep,
   runUnattendedCycle,
@@ -656,7 +657,12 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
         // The heartbeat is a diagnostic aid: failing to write it must never stop a swap.
       }
     }
-    if (options.scheduled === true && !forced && !(await isCheckDue(due))) return { kind: "not-due" };
+    // A limit record in a session transcript is a concrete overflow: it makes the run due at once and urgent.
+    const limitSignal = options.scheduled === true && !forced && (await detectLimitSignal(due, apply));
+    if (limitSignal) stamp("A session transcript shows a usage limit; measuring now.");
+    if (options.scheduled === true && !forced && !limitSignal && !(await isCheckDue(due))) {
+      return { kind: "not-due" };
+    }
     const result = await runUnattendedCycle({
       paths,
       config: config ?? defaultAutoConfig(),
@@ -673,7 +679,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       ...(deps.sleep === undefined ? {} : { sleep: deps.sleep }),
       apply,
       fresh: options.fresh === true,
-      limitHit: options.limitHit === true,
+      limitHit: options.limitHit === true || limitSignal,
       scheduled: options.scheduled === true,
       client: options.client === true,
       log: stamp,

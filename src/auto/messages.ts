@@ -1,11 +1,12 @@
 import type { AccountId } from "../core/types.js";
 import type { AccountView } from "../integration/slot-model.js";
-import { formatInstant } from "../meter/time.js";
+import { DEFAULT_TIME_ZONE, formatInstant } from "../meter/time.js";
 import { describeRunway } from "./capacity.js";
 import {
   rejectionPhrase,
   UnattendedAction,
   type UnattendedDecision,
+  UnattendedReason,
   type WorstUsage,
   WorstWindow,
 } from "./unattended-decision.js";
@@ -29,7 +30,15 @@ function enteredDescription(worst: WorstUsage | null): string {
   return worst === null ? "usage unknown" : `${Math.round(worst.percent)}% used`;
 }
 
-export function swapDoneText(views: readonly AccountView[], decision: UnattendedDecision): string {
+export function swapDoneText(
+  views: readonly AccountView[],
+  decision: UnattendedDecision,
+  timeZone: string = DEFAULT_TIME_ZONE,
+): string {
+  if (decision.reason === UnattendedReason.ExitAllSpent && decision.comebackAt !== null) {
+    const to = labelOf(views, decision.to ?? "?");
+    return `Every Claude Code account is spent. I moved the slot to ${to}, the first to return, at ${formatInstant(decision.comebackAt, timeZone)}; I keep measuring all of them and move on the moment any has headroom. To go back: cca swap --undo.`;
+  }
   const from = labelOf(views, decision.from ?? "?");
   const to = labelOf(views, decision.to ?? "?");
   const short =
@@ -155,4 +164,23 @@ export function overThresholdAlarmText(
 ): string {
   const active = labelOf(views, activeId);
   return `ALARM cca: the active Claude Code account (${active}) is at ${Math.round(percent)}%, above the ${thresholdPercent}% threshold, and the automatic swap did not move it. Check with the cca MCP tool cca_status and, if there is an account with headroom, use cca_swap.`;
+}
+
+/**
+ * The alarm that says an account has headroom again after every one was spent, with the sessions that stopped on the
+ * limit. It only hands the list over: whether and how to wake each session is the assistant's call.
+ */
+export function recoveredAlarmText(
+  views: readonly AccountView[],
+  activeId: string,
+  swappedTo: string | null,
+  sessionsText: string,
+  resumes = false,
+): string {
+  const active = labelOf(views, swappedTo ?? activeId);
+  const how =
+    swappedTo === null
+      ? `${active} has headroom again and is the active account`
+      : `the slot was moved to ${active}, which has headroom again`;
+  return `cca: every Claude Code account was spent and now ${how}. ${resumes ? "Wake mode is resume, so cca resumes the sessions whose process is gone." : "Nothing was woken by cca."} ${sessionsText}`;
 }

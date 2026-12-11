@@ -20,6 +20,9 @@ import { SwapRefusalCode } from "../swap/errors.js";
 import { type ProcessAliveCheck, systemProcessAlive } from "../swap/lock.js";
 import type { HotSwapper } from "../swap/swapper.js";
 import { DetachedClaudeLauncher, type WakeLauncher } from "../wake/detached-launcher.js";
+import { type LimitSignal, scanTranscriptsForLimit } from "../wake/limit-scan.js";
+import { describeStalledSessions } from "../wake/session-brief.js";
+import { StalledSessionStore } from "../wake/stalled-sessions.js";
 import { hasSessionsToWake, runWake, WakeTrigger } from "../wake/wake-run.js";
 import type { AutoConfig } from "./auto-config.js";
 import { type AutoState, AutoStateStore, nextHarvestState } from "./auto-state.js";
@@ -32,6 +35,7 @@ import {
   noCandidateText,
   noGainText,
   overThresholdAlarmText,
+  recoveredAlarmText,
   swapDoneText,
   swapFailedText,
   swapRefusedText,
@@ -58,6 +62,10 @@ import {
 } from "./unattended-decision.js";
 import { UsageHistoryStore } from "./usage-history.js";
 
+/** While every account is spent, the others are measured at least this often (s). */
+const EXHAUSTED_MEASURE_SECONDS = 60;
+/** Sessions that stopped up to this long before the monitor noticed the exhaustion still count as stopped by it. */
+const RECOVERY_LOOKBACK_MS = 60 * 60_000;
 const UNMEASURED_KEY_PREFIX = "unmeasured:";
 const NOTIFY_SENT = "sent";
 const NOTIFY_FAILED = "failed";
@@ -131,6 +139,48 @@ export interface DueContext {
   readonly meterRunner: ProcessRunner;
   readonly claudeCommand: string;
   readonly timeZone: string;
+}
+
+/**
+ * Concrete limit signal: a session transcript (`~/.claude/projects`) got a limit record (`rate_limit_event` rejected,
+ * or an API error 429 / `rate_limit_error`) since the last look. It does not wait for the next check: the run that
+ * follows measures fresh and treats the active account as having hit a limit (`limitHit`), and the sessions that
+ * stopped are recorded for the alarm. Only the default slot's sessions are covered (accounts with their own folder keep
+ * their transcripts elsewhere). Reads only the end of the few transcripts changed in the last minutes.
+ */
+export async function detectLimitSignal(
+  context: Pick<DueContext, "paths" | "clock">,
+  apply: boolean,
+): Promise<boolean> {
+  const { paths, clock } = context;
+  const store = new AutoStateStore(paths.autoStateFile);
+  const state = await store.load();
+  const now = clock.now();
+  const since = state.lastLimitScanAt === null ? now : new Date(state.lastLimitScanAt);
+  let signals: LimitSignal[];
+  try {
+    signals = await scanTranscriptsForLimit(join(paths.userHome, ".claude", "projects"), now, since);
+  } catch {
+    return false;
+  }
+  if (apply) await store.update({ lastLimitScanAt: now.toISOString() });
+  if (signals.length === 0) return false;
+  if (apply) {
+    const active = (await new AccountSource(paths).load()).state.activeAccountId;
+    const stalled = new StalledSessionStore(paths.stalledSessionsFile, clock);
+    for (const signal of signals) {
+      await stalled.record({
+        sessionId: signal.sessionId,
+        cwd: signal.cwd,
+        transcriptPath: signal.transcriptPath,
+        pid: null,
+        accountId: active,
+        at: signal.at,
+        errorType: "rate_limit",
+      });
+    }
+  }
+  return true;
 }
 
 /**
@@ -257,7 +307,12 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
     const othersDue =
       forced ||
       state.othersMeasuredAt === null ||
-      before.getTime() - Date.parse(state.othersMeasuredAt) >= config.inactiveMeasureSeconds * MS_PER_SECOND;
+      before.getTime() - Date.parse(state.othersMeasuredAt) >=
+        // With every account spent the one that returns is an inactive account: its number must not be minutes old.
+        (state.exhaustedSince === null
+          ? config.inactiveMeasureSeconds
+          : Math.min(config.inactiveMeasureSeconds, EXHAUSTED_MEASURE_SECONDS)) *
+          MS_PER_SECOND;
     const [activeReadings, otherReadings] = await Promise.all([
       meter.measure(activeGroup, { live: true, fresh: forced || staleEnough, identity }),
       meter.measure(others, { live: othersDue, fresh: othersDue, identity }),
@@ -419,7 +474,46 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
 
   if (context.apply) await announceIdentityIssues({ views: snapshot.views, state, send: notify, save });
 
+  /**
+   * Every account was spent and one has headroom again: ONE alarm (the assistant's session, else a report to the owner)
+   * with the sessions that stopped on the limit, their last action and the command to resume each. Nothing is woken
+   * here: that is the assistant's decision. Remembered (`exhaustedSince` cleared) only once it went out.
+   */
+  const announceRecovery = async (swappedTo: string | null): Promise<void> => {
+    if (!context.apply || state.exhaustedSince === null || activeId === null) return;
+    const since = Date.parse(state.exhaustedSince) - RECOVERY_LOOKBACK_MS;
+    const stalled = (await new StalledSessionStore(paths.stalledSessionsFile, clock).list()).filter(
+      (session) => session.wokenAt === null && Date.parse(session.at) >= since,
+    );
+    const channel = await raiseAlarm({
+      runner: context.commands,
+      ...(context.resolveExecutable === undefined ? {} : { resolveExecutable: context.resolveExecutable }),
+      sessionId: config.alarmSessionId,
+      text: recoveredAlarmText(
+        snapshot.views,
+        activeId,
+        swappedTo,
+        await describeStalledSessions(stalled, clock.now()),
+        config.wake.mode === "resume",
+      ),
+    });
+    log(
+      channel === null
+        ? "Recovery alarm: could not be delivered; trying again."
+        : `Recovery alarm sent (${channel}).`,
+    );
+    if (channel === null) return;
+    // The alarm already told about these sessions: the generic wake must not tell about them a second time.
+    if (config.wake.mode !== "resume")
+      await new StalledSessionStore(paths.stalledSessionsFile, clock).markWoken(
+        stalled.map((session) => session.sessionId),
+      );
+    await save({ exhaustedSince: null });
+  };
+
   if (decision.action === UnattendedAction.Wait) {
+    if (context.apply && state.exhaustedSince === null)
+      await save({ exhaustedSince: clock.now().toISOString() });
     if (!context.apply) return { decision, outcome: null, journalId: null, notified: null };
     await save({ harvest: nextHarvestState(state.harvest, decision, null, activeId), refusal: null });
     if (state.noCandidateKey === decision.situationKey) {
@@ -459,6 +553,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
         decision.action === UnattendedAction.Keep &&
         decision.reason === UnattendedReason.ActiveWithinLimit
       ) {
+        await announceRecovery(null);
         if (activeId !== null) await wakeSessions(WakeTrigger.Recovered, activeId, true);
       }
     }
@@ -538,9 +633,14 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
   const { report } = delivery;
 
   if (report.outcome === SwapOutcome.Committed) {
+    const allSpent = decision.reason === UnattendedReason.ExitAllSpent;
     await save({
       lastSwapAt: clock.now().toISOString(),
-      noCandidateKey: null,
+      // Moving to the account that returns first is the same "all spent" situation: it is not announced a second time.
+      noCandidateKey: allSpent
+        ? `${[...decision.waitingAccountIds].sort().join(",")}|${decision.comebackAt?.toISOString() ?? "?"}`
+        : null,
+      ...(allSpent && state.exhaustedSince === null ? { exhaustedSince: clock.now().toISOString() } : {}),
       failureKey: null,
       harvest: nextHarvestState(state.harvest, decision, report.outcome, decision.to),
       refusal: null,
@@ -550,9 +650,10 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
       delivery.elapsedMs >= config.swapSlowNotifySeconds * MS_PER_SECOND &&
       delivery.attempts > 1;
     const notified = await notify(
-      swapDoneText(snapshot.views, decision) +
+      swapDoneText(snapshot.views, decision, context.timeZone) +
         (slow ? slowSwapSuffix(delivery.elapsedMs, delivery.attempts) : ""),
     );
+    if (!allSpent) await announceRecovery(decision.to);
     await wakeSessions(WakeTrigger.Swap, decision.to, false);
     return { decision, outcome: report.outcome, journalId: report.journalId, notified };
   }
