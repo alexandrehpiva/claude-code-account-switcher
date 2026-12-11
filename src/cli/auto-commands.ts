@@ -82,6 +82,7 @@ import { createDefaultMeter } from "../meter/default-meter.js";
 import { realProcessRunner } from "../meter/process-runner.js";
 import { DEFAULT_TIME_ZONE } from "../meter/time.js";
 import type { ProcessRunner } from "../meter/usage-source.js";
+import { raiseAlarm } from "../notify/alarm.js";
 import { stderrTerminalWriter } from "../notify/fallback-notifier.js";
 import type { Notifier } from "../notify/notifier.js";
 import { WA_PROGRAM } from "../notify/whatsapp-notifier.js";
@@ -621,7 +622,16 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       // Heartbeat: every tick, due or not, so a silent stretch leaves a trace (event and log line).
       try {
         const gap = await recordTick(paths, due.config, clock.now());
-        if (gap !== null) stamp(gapLine(gap));
+        if (gap !== null) {
+          stamp(gapLine(gap));
+          // Nothing was measured or swapped in the silence: an account may have overflowed meanwhile. Tell once, now that it is back.
+          await raiseAlarm({
+            runner: commands,
+            resolveExecutable,
+            sessionId: due.config.alarmSessionId,
+            text: `ALARM cca: ${gapLine(gap)} The active account may have reached its limit meanwhile; check cca_status and the job (launchctl print gui/$(id -u)/com.claude-accounts.auto).`,
+          });
+        }
       } catch {
         // The heartbeat is a diagnostic aid: failing to write it must never stop a swap.
       }
