@@ -10,6 +10,8 @@ export interface AccountSnapshot {
   readonly registry: RegistryFile;
   readonly state: SwapState;
   readonly views: readonly AccountView[];
+  /** What each folder account is logged in as now (hash); no entry = no login read. Feeds the usage cache. */
+  readonly liveHashes: ReadonlyMap<AccountId, string>;
 }
 
 /**
@@ -34,7 +36,7 @@ export class AccountSource {
       if (hash !== null) live.set(account.id, hash);
     }
     const issues = detectIdentityIssues(registry.accounts, live);
-    return { registry, state, views: buildAccountViews(registry.accounts, state, issues) };
+    return { registry, state, views: buildAccountViews(registry.accounts, state, issues), liveHashes: live };
   }
 
   async accounts(): Promise<readonly AccountRecord[]> {

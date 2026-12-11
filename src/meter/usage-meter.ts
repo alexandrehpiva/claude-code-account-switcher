@@ -31,6 +31,8 @@ export interface MeasureOptions {
   readonly live: boolean;
   /** true = ignores the cache and measures again (used when the limit has just appeared). */
   readonly fresh?: boolean;
+  /** What each account folder is logged in as now; a cached sample taken under another identity is not reused. */
+  readonly identity?: ReadonlyMap<AccountId, string>;
 }
 
 /**
@@ -42,7 +44,7 @@ export class UsageMeter {
   constructor(private readonly options: UsageMeterOptions) {}
 
   async measure(accounts: readonly AccountRecord[], options: MeasureOptions): Promise<MeterReading[]> {
-    const cached = options.fresh === true ? new Map() : await this.options.cache.fresh();
+    const cached = options.fresh === true ? new Map() : await this.options.cache.fresh(options.identity);
     const groups = groupByRealAccount(accounts);
     const results = new Map<AccountId, MeterReading>();
 
@@ -74,7 +76,7 @@ export class UsageMeter {
       .filter((reading) => reading.origin === MeterOrigin.Source)
       .map((reading) => reading.sample);
     try {
-      await this.options.cache.store(fresh);
+      await this.options.cache.store(fresh, options.identity);
     } catch {
       // Writing the cache is an optimization: failing here must not break status.
     }

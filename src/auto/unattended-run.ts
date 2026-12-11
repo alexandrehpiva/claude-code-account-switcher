@@ -150,7 +150,11 @@ export async function isCheckDue(context: DueContext): Promise<boolean> {
     claudeCommand: context.claudeCommand,
     timeZone: context.timeZone,
   });
-  const [reading] = await meter.measure([active.account], { live: false, fresh: true });
+  const [reading] = await meter.measure([active.account], {
+    live: false,
+    fresh: true,
+    identity: snapshot.liveHashes,
+  });
   if (reading === undefined || !reading.measured) return false;
   const worst = worstUsage(reading.sample, clock.now());
   return worst !== null && (worst.window === WorstWindow.Blocked || worst.percent >= config.ceilingPercent);
@@ -226,7 +230,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
     before.getTime() - Date.parse(state.lastMeasuredAt) >= config.minMeasureSeconds * MS_PER_SECOND;
   const fresh =
     context.fresh === true || context.limitHit === true || (context.scheduled === true && staleEnough);
-  const readings = await meter.measure(measurable, { live: true, fresh });
+  const readings = await meter.measure(measurable, { live: true, fresh, identity: snapshot.liveHashes });
   const open = await discoverOpenFolders(context.commands);
   const { policy } = await new PolicyStore(paths.policyFile).load();
   // Applies the patch to the latest file (another run may have written it since this one started) and follows

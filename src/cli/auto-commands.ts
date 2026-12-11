@@ -423,7 +423,10 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
         commandApplies: (account) => !blocked.has(account.id),
       });
       const measurable = snapshot.views.filter(isAnthropicMeasurable).map((view) => view.account);
-      const readings = await meter.measure(measurable, { live: options.measure === true });
+      const readings = await meter.measure(measurable, {
+        live: options.measure === true,
+        identity: snapshot.liveHashes,
+      });
       const { policy } = await new PolicyStore(paths.policyFile).load();
       const decision = decideAuto({
         folder,

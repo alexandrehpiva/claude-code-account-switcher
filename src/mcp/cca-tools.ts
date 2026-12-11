@@ -116,7 +116,11 @@ export function createCcaTools(deps: CcaToolsDeps): ToolDefinition[] {
       commandApplies: (account) => !blocked.has(account.id),
     });
     const measurable = snapshot.views.filter(isAnthropicMeasurable).map((view) => view.account);
-    const readings = await meter.measure(measurable, { live: true, fresh: true });
+    const readings = await meter.measure(measurable, {
+      live: true,
+      fresh: true,
+      identity: snapshot.liveHashes,
+    });
     const now = deps.clock.now();
     const activeId = snapshot.state.activeAccountId;
     const activeView = snapshot.views.find((view) => view.account.id === activeId);
