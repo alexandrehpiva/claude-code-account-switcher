@@ -146,6 +146,8 @@ const autoConfigShape = z.strictObject({
   measureLatencySeconds: z.number().min(0).default(DEFAULT_MEASURE_LATENCY_SECONDS),
   weekPerFiveHourPoint: z.number().positive().default(DEFAULT_WEEK_PER_FIVE_HOUR_POINT),
   fiveHourRenewalMinutes: z.number().min(0).default(DEFAULT_FIVE_HOUR_RENEWAL_MINUTES),
+  /** Every account spent: move to the one that returns first, so nothing has to be swapped when it resets. false = stay and wait. */
+  moveToFirstReturn: z.boolean().default(true),
   inactiveMeasureSeconds: z.number().min(0).default(DEFAULT_INACTIVE_MEASURE_SECONDS),
   unmeasuredSwapRounds: z.number().int().min(1).default(DEFAULT_UNMEASURED_SWAP_ROUNDS),
   /**

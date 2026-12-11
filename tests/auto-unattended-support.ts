@@ -174,6 +174,13 @@ export async function enable(lab: Lab, commands: FakeCommands, extra: string[] =
   expect(run.exitCode).toBe(0);
 }
 
+/** Enable and turn off the move to the first account to return, for scenarios that expect to wait. */
+export async function enableWaiting(lab: Lab, commands: FakeCommands): Promise<void> {
+  await enable(lab, commands);
+  const config = JSON.parse(await readFile(lab.paths.autoConfigFile, "utf8"));
+  await writeFile(lab.paths.autoConfigFile, JSON.stringify({ ...config, moveToFirstReturn: false }));
+}
+
 export async function readEvents(lab: Lab): Promise<Record<string, unknown>[]> {
   const text = await readFile(lab.paths.eventsFile, "utf8").catch(() => "");
   return text
