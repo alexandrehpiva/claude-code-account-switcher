@@ -45,6 +45,8 @@ import {
 } from "./smart-swap.js";
 
 const FULL_PERCENT = 100;
+/** An earlier measurement stands in for a candidate that failed to measure only while it is this recent (ms): usage keeps rising. */
+const MAX_CANDIDATE_STALE_MS = 30 * 60_000;
 const MS_PER_MINUTE = 60_000;
 /** Default lead (minutes to 100%) inside which an account about to run out skips the minimum interval. */
 const DEFAULT_IMMINENT_MINUTES = 10;
@@ -337,7 +339,9 @@ function decideCore(input: UnattendedInput): UnattendedDecision {
   if (verdict !== null) {
     const reason = verdict.reason;
     const why = `${explainExit(reason, { activeId, percent, plan, params: config, now, zone })}${evidence?.staleNote ?? ""}`;
-    if (heldBy !== undefined && !blocked) {
+    // A reservation holds the account back from a preventive exit, not from the absolute ceiling: its holder would
+    // be stranded at the limit anyway while another account has room.
+    if (heldBy !== undefined && !blocked && activeWorst.percent < plan.ceilingPercent) {
       return {
         ...base,
         action: UnattendedAction.Keep,
@@ -927,6 +931,15 @@ function readingOf(
   const earlier = (input.history?.get(accountId) ?? [])
     .filter((sample) => hasUsageData(sample) && Date.parse(sample.measuredAt) <= input.now.getTime())
     .at(-1);
+  // A recent reading stands in for one that failed. An old one only does when the account was at its limit then:
+  // it was idle, so once the reset has passed it is free; a low old reading says nothing about the usage since.
+  if (
+    earlier !== undefined &&
+    input.now.getTime() - Date.parse(earlier.measuredAt) > MAX_CANDIDATE_STALE_MS
+  ) {
+    const then = worstUsage(earlier, new Date(earlier.measuredAt));
+    if (then === null || then.percent < input.config.thresholdPercent) return { sample: current, worst };
+  }
   const earlierWorst = worstUsage(earlier, input.now);
   return earlier === undefined || earlierWorst === null
     ? { sample: current, worst }
