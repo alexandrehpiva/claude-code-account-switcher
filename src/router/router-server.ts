@@ -9,7 +9,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
-import type { Readable } from "node:stream";
+import { PassThrough, Readable } from "node:stream";
 import type { AccountId, ClockPort } from "../core/types.js";
 import type { BlockObservation, ClaudeCapacity } from "./claude-capacity.js";
 import {
@@ -20,8 +20,11 @@ import {
   RouterRoute,
   WATCHED_PATHS,
 } from "./constants.js";
+import type { CredentialBook } from "./credential-book.js";
+import { Admission, type Interceptor, PlanLimitVerdict } from "./interceptor.js";
 import { RouterMessage } from "./messages.js";
-import { type PlanLimitSignal, readPlanLimit } from "./plan-limit.js";
+import { type MeterFeed, worstUtilization } from "./meter-feed.js";
+import { type PlanLimitSignal, PlanWindow, readPlanLimit } from "./plan-limit.js";
 import type { RouterLog, RouterStateFile } from "./router-events.js";
 
 const HTTP_FORBIDDEN = 403;
@@ -52,6 +55,98 @@ export interface RouterServerDeps {
   readonly capacity: ClaudeCapacity;
   readonly log: RouterLog;
   readonly state: RouterStateFile;
+  /** The gate that holds, swaps and repeats on a plan limit. Absent = the router only forwards and records. */
+  readonly interceptor?: InterceptorWiring;
+}
+
+/** What the router needs from the interceptor side; every piece is a port so tests can fake it. */
+export interface InterceptorWiring {
+  readonly gate: Interceptor;
+  readonly credentials: CredentialBook;
+  readonly meterFeed: MeterFeed | null;
+}
+
+/** A request body is held in memory (to be repeated) up to this size; bigger ones stream straight through. */
+const MAX_REPLAYABLE_BODY_BYTES = 24 * 1024 * 1024;
+/** All held request bodies together stay under this; the rest of the requests stream straight through. */
+const MAX_HELD_BODIES_BYTES = 256 * 1024 * 1024;
+/** A refused answer is small; this much of it is kept to be handed back untouched. */
+const MAX_REFUSAL_BYTES = 256 * 1024;
+const MAX_REPEATS = 3;
+const BEARER_PREFIX = "Bearer ";
+
+interface HeldBody {
+  /** The whole body; null = it was too big and `replay` streams it. */
+  readonly buffer: Buffer | null;
+  readonly replay: Readable;
+}
+
+/** Reads the request body into memory up to the limit; past it, hands over a stream with everything read so far. */
+function holdBody(req: IncomingMessage, limit: number): Promise<HeldBody> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let spill: PassThrough | null = null;
+    req.on("data", (chunk: Buffer) => {
+      if (spill !== null) {
+        if (!spill.write(chunk)) req.pause();
+        return;
+      }
+      chunks.push(chunk);
+      size += chunk.length;
+      if (size <= limit) return;
+      const stream = new PassThrough();
+      spill = stream;
+      stream.on("drain", () => req.resume());
+      for (const held of chunks) stream.write(held);
+      chunks.length = 0;
+      resolve({ buffer: null, replay: stream });
+    });
+    req.on("end", () => {
+      if (spill !== null) spill.end();
+      else resolve({ buffer: Buffer.concat(chunks), replay: Readable.from([]) });
+    });
+    req.on("error", (error) => {
+      spill?.destroy(error);
+      reject(error);
+    });
+  });
+}
+
+interface RefusedAnswer {
+  readonly status: number;
+  readonly headers: string[];
+  readonly body: Buffer;
+}
+
+/** Keeps the refused answer (status, headers as they came, small body) so it can be handed to the client untouched. */
+function holdAnswer(upstream: IncomingMessage): Promise<RefusedAnswer> {
+  return new Promise((resolve) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let truncated = false;
+    const finish = (): void =>
+      resolve({
+        status: upstream.statusCode ?? HTTP_BAD_GATEWAY,
+        headers: flatHeaders(upstream, truncated),
+        body: Buffer.concat(chunks),
+      });
+    upstream.on("data", (chunk: Buffer) => {
+      if (size + chunk.length > MAX_REFUSAL_BYTES) {
+        truncated = true;
+        return;
+      }
+      chunks.push(chunk);
+      size += chunk.length;
+    });
+    upstream.on("end", finish);
+    upstream.on("error", finish);
+    upstream.on("aborted", finish);
+  });
+}
+
+function windowName(window: PlanWindow): "five-hour" | "week" {
+  return window === PlanWindow.FiveHour ? "five-hour" : "week";
 }
 
 function errorBody(message: string): string {
@@ -78,15 +173,21 @@ function forwardableHeaders(headers: IncomingHttpHeaders, drop: ReadonlySet<stri
 }
 
 /** Pipes the upstream response to the client: headers as they came (content-encoding included), no decoding, no buffering. */
-function pipeResponse(upstream: IncomingMessage, res: ServerResponse): void {
+function flatHeaders(upstream: IncomingMessage, dropLength = false): string[] {
   const raw = upstream.rawHeaders;
   const flat: string[] = [];
   for (let index = 0; index + 1 < raw.length; index += 2) {
     const name = raw[index];
     const value = raw[index + 1];
     if (name === undefined || value === undefined || HOP_BY_HOP.has(name.toLowerCase())) continue;
+    if (dropLength && name.toLowerCase() === "content-length") continue;
     flat.push(name, value);
   }
+  return flat;
+}
+
+function pipeResponse(upstream: IncomingMessage, res: ServerResponse): void {
+  const flat = flatHeaders(upstream);
   res.writeHead(upstream.statusCode ?? HTTP_BAD_GATEWAY, flat);
   res.flushHeaders();
   upstream.on("error", () => res.destroy());
@@ -202,12 +303,142 @@ export class RouterServer {
       res.end(JSON.stringify({ ok: true, service: ROUTER_SERVICE_NAME }));
       return;
     }
-    await this.forward(
-      req,
-      res,
-      target,
-      req.method === "POST" && WATCHED_PATHS.includes(pathname) ? pathname : null,
-    );
+    const watched = req.method === "POST" && WATCHED_PATHS.includes(pathname) ? pathname : null;
+    const wiring = this.deps.interceptor;
+    const authorization = req.headers.authorization;
+    if (
+      watched !== null &&
+      wiring?.gate.enabled === true &&
+      authorization?.startsWith(BEARER_PREFIX) === true &&
+      this.heldBytes < MAX_HELD_BODIES_BYTES
+    ) {
+      await this.forwardThroughGate(req, res, target, watched, wiring);
+      return;
+    }
+    await this.forward(req, res, target, watched);
+  }
+
+  private heldBytes = 0;
+
+  /**
+   * The request goes through the gate: held while its account is being swapped, repeated with the new credential
+   * when the answer is a plan limit, and answered with Anthropic's own 429 when the swap did not happen in time.
+   * Anything unexpected before an answer is sent falls back to the plain passthrough (fail-open).
+   */
+  private async forwardThroughGate(
+    req: IncomingMessage,
+    res: ServerResponse,
+    target: string,
+    watched: string,
+    wiring: InterceptorWiring,
+  ): Promise<void> {
+    const held = await holdBody(req, MAX_REPLAYABLE_BODY_BYTES);
+    if (held.buffer === null) {
+      await this.forward(req, res, target, watched, held.replay);
+      return;
+    }
+    const buffer = held.buffer;
+    this.heldBytes += buffer.length;
+    try {
+      await this.passThroughGate(req, res, target, watched, wiring, buffer);
+    } catch {
+      if (!res.headersSent && !res.destroyed)
+        await this.forward(req, res, target, watched, Readable.from([buffer]));
+      else if (!res.writableEnded) res.destroy();
+    } finally {
+      this.heldBytes -= buffer.length;
+    }
+  }
+
+  private async passThroughGate(
+    req: IncomingMessage,
+    res: ServerResponse,
+    target: string,
+    watched: string,
+    wiring: InterceptorWiring,
+    buffer: Buffer,
+  ): Promise<void> {
+    const { gate, credentials, meterFeed } = wiring;
+    const abort = new AbortController();
+    res.once("close", () => {
+      if (!res.writableFinished) abort.abort();
+    });
+    const startedAt = this.deps.clock.now().getTime();
+    const active = await this.deps.capacity.activeAccountId().catch(() => null);
+    const original = req.headers.authorization ?? "";
+    let owner = (await credentials.ownerOf(original.slice(BEARER_PREFIX.length)).catch(() => null)) ?? active;
+    let authorization = original;
+    if (!gate.covers(owner, active)) {
+      await this.forward(req, res, target, watched, Readable.from([buffer]));
+      return;
+    }
+    for (let attempt = 1; ; attempt += 1) {
+      const admission = await gate.admit(owner, startedAt, abort.signal);
+      if (abort.signal.aborted) return;
+      if (admission === Admission.GoWithNewCredential) {
+        const fresh = await credentials.slotCredential();
+        if (fresh !== null) {
+          authorization = `${BEARER_PREFIX}${fresh.bearer}`;
+          owner = (await this.deps.capacity.activeAccountId().catch(() => null)) ?? owner;
+        }
+      }
+      let upstream: IncomingMessage;
+      try {
+        const headers = {
+          ...forwardableHeaders(req.headers, new Set(["host", "authorization"])),
+          host: this.anthropic.host,
+          authorization,
+        };
+        upstream = await requestUpstream(
+          this.anthropic,
+          this.anthropicAgent,
+          req.method ?? "POST",
+          target,
+          headers,
+          Readable.from([buffer]),
+          abort.signal,
+        );
+      } catch {
+        if (abort.signal.aborted) return;
+        this.decide(RouterReason.UpstreamError, watched, HTTP_BAD_GATEWAY);
+        sendError(res, HTTP_BAD_GATEWAY, RouterMessage.UpstreamUnreachable);
+        return;
+      }
+      const status = upstream.statusCode ?? HTTP_BAD_GATEWAY;
+      const limit = readPlanLimit(status, upstream.headers);
+      if (limit === null) {
+        this.decide(
+          status === HTTP_TOO_MANY_REQUESTS
+            ? RouterReason.RateLimitNotPlan
+            : attempt > 1
+              ? RouterReason.PlanLimitRetried
+              : RouterReason.Default,
+          watched,
+          status,
+        );
+        if (status >= 200 && status < 300 && owner !== null) {
+          void meterFeed?.record(owner, upstream.headers);
+          gate.onUtilization(owner, worstUtilization(upstream.headers));
+        }
+        pipeResponse(upstream, res);
+        return;
+      }
+      const refused = await holdAnswer(upstream);
+      const verdict =
+        attempt > MAX_REPEATS
+          ? PlanLimitVerdict.GiveUp
+          : await gate.onPlanLimit(owner, windowName(limit.window), limit.resetsAt, startedAt, abort.signal);
+      if (abort.signal.aborted) return;
+      const fresh = verdict === PlanLimitVerdict.Retry ? await credentials.slotCredential() : null;
+      if (fresh === null) {
+        this.decide(RouterReason.PlanLimitGaveUp, watched, refused.status);
+        res.writeHead(refused.status, refused.headers);
+        res.end(refused.body);
+        return;
+      }
+      authorization = `${BEARER_PREFIX}${fresh.bearer}`;
+      owner = (await this.deps.capacity.activeAccountId().catch(() => null)) ?? owner;
+    }
   }
 
   /** Plain passthrough to Anthropic, streaming both ways. `watched` is the path whose response is also inspected. */
@@ -216,6 +447,7 @@ export class RouterServer {
     res: ServerResponse,
     target: string,
     watched: string | null,
+    body: Readable = req,
   ): Promise<void> {
     const abort = new AbortController();
     res.once("close", () => {
@@ -233,7 +465,7 @@ export class RouterServer {
         req.method ?? "GET",
         target,
         headers,
-        req,
+        body,
         abort.signal,
       );
     } catch {

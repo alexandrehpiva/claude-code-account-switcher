@@ -228,6 +228,12 @@ export function registerRouterCommands(program: Command, deps: RouterCliDeps = {
           clock,
           commands,
           anthropicBaseUrl: resolveUpstreamUrl(env),
+          interceptor: config.interceptor,
+          mainScript:
+            deps.mainScript ??
+            resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "dist", "cli", "main.js"),
+          nodePath: deps.nodePath ?? stableNodePath(process.execPath),
+          env,
           ...(deps.serveOverrides ?? {}),
         });
         let port: number;
@@ -242,6 +248,13 @@ export function registerRouterCommands(program: Command, deps: RouterCliDeps = {
           throw error;
         }
         io.out(`[${clock.now().toISOString()}] router up on 127.0.0.1:${port}`);
+        // When the router is down every session stops: a stray error in a background task is logged, not fatal.
+        const survive = (error: unknown): void =>
+          io.err(`[${clock.now().toISOString()}] ignored: ${error instanceof Error ? error.name : "error"}`);
+        if (deps.stopWhen === undefined) {
+          process.on("uncaughtException", survive);
+          process.on("unhandledRejection", survive);
+        }
         await (deps.stopWhen ??
           new Promise<void>((resolveStop) => {
             for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, () => resolveStop());
