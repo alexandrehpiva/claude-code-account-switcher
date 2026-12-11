@@ -40,6 +40,8 @@ const autoStateSchema = z.strictObject({
   unmeasuredRounds: z.number().int().min(0).default(0),
   /** Alarm already sent for this situation (kind + account), so it is sent once until the situation changes. */
   alarmKey: z.string().nullable().default(null),
+  /** Identity problems already told to the owner (see `identityAlertKey`); null = none told. */
+  identityAlertKey: z.string().nullable().default(null),
   /** The last `auto.decision` event written (action, reason, time): a repeated `keep` is not written again for a while. */
   lastDecisionEvent: z
     .strictObject({
@@ -67,6 +69,7 @@ export function emptyAutoState(): AutoState {
     lastMeasuredAt: null,
     unmeasuredRounds: 0,
     alarmKey: null,
+    identityAlertKey: null,
     lastDecisionEvent: null,
   };
 }

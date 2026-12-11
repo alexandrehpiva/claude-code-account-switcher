@@ -25,6 +25,7 @@ import type { AutoConfig } from "./auto-config.js";
 import { type AutoState, AutoStateStore, nextHarvestState } from "./auto-state.js";
 import { type CheckInterval, checkIntervalAfter } from "./check-interval.js";
 import type { CommandRunner } from "./command-runner.js";
+import { announceIdentityIssues } from "./identity-alert.js";
 import {
   noCandidateText,
   overThresholdAlarmText,
@@ -364,6 +365,8 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
       log("Notice: waking the stopped sessions failed; the swap was kept.");
     }
   };
+
+  if (context.apply) await announceIdentityIssues({ views: snapshot.views, state, send: notify, save });
 
   if (decision.action === UnattendedAction.Wait) {
     if (!context.apply) return { decision, outcome: null, journalId: null, notified: null };

@@ -153,6 +153,7 @@ export function decideAuto(input: AutoInput): AutoDecision {
   const candidates = input.views.filter(
     (view) =>
       view.vault !== null &&
+      view.identityIssue === null &&
       view.account.id !== input.activeAccountId &&
       (activeHash === null || view.account.accountHash !== activeHash),
   );

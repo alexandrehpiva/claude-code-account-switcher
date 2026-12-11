@@ -186,6 +186,8 @@ export interface UnattendedInput {
 /** Why an account was not chosen: a code (`blocked-until <ISO>` carries its instant) that stays stable across versions. */
 export const RejectionCode = {
   NotInVault: "not-in-vault",
+  /** The account's folder is logged in as another real account than the registered one (changed or duplicate). */
+  IdentityMismatch: "identity-mismatch",
   SameRealAccount: "same-real-account",
   FoldersUnknown: "folders-unknown",
   FolderPolicy: "folder-policy",
@@ -771,6 +773,10 @@ function assessCandidates(
   for (const view of input.views) {
     const account = view.account;
     if (account.id === activeView.account.id) continue;
+    if (view.identityIssue !== null) {
+      reject(account.id, view.identityIssue.reason, RejectionCode.IdentityMismatch);
+      continue;
+    }
     if (view.vault === null) {
       reject(account.id, "not in the vault", RejectionCode.NotInVault);
       continue;
