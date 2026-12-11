@@ -84,6 +84,8 @@ export interface SwapOptions extends LockWait {
   readonly urgent?: boolean;
   /** Who asked for the swap; recorded in the journal. Defaults to `manual-swap`. */
   readonly origin?: OriginName;
+  /** Which agent asked, through the MCP server (a label, never a secret); recorded in the journal. */
+  readonly requestedBy?: string;
 }
 
 export interface PlanLine {
@@ -273,7 +275,7 @@ export class HotSwapper {
   }
 
   /** Reverts the last completed swap: swaps back to the outgoing account (preserves refreshed tokens). */
-  async undo(): Promise<SwapReport> {
+  async undo(options: SwapOptions = {}): Promise<SwapReport> {
     const records = await this.journals.list();
     const last = [...records]
       .reverse()
@@ -290,7 +292,10 @@ export class HotSwapper {
         "the active account changed after the last swap (outside cca); I will not undo it automatically, check with 'cca vault list'",
       );
     }
-    const report = await this.run(JournalKind.Undo, last.from, last.id, { origin: Origin.ManualSwap });
+    const report = await this.run(JournalKind.Undo, last.from, last.id, {
+      origin: Origin.ManualSwap,
+      ...options,
+    });
     if (report.outcome === SwapOutcome.Committed && report.journalId !== null) {
       last.undoneBy = report.journalId;
       await this.journals.save(last);
@@ -402,6 +407,7 @@ export class HotSwapper {
         toHash: null,
         origin: options.origin ?? Origin.ManualSwap,
         ...(undoOf === undefined ? {} : { undoOf }),
+        ...(options.requestedBy === undefined ? {} : { requestedBy: options.requestedBy }),
       });
       const context: RunContext = {
         journal,

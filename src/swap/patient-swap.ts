@@ -1,3 +1,4 @@
+import type { OriginName } from "../core/origin.js";
 import { SwapOutcome } from "./constants.js";
 import { SwapRefusalCode } from "./errors.js";
 import type { SwapOptions, SwapReport } from "./swapper.js";
@@ -9,6 +10,8 @@ export interface PatientSwapOptions {
   readonly waitMs: number;
   /** Uses the short recent-write window (an exit that cannot wait). */
   readonly urgent?: boolean;
+  readonly requestedBy?: string;
+  readonly origin?: OriginName;
   /** Tests only: replaces the real wait. */
   readonly sleep?: (ms: number) => Promise<void>;
   readonly delayMs?: number;
@@ -37,6 +40,8 @@ export async function swapPatiently(
     const report = await swapper.swap(to, {
       waitMs: options.waitMs,
       ...(options.urgent === undefined ? {} : { urgent: options.urgent }),
+      ...(options.requestedBy === undefined ? {} : { requestedBy: options.requestedBy }),
+      ...(options.origin === undefined ? {} : { origin: options.origin }),
       ...(options.sleep === undefined ? {} : { sleep: options.sleep }),
     });
     const retryable =
