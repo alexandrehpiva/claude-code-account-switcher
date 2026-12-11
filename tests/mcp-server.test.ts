@@ -136,6 +136,22 @@ describe("mcp: swap and undo", () => {
     expect(notifier.messages).toEqual([]);
   });
 
+  it("given the account that is already active, when an agent swaps to it, then nothing changes and the owner is not bothered", async () => {
+    // Given
+    const lab = await setup(WORK_A_B_PERSONAL_C);
+    await seedUsage(lab, "a", 10, 10);
+    const { call, notifier } = await toolsOf(lab);
+
+    // When
+    const result = await call("cca_swap", { to: "a", requestedBy: "agent" });
+
+    // Then
+    expect(result.isError).toBeUndefined();
+    expect(result.json.outcome).toBe("noop");
+    expect(notifier.messages).toEqual([]);
+    expect(await activeId(lab)).toBe("a");
+  });
+
   it("given a dry run, when an agent asks, then it gets the plan and nothing changes", async () => {
     // Given
     const lab = await setup(WORK_A_B_PERSONAL_C);

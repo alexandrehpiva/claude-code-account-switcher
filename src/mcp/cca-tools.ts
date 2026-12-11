@@ -264,6 +264,15 @@ export function createCcaTools(deps: CcaToolsDeps): ToolDefinition[] {
           isError: true,
         };
       }
+      if (target.active) {
+        return {
+          text: asText({
+            outcome: SwapOutcome.Noop,
+            to: target.id,
+            messages: [`${target.id} is already the active account; nothing was changed.`],
+          }),
+        };
+      }
       if (target.ineligibleReason !== null) {
         return {
           text: `Refused: ${target.id} cannot receive the slot because ${target.ineligibleReason}.`,
