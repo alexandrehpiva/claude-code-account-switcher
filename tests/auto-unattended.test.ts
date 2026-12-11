@@ -10,6 +10,7 @@ import { HotSwapper } from "../src/swap/swapper.js";
 import {
   activeId,
   enable,
+  enableWaiting,
   FakeCommands,
   readEvents,
   runCca,
@@ -186,7 +187,7 @@ describe("unattended auto-swap: decision rule", () => {
       { id: "c", cls: "work", label: "Account C" },
     ]);
     const commands = new FakeCommands();
-    await enable(lab, commands);
+    await enableWaiting(lab, commands);
     await seedUsage(lab, "a", 100, undefined, 1798588800 + 172_800);
     await seedUsage(lab, "b", 100, undefined, 1798588800);
     await seedUsage(lab, "c", 100, undefined, 1798588800 + 86_400);

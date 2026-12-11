@@ -1,3 +1,4 @@
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { defaultAutoConfig } from "../src/auto/auto-config.js";
@@ -18,7 +19,8 @@ import {
   UNATTENDED,
 } from "./auto-unattended-support.js";
 
-const config = defaultAutoConfig();
+// These scenarios wait for the first return; the move to the first account to return has its own tests.
+const config = { ...defaultAutoConfig(), moveToFirstReturn: false };
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 
@@ -114,6 +116,7 @@ describe("cca auto simulate --scenario with the incident scenarios", () => {
   it("given each new scenario, when the CLI runs it, then it prints without error and shows the schedule and the rejected accounts", async () => {
     // Given
     const lab = await setup([{ id: "a", cls: "work" }]);
+    await writeFile(lab.paths.autoConfigFile, JSON.stringify(config));
     // When
     const blocked = await runCca(lab, new FakeCommands(), [
       "simulate",

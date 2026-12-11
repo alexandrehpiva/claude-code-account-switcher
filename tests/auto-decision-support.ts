@@ -70,6 +70,8 @@ export function configOf(extra: Partial<AutoConfig> = {}): AutoConfig {
     authorizedAt: null,
     // These scenarios were written for a 90% threshold; the default is now 85%, which `auto-threshold-85` covers.
     thresholdPercent: 90,
+    // Written before the move to the first account to return existed: these scenarios wait instead.
+    moveToFirstReturn: false,
     ...extra,
   });
 }
