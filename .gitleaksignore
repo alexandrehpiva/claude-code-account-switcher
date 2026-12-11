@@ -1,0 +1,2 @@
+# The first version of a test fixture in this commit used a bare placeholder after "Authorization:"; it holds no secret.
+6d9a5d570a6743c5b57c55ebd2f67528e87dfd26:tests/wake-session-brief.test.ts:curl-auth-header:51

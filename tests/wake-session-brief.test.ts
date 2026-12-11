@@ -48,7 +48,7 @@ describe("last action of a stopped session", () => {
   it("given a Bash call, when described, then the command is never shown", async () => {
     // Given
     const { file, done } = await transcript([
-      tool("Bash", { command: "curl -H 'Authorization: PRIVATE-TEXT'" }),
+      tool("Bash", { command: "curl -H 'Authorization: FICT-private-text'" }),
     ]);
     // When
     const action = await lastActionOf(file);
