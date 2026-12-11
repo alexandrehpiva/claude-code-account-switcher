@@ -211,7 +211,12 @@ export class HotSwapper {
       if (match !== undefined && id === match[0]) {
         accounts[id] = { ...entry, state: VaultState.Active, vaultObsolete: true, updatedAt: now };
       } else if (entry.state === VaultState.Active) {
-        accounts[id] = { ...entry, state: VaultState.Parked, vaultObsolete: true, updatedAt: now };
+        accounts[id] = {
+          ...entry,
+          state: VaultState.Parked,
+          vaultObsolete: entry.vaultIndependent !== true,
+          updatedAt: now,
+        };
       }
     }
     await this.stateStore.save({ ...state, activeAccountId: match?.[0] ?? null, accounts });
@@ -949,7 +954,12 @@ export class HotSwapper {
         active = id;
         accounts[id] = { ...entry, state: VaultState.Active, vaultObsolete: true, updatedAt: now };
       } else if (entry.state === VaultState.Active) {
-        accounts[id] = { ...entry, state: VaultState.Parked, vaultObsolete: true, updatedAt: now };
+        accounts[id] = {
+          ...entry,
+          state: VaultState.Parked,
+          vaultObsolete: entry.vaultIndependent !== true,
+          updatedAt: now,
+        };
       }
     }
     await this.stateStore.save({

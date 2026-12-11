@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { SwapOutcome } from "../src/swap/constants.js";
 import { refreshTokenOf } from "../src/swap/envelope.js";
+import { SwapStateStore, swapStatePath } from "../src/swap/state-store.js";
 import { createLab, type FictionalAccount, type Lab } from "./swap-helpers.js";
 
 const labs: Lab[] = [];
@@ -40,7 +41,7 @@ describe("an independent login stays independent when the account leaves the slo
     // Then
     expect(report.outcome).toBe(SwapOutcome.Committed);
     expect(await vaultRefresh(lab, swapper)).toBe(refreshTokenOf(a.credential(9)));
-    const state = await swapper.stateStore.load();
+    const state = await new SwapStateStore(swapStatePath(lab.paths)).load();
     expect(state.accounts.a?.vaultIndependent).toBe(true);
   });
 
@@ -64,6 +65,8 @@ describe("an independent login stays independent when the account leaves the slo
     await swapper.swap("b");
     // Then
     expect(await vaultRefresh(lab, swapper)).toBe(refreshTokenOf(a.credential(10)));
-    expect((await swapper.stateStore.load()).accounts.a?.vaultIndependent).toBe(false);
+    expect((await new SwapStateStore(swapStatePath(lab.paths)).load()).accounts.a?.vaultIndependent).toBe(
+      false,
+    );
   });
 });

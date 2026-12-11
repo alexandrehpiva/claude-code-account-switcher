@@ -1,5 +1,5 @@
 import type { AccountId, AccountRecord } from "../core/types.js";
-import type { VaultState } from "../swap/constants.js";
+import { VaultState } from "../swap/constants.js";
 import type { SwapState } from "../swap/state-store.js";
 
 /**
@@ -92,7 +92,15 @@ export function buildAccountViews(
       account: { ...record, vaulted: entry !== undefined },
       role,
       inSlot: state.activeAccountId === record.id,
-      vault: entry === undefined ? null : { state: entry.state, copyObsolete: entry.vaultObsolete && entry.vaultIndependent !== true },
+      vault:
+        entry === undefined
+          ? null
+          : {
+              state: entry.state,
+              copyObsolete:
+                entry.vaultObsolete &&
+                !(entry.state === VaultState.Active && entry.vaultIndependent === true),
+            },
       runnableNow: blockedReason === null,
       blockedReason,
       identityIssue,
