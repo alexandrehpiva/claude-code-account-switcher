@@ -10,6 +10,8 @@ import { UsageMeter } from "./usage-meter.js";
 import type { ProcessRunner } from "./usage-source.js";
 
 const STATUSLINE_MAX_AGE_MS = 2 * 60_000;
+/** The router rewrites the header capture on every answered request: a capture older than this is stale. */
+const RATE_LIMIT_MAX_AGE_MS = 10 * 60_000;
 
 export interface DefaultMeterOptions {
   readonly paths: CcaPaths;
@@ -48,6 +50,7 @@ export function createDefaultMeter(options: DefaultMeterOptions): UsageMeter {
       new RateLimitSource({
         clock,
         fileFor: (account) => join(paths.home, "meter-input", `${account.id}.txt`),
+        maxAgeMs: RATE_LIMIT_MAX_AGE_MS,
       }),
       options.commandApplies === undefined
         ? command
