@@ -211,7 +211,12 @@ export class HotSwapper {
       if (match !== undefined && id === match[0]) {
         accounts[id] = { ...entry, state: VaultState.Active, vaultObsolete: true, updatedAt: now };
       } else if (entry.state === VaultState.Active) {
-        accounts[id] = { ...entry, state: VaultState.Parked, vaultObsolete: true, updatedAt: now };
+        accounts[id] = {
+          ...entry,
+          state: VaultState.Parked,
+          vaultObsolete: entry.vaultIndependent !== true,
+          updatedAt: now,
+        };
       }
     }
     await this.stateStore.save({ ...state, activeAccountId: match?.[0] ?? null, accounts });
@@ -678,7 +683,18 @@ export class HotSwapper {
     if (tryAccountHash(backup.oauthAccount) !== fromHash) {
       throw new Error("the slot identity changed during the swap");
     }
+    if (await this.keepsIndependentCopy(fromId)) return;
     await this.vault.put(fromId, backup.slotCredential, backup.oauthAccount);
+  }
+
+  /**
+   * The vault copy of this account came from an independent login and the slot still holds the older, shared
+   * token: the slot's credential must not replace it (that would hand the shared refresh token back to the vault and
+   * undo the independence the owner paid a browser login for).
+   */
+  private async keepsIndependentCopy(id: AccountId): Promise<boolean> {
+    const entry = (await this.stateStore.load()).accounts[id];
+    return entry?.vaultIndependent === true;
   }
 
   /** Step 4: writes the incoming account's credential to the slot. */
@@ -724,6 +740,7 @@ export class HotSwapper {
     const service = backupService(context.journal.id);
     await this.config.keychain.write(service, this.config.keychainAccount, encoded);
     context.backup = decodeBackupEnvelope(encoded);
+    if (await this.keepsIndependentCopy(fromId)) return;
     await this.vault.put(fromId, current, backup.oauthAccount);
   }
 
@@ -757,7 +774,12 @@ export class HotSwapper {
         "verification: the slot identity is not the incoming account's (hybrid account)",
       );
     }
-    if (fromId !== null && backup?.slotCredential !== null && backup?.slotCredential !== undefined) {
+    if (
+      fromId !== null &&
+      backup?.slotCredential !== null &&
+      backup?.slotCredential !== undefined &&
+      !(await this.keepsIndependentCopy(fromId))
+    ) {
       const returned = await this.vault.get(fromId);
       if (returned.credential !== backup.slotCredential) {
         throw new Error("verification: the return of the outgoing account to the vault does not match");
@@ -786,7 +808,13 @@ export class HotSwapper {
         };
       }
     }
-    accounts[to] = { ...incoming, state: VaultState.Active, vaultObsolete: true, updatedAt: now };
+    accounts[to] = {
+      ...incoming,
+      state: VaultState.Active,
+      vaultObsolete: true,
+      vaultIndependent: false,
+      updatedAt: now,
+    };
     await this.stateStore.save({
       ...state,
       activeAccountId: to,
@@ -873,7 +901,7 @@ export class HotSwapper {
     );
     await this.config.keychain.write(backupService(context.journal.id), this.config.keychainAccount, encoded);
     context.backup = decodeBackupEnvelope(encoded);
-    if (fromId !== null) {
+    if (fromId !== null && !(await this.keepsIndependentCopy(fromId))) {
       await this.vault.put(fromId, current, backup.oauthAccount);
     }
   }
@@ -926,7 +954,12 @@ export class HotSwapper {
         active = id;
         accounts[id] = { ...entry, state: VaultState.Active, vaultObsolete: true, updatedAt: now };
       } else if (entry.state === VaultState.Active) {
-        accounts[id] = { ...entry, state: VaultState.Parked, vaultObsolete: true, updatedAt: now };
+        accounts[id] = {
+          ...entry,
+          state: VaultState.Parked,
+          vaultObsolete: entry.vaultIndependent !== true,
+          updatedAt: now,
+        };
       }
     }
     await this.stateStore.save({

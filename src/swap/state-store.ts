@@ -9,6 +9,12 @@ const accountStateSchema = z.object({
   accountHash: z.string(),
   /** true = the vault copy is only a backup (the live one is in the slot) or may be stale. */
   vaultObsolete: z.boolean(),
+  /**
+   * true = the vault copy came from an independent login (its own refresh token) while the same account was still
+   * live in the slot with the older, shared token. Leaving the slot must never write that shared token over it.
+   * Cleared when cca swaps the account in (from then on the slot descends from the vault copy).
+   */
+  vaultIndependent: z.boolean().optional(),
   label: z.string().nullable(),
   source: z.enum([SourceKind.Slot, SourceKind.Folder, SourceKind.Login]),
   /** Source folder of the import, when there is one (used to warn about duplicate accounts). A path, never a secret. */

@@ -3,8 +3,9 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Command } from "commander";
-import { type AutoConfig, AutoConfigStore } from "../auto/auto-config.js";
+import { type AutoConfig, AutoConfigStore, defaultAutoConfig } from "../auto/auto-config.js";
 import { type CommandRunner, realCommandRunner } from "../auto/command-runner.js";
+import { realSleep, type Sleep } from "../auto/run-lock.js";
 import { executableFinder, fileExistsAt } from "../auto/schedule.js";
 import { searchPathOf } from "../core/paths.js";
 import { systemClock } from "../core/types.js";
@@ -20,6 +21,7 @@ import {
   installGuardSchedule,
   uninstallGuardSchedule,
 } from "../guard/schedule.js";
+import { assessGuard, describeSilence, runWatchdog, type WatchdogReport } from "../guard/watchdog.js";
 import type { AccountChooser } from "../launcher/ports.js";
 import { createNotifier } from "../notify/create-notifier.js";
 import { stderrTerminalWriter } from "../notify/fallback-notifier.js";
@@ -68,6 +70,8 @@ export interface GuardCliDeps extends SwapCliDeps {
   readonly uid?: number;
   /** Path of the guard's `.plist`. */
   readonly launchAgentFile?: string;
+  /** Tests only: replaces the wait after a watchdog restart. */
+  readonly sleep?: Sleep;
   /** Tests only: replaces the health probe of the local router. */
   readonly routerProbe?: RouterProbe;
 }
@@ -120,6 +124,42 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
     return { guard: new GuardService({ paths, clock, notifier, log: stamp }), paths };
   }
 
+  /**
+   * Watchdog of the auto job (see `watchdog.ts`). Skipped when the auto job is not installed. It must never take
+   * the guard down, so any failure is swallowed after being logged.
+   */
+  async function watchAuto(
+    guardService: GuardService,
+    paths: ReturnType<typeof runtime.context>["paths"],
+    log: (line: string) => void,
+    limitSeconds?: number,
+  ): Promise<WatchdogReport | null> {
+    const uid = deps.uid ?? process.getuid?.();
+    if (uid === undefined) return null;
+    try {
+      const plistExists = await fileExists(paths.launchAgentFile);
+      if (!plistExists && limitSeconds === undefined) return null;
+      const config = (await loadConfig(paths.autoConfigFile)) ?? defaultAutoConfig();
+      return await runWatchdog({
+        paths,
+        clock,
+        commands,
+        resolveExecutable,
+        config,
+        uid,
+        plistExists,
+        sleep: deps.sleep ?? realSleep,
+        log,
+        ...(limitSeconds === undefined ? {} : { limitSeconds }),
+      });
+    } catch {
+      log("watchdog: could not finish the check of the auto job.");
+      return null;
+    } finally {
+      void guardService;
+    }
+  }
+
   const guard = program
     .command("guard")
     .description(
@@ -140,6 +180,7 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
         const stamp = (line: string): void => {
           if (options.json !== true) io.out(`[${clock.now().toISOString()}] ${line}`);
         };
+        await watchAuto(guardService, paths, stamp);
         const report = await runGuardCheck(
           {
             service: guardService,
@@ -202,6 +243,55 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
       }
     });
 
+  guard
+    .command("watchdog")
+    .description(
+      "Looks at the auto job from outside: if it stopped, hung or does not measure, restarts it and tells the assistant once.",
+    )
+    .option("--limit-seconds <n>", "silence limit in seconds (default: the monitor's gap limit); for tests")
+    .option("--json", "stable JSON output")
+    .action(async (options: { limitSeconds?: string; json?: boolean }) => {
+      const { guard: guardService, paths } = await service();
+      const limit = options.limitSeconds === undefined ? undefined : Number(options.limitSeconds);
+      if (limit !== undefined && !(limit > 0)) {
+        io.err("--limit-seconds must be a positive number");
+        setExitCode(1);
+        return;
+      }
+      const stamp = (line: string): void => {
+        if (options.json !== true) io.out(`[${clock.now().toISOString()}] ${line}`);
+      };
+      const report = await watchAuto(guardService, paths, stamp, limit);
+      if (report === null) {
+        io.out(
+          options.json === true
+            ? JSON.stringify({ version: 1, watched: false })
+            : "The auto job is not installed; nothing to watch.",
+        );
+        return;
+      }
+      if (options.json === true) {
+        io.out(JSON.stringify({ version: 1, watched: true, ...report }, null, JSON_INDENT));
+      } else if (report.skipped) {
+        io.out("Skipped: the previous watchdog run was too long ago; judging on the next one.");
+      } else if (report.verdict === "healthy") {
+        io.out("Auto job: healthy.");
+      } else {
+        io.out(
+          `Auto job: ${report.verdict}${report.assessment?.silentSeconds == null ? "" : ` (silent for ${describeSilence(report.assessment.silentSeconds)})`}.`,
+        );
+        if (report.restart !== null)
+          io.out(
+            `Restart: ${report.restart.ok ? "done" : "failed"} (${report.restart.how}); ticking again: ${report.back === null ? "n/a" : report.back ? "yes" : "not yet"}.`,
+          );
+        if (report.alert !== null)
+          io.out(
+            `Alert "${report.alert}": ${report.alertChannel === null ? "could not be sent" : `sent (${report.alertChannel})`}.`,
+          );
+      }
+      setExitCode(report.verdict === "healthy" || report.skipped ? 0 : 1);
+    });
+
   /** Check of the local router: saved in guard.json and noted in the log; a failure does NOT pause swapping. */
   async function recordRouterCheck(
     guardService: GuardService,
@@ -252,6 +342,12 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
           : `Auto-swap: PAUSED by the guard since ${state.paused.at} (${state.paused.reason}${state.paused.version === null ? "" : `, Claude Code ${state.paused.version}`}).`,
       );
       if (state.paused !== null) io.out(`  ${state.paused.detail}`);
+      const health = assessGuard(state, clock.now());
+      if (health.stale) {
+        io.out(
+          `WARNING: the guard itself has been silent for ${describeSilence(health.silentSeconds ?? 0)}; the auto job is unwatched.`,
+        );
+      }
       io.out(
         state.lastCheck === null
           ? "Last check: never ran."
