@@ -1,13 +1,14 @@
 import { join } from "node:path";
 import { Origin, type OriginName, originOfRun } from "../core/origin.js";
 import type { CcaPaths } from "../core/paths.js";
-import type { ClockPort } from "../core/types.js";
+import type { ClockPort, UsageSample } from "../core/types.js";
 import { GuardService } from "../guard/guard-service.js";
 import { pausedBySentinelText } from "../guard/messages.js";
 import { AccountSource } from "../integration/account-source.js";
 import { type CcaEvent, EventLog, EventType } from "../integration/events.js";
-import { isAnthropicMeasurable } from "../integration/slot-model.js";
+import { type AccountView, isAnthropicMeasurable } from "../integration/slot-model.js";
 import { createDefaultMeter } from "../meter/default-meter.js";
+import { bothWindowsMeasured, headroomPercent } from "../meter/usage-math.js";
 import { MeterOrigin } from "../meter/usage-meter.js";
 import type { ProcessRunner } from "../meter/usage-source.js";
 import { raiseAlarm } from "../notify/alarm.js";
@@ -31,6 +32,7 @@ import { MEASURE_GAP_SECONDS } from "./check-pace.js";
 import type { CommandRunner } from "./command-runner.js";
 import { announceIdentityIssues } from "./identity-alert.js";
 import {
+  labelOf,
   measurementRecoveredText,
   noCandidateText,
   noGainText,
@@ -54,6 +56,8 @@ import {
 } from "./swap-delivery.js";
 import {
   decideUnattended,
+  RejectionCode,
+  rejectionPhrase,
   UnattendedAction,
   type UnattendedDecision,
   UnattendedReason,
@@ -61,6 +65,7 @@ import {
   worstUsage,
 } from "./unattended-decision.js";
 import { UsageHistoryStore } from "./usage-history.js";
+import { folderSource, type HealCandidate, healCandidates, healIsNeeded } from "./vault-heal.js";
 
 /** While every account is spent, the others are measured at least this often (s). */
 const EXHAUSTED_MEASURE_SECONDS = 60;
@@ -273,7 +278,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
     await events.append(externalSwitchEvent(config, clock.now(), external));
   }
 
-  const snapshot = await new AccountSource(paths).load();
+  let snapshot = await new AccountSource(paths).load();
   const activeId = snapshot.state.activeAccountId;
   const blocked = new Set(snapshot.views.filter((view) => !view.runnableNow).map((view) => view.account.id));
   const meter = createDefaultMeter({
@@ -335,6 +340,28 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
   const now = clock.now();
   if (context.apply && readings.some((reading) => reading.origin === MeterOrigin.Source)) {
     await save({ lastMeasuredAt: now.toISOString() });
+  }
+
+  // A stale vault copy of an account whose own folder is logged in and measured with headroom is refreshed from the
+  // folder before deciding, but only when the active account is close to its exit (or cannot be measured): then the
+  // account is a real destination and the swap would otherwise drop it.
+  let healFailures: readonly HealFailure[] = [];
+  if (context.apply) {
+    const usageNow = new Map(readings.map((reading) => [reading.accountId, reading.sample]));
+    const activeSample = activeId === null ? undefined : usageNow.get(activeId);
+    const activeWorstNow =
+      activeSample === undefined ||
+      readings.find((reading) => reading.accountId === activeId)?.measured !== true
+        ? null
+        : (worstUsage(activeSample, now)?.percent ?? null);
+    const candidates = healIsNeeded(activeWorstNow, config)
+      ? healCandidates(snapshot.views, usageNow, snapshot.liveHashes, config, now)
+      : [];
+    if (candidates.length > 0) {
+      const outcome = await healCopies(context, candidates, events, now);
+      healFailures = outcome.failed;
+      if (outcome.healed.length > 0) snapshot = await new AccountSource(paths).load();
+    }
   }
 
   // The active account counts as unmeasured when this run got no reading for it; the counter is what lets a
@@ -405,6 +432,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
       activeReading?.failures ?? [],
       state,
       save,
+      freeButDropped(snapshot.views, decision, readings, config, now, healFailures),
     );
 
   const notifier =
@@ -820,6 +848,7 @@ async function alarmIfStuck(
   activeFailures: readonly string[],
   state: AutoState,
   save: (patch: Partial<AutoState>) => Promise<void>,
+  dropped: readonly DroppedFree[] = [],
 ): Promise<void> {
   const { config } = context;
   const activeId = decision.from;
@@ -845,8 +874,10 @@ async function alarmIfStuck(
     decision.fromWorst.percent >= config.thresholdPercent
   ) {
     // `wait` (no account has headroom) already has its own notification and nothing an agent could do about it.
-    key = `over-threshold:${activeId}`;
-    text = overThresholdAlarmText(views, activeId, decision.fromWorst.percent, config.thresholdPercent);
+    key = `over-threshold:${activeId}${dropped.length === 0 ? "" : `:dropped:${dropped.map((entry) => entry.accountId).join(",")}`}`;
+    text =
+      overThresholdAlarmText(views, activeId, decision.fromWorst.percent, config.thresholdPercent) +
+      droppedFreeText(views, dropped);
   }
   if (key === null) {
     if (state.alarmKey !== null) {
@@ -879,4 +910,112 @@ async function alarmIfStuck(
   );
   // Remembered only after it went out: an alarm that failed is retried next run.
   if (channel !== null) await save({ alarmKey: key });
+}
+
+/** An account that is free (both windows measured, headroom) but was dropped for a reason that can be fixed. */
+export interface DroppedFree {
+  readonly accountId: string;
+  readonly headroom: number;
+  /** `heal-failed` = the automatic refresh of the vault copy was tried and failed; otherwise the stable rejection code. */
+  readonly reason: string;
+}
+
+interface HealFailure {
+  readonly accountId: string;
+}
+
+const RECOVERABLE: readonly string[] = [RejectionCode.VaultObsolete, RejectionCode.NotInVault];
+
+/** Free accounts the decision dropped for a recoverable reason, so the alarm can say who and what to do. */
+function freeButDropped(
+  views: readonly AccountView[],
+  decision: UnattendedDecision,
+  readings: readonly { accountId: string; sample: UsageSample; measured: boolean }[],
+  config: AutoConfig,
+  now: Date,
+  failures: readonly HealFailure[],
+): DroppedFree[] {
+  const failed = new Set(failures.map((entry) => entry.accountId));
+  return decision.rejected.flatMap((entry): DroppedFree[] => {
+    if (!RECOVERABLE.includes(entry.reason)) return [];
+    const reading = readings.find((candidate) => candidate.accountId === entry.accountId);
+    if (reading === undefined || !reading.measured || !bothWindowsMeasured(reading.sample)) return [];
+    const headroom = headroomPercent(reading.sample, now);
+    if (
+      headroom === null ||
+      headroom < Math.min(config.minCandidateSlackPercent, config.emergencySlackPercent)
+    )
+      return [];
+    if (!views.some((view) => view.account.id === entry.accountId)) return [];
+    return [
+      {
+        accountId: entry.accountId,
+        headroom,
+        reason: failed.has(entry.accountId) ? "heal-failed" : entry.reason,
+      },
+    ];
+  });
+}
+
+function droppedFreeText(views: readonly AccountView[], dropped: readonly DroppedFree[]): string {
+  if (dropped.length === 0) return "";
+  const lines = dropped.map((entry) => {
+    const view = views.find((candidate) => candidate.account.id === entry.accountId);
+    const folder = view?.account.configDir ?? null;
+    const fix =
+      folder === null
+        ? `cca vault login ${entry.accountId} --replace (needs you)`
+        : `cca vault import ${entry.accountId} --from ${folder} --allow-shared-owner --live, or cca vault login ${entry.accountId} --replace for an independent token (needs you)`;
+    return `${labelOf(views, entry.accountId)} has ${Math.round(entry.headroom)}% real headroom measured but was left out (${entry.reason === "heal-failed" ? "the automatic refresh of its vault copy failed" : rejectionPhrase(entry.reason, "UTC")}); fix: ${fix}.`;
+  });
+  return ` A FREE account was not used: ${lines.join(" ")} Swap to it by hand with cca_swap once the copy is fresh.`;
+}
+
+/** Refreshes the stale vault copies from the account folders; a failure is remembered for the alarm, never thrown. */
+async function healCopies(
+  context: UnattendedContext,
+  candidates: readonly HealCandidate[],
+  events: EventLog,
+  now: Date,
+): Promise<{ readonly healed: readonly string[]; readonly failed: readonly HealFailure[] }> {
+  const healed: string[] = [];
+  const failed: HealFailure[] = [];
+  for (const candidate of candidates) {
+    try {
+      await context.swapper.vault.import(
+        candidate.accountId,
+        folderSource(candidate.configDir),
+        candidate.label,
+        {
+          allowSharedOwner: true,
+        },
+      );
+      healed.push(candidate.accountId);
+      context.log(
+        `Healed the vault copy of ${candidate.accountId} from its own folder (${Math.round(candidate.headroom)}% headroom measured).`,
+      );
+      await events.append({
+        version: 1,
+        at: now.toISOString(),
+        type: EventType.AutoDecision,
+        action: "heal",
+        reason: "vault-copy-healed",
+        from: null,
+        to: candidate.accountId,
+        folder: "",
+        thresholdPercent: context.config.thresholdPercent,
+        fiveHourPercent: null,
+        blocked: false,
+        applied: true,
+        message: `the stale vault copy of ${candidate.accountId} was refreshed from its own folder`,
+        worstPercent: null,
+        unattended: true,
+        origin: originOfRun(context),
+      });
+    } catch {
+      failed.push({ accountId: candidate.accountId });
+      context.log(`Could not heal the vault copy of ${candidate.accountId} from its folder.`);
+    }
+  }
+  return { healed, failed };
 }

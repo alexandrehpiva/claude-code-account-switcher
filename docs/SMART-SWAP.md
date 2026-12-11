@@ -368,3 +368,9 @@ The history that feeds the projection is `usage-history.json`: the last 6 hours,
 ### Times in messages
 
 Every instant in a notification, log line or `cca auto simulate` output is written as `2026-12-08 14:30 UTC`: date, time and the time zone label. The zone is UTC unless the command is given another one, so a message never leaves the reader guessing which clock it uses.
+
+## Stale vault copies
+
+A parked account whose vault copy is marked stale (`vault-obsolete`: the account was last live in the slot, or the slot changed outside cca) used to be dropped as a destination even when its own folder held a valid login. The run now heals it before deciding, only when it matters: the active account is within 15 points of `thresholdPercent` (or cannot be measured), the stale account has a folder (`configDir`) whose live identity matches the registered one (no identity issue), and both windows were measured with at least the minimum headroom. Healing is `cca vault import <id> --from <folder> --allow-shared-owner` done by the job; it writes a `vault-copy-healed` event and a log line, and the same run goes on to decide with the fresh copy.
+
+Healing leaves two holders of one refresh token (the folder and the vault copy), which can race when both refresh. An independent token needs a login by the owner (`cca vault login <id> --replace`). When the heal fails, or the account has no folder, and the active account is past the threshold, the over-threshold alarm says which free account was left out, its measured headroom, the reason and the exact command, once per situation.
