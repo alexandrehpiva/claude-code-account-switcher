@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-14
+
+This release makes `cca` usable by someone else on their own computer, without the WhatsApp assistant: it installs with one command on macOS and WSL2, tells you about swaps with desktop notifications, checks for its own updates and ships a skill that teaches an agent to operate and fix it.
+
 ### Added
 
 - `burnExpiring` (on by default): an account whose week resets within `harvestWeekHours` is used up to its limit, ignoring the threshold, the near-reset ceiling and the minimum interval; when its 5 hour window blocks, another account takes over, and it comes back when the window reopens, until the week resets. Never asks anyone. Turn it off with `cca auto enable --no-burn-expiring`, `cca auto config --no-burn-expiring`, `CCA_AUTO_BURN_EXPIRING=0` or the new `cca_setting` MCP tool (read or change this one setting; journaled as `config.change`). New scenario `cca auto simulate --scenario burn-expiring`. With it off, decisions are unchanged.
@@ -24,6 +28,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- The frontmatter of the `claude-accounts` skill is valid YAML again: the description lines were not indented, so Claude Code listed the skill without its description.
+- `CCA_AUTO_BURN_EXPIRING` and `CCA_NOTIFY_OS`, when set at install time, reach every scheduled job (launchd and systemd), and the router applies `CCA_AUTO_BURN_EXPIRING` to its headroom verdict.
 - The over-threshold alarm no longer fires when the tool kept the active account on purpose (stay near a reset, a reservation, the minimum interval, no lighter account); it still fires when the swap failed to move it.
 - An independent login (`cca vault login <id> --replace`) done while the account was still live in the slot is no longer overwritten by the older, shared slot token when the account leaves the slot, and `cca status` no longer calls it an obsolete copy.
 - A usage limit that Claude Code already refused (a 429 or a `rate_limit_event` with status `rejected`, or a window measured at 100%) stays on that account until the window resets. A later `/usage` that still shows headroom no longer heals the vault copy and swaps the slot back onto the account that just ran out.
