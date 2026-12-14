@@ -12,7 +12,7 @@ Start with `cca capabilities --json` and look at `features` before relying on a 
   stdout, with a non-zero exit code. Nothing machine-readable goes to stderr.
 - `--events jsonl` (the **app mode**): one JSON object per line on stdout while the command runs, ending with a
   `result` event (success) or the error envelope (failure). Every line has `event` and `at` (ISO time). The app
-  writes answers, one JSON object per line, on the command's standard input. Lines longer than 8 KiB are refused.
+  writes answers, one JSON object per line, on the command's standard input. Lines longer than 16 KiB are refused.
 - Without either flag a command behaves as it always did.
 - Texts in `message`, `summary` and `messages` are English sentences for people. Never parse them: use `code`,
   `event` and the other fields.
@@ -46,6 +46,7 @@ A code never changes meaning and is never removed; new ones are added.
 | `not-interactive`   | A terminal command on the real login needs an interactive terminal.                                                                  |
 | `unknown-account`   | The account id is not registered.                                                                                                    |
 | `account-exists`    | The id is already registered; use `--replace` to sign in again.                                                                      |
+| `id-conflict`       | The id's measurement-login name (`<id>-measure`) is used by an account cca did not make; pick another id.                            |
 | `same-real-account` | The login is the same real account as another registered one.                                                                        |
 | `no-login`          | The account has no stored login.                                                                                                     |
 | `active-account`    | The active account of the default login cannot be removed.                                                                           |
@@ -136,9 +137,15 @@ The app answers one line:
 `decision` is `approve` or `deny`. On approval `cca` prints `{"event":"confirmed","method":"button"}` and goes on.
 Any other outcome is `not-confirmed` with `detail.reason`: `timeout`, `no-answer` (standard input closed), `denied`,
 `wrong-nonce`, `expired`, `invalid-answer` (not a confirm line, or a method this version does not accept). Lines the
-app sent before the question was printed are discarded, so an old approval cannot answer a new question.
+app sent before the question was printed are read and thrown away (the reader starts with the command and
+discards its queue one event-loop turn before the question is printed). What really makes an old line useless is the
+nonce: a line that arrives late, from before the question, can only be refused (`wrong-nonce`).
 `--confirm-timeout <seconds>` (5 to 600, default 120). After the confirmation `cca` checks again that the state is
-what was described, and refuses with `state-changed` if not.
+what was described, and refuses with `state-changed` if not. Commands that write `auto.json` or the account lists
+read them again after the answer and write under a file lock; if `auto.json` is not exactly as it was when the owner
+was asked (an `auto disable` or another setting changed meanwhile), nothing is written and the answer is
+`state-changed`. The `summary` is never cut: what the owner is asked to allow, including the whole text of a
+`wake.prompt`, is what is written (the limit is 2000 characters; hidden and direction-changing characters are removed).
 
 The app mode is `--events jsonl`. It exists only on the commands in this document that say so, and it is never the
 default.
@@ -147,7 +154,7 @@ default.
 
 ```
 cca swap <id> [--wait <seconds>] [--recent-window-ms <ms>] [--dry-run] [--json | --events jsonl]
-cca swap --undo [--json | --events jsonl]
+cca swap --undo [--json | --events jsonl]   (not with --dry-run: refused as invalid-input, in a terminal too)
 ```
 
 Result (`--json`, or the `result` field in app mode): `{"version":1,"outcome","from","to","journalId","messages"}`,
@@ -159,6 +166,11 @@ same words the journal and the MCP server use). A swap that does not complete is
 - `--json` alone: the terminal rules stay exactly as they are (`--live`, a terminal, the typed word); the question
   goes to stderr. Use `--events jsonl` from an app.
 - `--restore` is not offered to apps.
+- `--recent-window-ms` is a whole number of milliseconds, zero or more (`invalid-value` otherwise). In the app mode
+  it cannot be shorter than the default window (10000): the check that something wrote the default login a moment
+  ago cannot be switched off by an app. In a terminal `0` still switches it off, as it always did.
+- An undo asks about the last swap it saw and, after the answer, checks that it is still the last one
+  (`state-changed` otherwise), also when no question was needed.
 
 ## `cca account`
 
@@ -173,6 +185,9 @@ browser. Order of events:
 1. `confirm-required` (`account-add`, or `account-replace` with `--replace`).
 2. `{"event":"started","id","label","class","replace","steps":["vault-login","measurement-login"]}`
 3. `{"event":"browser-url","purpose":"vault"|"measurement","url":"https://..."}`: open this in the browser.
+   3b. `cca` only checks that the address is `https`. It does not restrict the host (the real sign-in hosts were not
+   confirmed from official documentation), so the app should treat it as untrusted: show the host to the person
+   before opening it in the default browser.
 4. `{"event":"code-required","purpose":...,"optional":true}`: if the sign-in page shows a code, send
    `{"event":"code","value":"<code>"}` on standard input; `{"event":"cancel"}` cancels. `{"event":"code-received","purpose"}` acknowledges
    it (the code is never printed back).
@@ -181,6 +196,13 @@ browser. Order of events:
 
 On failure: `{"event":"failed","stage":"vault-login|measurement-login|verify|store","code","message"}` and then the
 envelope. A failure leaves nothing stored (the vault and the registry are rolled back).
+
+`--email` must look like `name@domain` (no spaces or control characters, not starting with `-`), otherwise
+`invalid-value` before anything is asked. `cca` stopped by SIGTERM, SIGINT or SIGHUP during `add` stops the
+sign-in (the process and everything it started, with SIGKILL after 3 s), deletes the folders it made, prints the
+`login-cancelled` envelope and exits with 143, 130 or 129. SIGKILL cannot be handled: at the start of the next
+`add`, `login-*` folders in cca's folder and `measure/*` folders no account points at, older than one hour, are
+swept (never a symbolic link). The `<id>-measure` name is reserved for the measurement login of `<id>`.
 
 Result: `{"version":1,"id","label","class","accountHash","measurementId","replaced"}`.
 
@@ -199,7 +221,9 @@ No confirmation (nothing is lost). Results `{"version":1,"id","label"}` and `{"v
 
 App mode: `confirm-required` (`account-remove`). Removes the vault item, the registry entries and the measurement
 login folders that `cca` itself created (inside its own folder). It never touches the default login, the user's
-own folders or anything `cca` does not own, and refuses the active account (`active-account`). In a terminal on
+own folders or anything `cca` does not own, and refuses the active account (`active-account`). The registry and the vault are read again after the confirmation and written under their locks (the vault state
+under the swap lock), so an account registered while the owner decided is kept. A measurement folder that is a
+symbolic link is never followed. In a terminal on
 the real login it needs `--live` and the typed word, as `swap` does. Result:
 `{"version":1,"id","removed":{"vault","registry":[ids],"measurementFolder"}}`.
 

@@ -16,7 +16,7 @@ commands cannot act alone. An app has no terminal to type in.
 - In the app mode `cca` prints `confirm-required` with a one-time nonce, a `method` and a summary, and acts only on a
   `confirm` answer on standard input with the same nonce, an accepted method and `approve`, before the nonce
   expires (default 120 s). The nonce is compared in constant time, is used once, and lines received earlier are
-  discarded. After the confirmation the state is checked again (`state-changed`).
+  thrown away (the nonce, not the discarding, is what makes an old line useless). After the confirmation the state is checked again (`state-changed`).
 - `method` is `button` today. The window decides how consent is obtained; `cca` only receives a confirmation bound
   to the request. A later method (Touch ID, Windows Hello) is a new accepted value, with no change to the rest.
 - The terminal lock does not change: no `--events`, same flags, same typed word, same messages.
@@ -35,7 +35,9 @@ What the confirmation protects:
   (`wrong-nonce`); an approval after the deadline is refused (`expired`); one nonce answers once; input that arrived
   before the question is discarded.
 - **Race.** The confirmation is asked before the lock is taken and the state is checked again after it; if
-  something changed, nothing is done (`state-changed`). Swaps still take the exclusive lock and the recent-write
+  something changed, nothing is done (`state-changed`). Files written after a confirmation (`auto.json`, the account
+  list, the vault state) are read again and written under a lock, and `auto.json` is written only if it is exactly as it
+  was when the owner was asked, so a change made during the wait is never undone with an old copy. Swaps still take the exclusive lock and the recent-write
   guard as always.
 - **Scheduled and automatic paths.** Hooks, the scheduler jobs, the router and the guard run `cca` without
   `--events`, so they cannot be confirmed by anyone and keep their own rules.
@@ -53,6 +55,8 @@ What it does NOT protect, stated plainly:
 - **An AI agent with a shell is the same case.** If the agent is allowed to run `cca ... --events jsonl` and write
   to its standard input, it can confirm for itself. Do not give an agent that standing. The terminal lock and the
   MCP rules keep protecting against an agent that uses them; the app mode does not.
+- The text shown is the text written: the summary of `auto enable` and of the settings that grant power lists the limit,
+  the wake mode and the whole prompt, and the audit log keeps only the length and a hash of a free text.
 - The window can be tricked into showing a harmless sentence for a harmful action; the `summary` is built by `cca`
   from the request, and the `action` code is stable, but the app decides what to show.
 - Consent is only as strong as the method: a button is the weakest; a later method bound to the person (Touch ID)

@@ -15,7 +15,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 
 - A failure of a command run with `--json` is now the error envelope `{"version":1,"error":{"code","message"}}` on stdout (it used to be a plain message on stderr). The exit code is unchanged for the commands that already set one; output without `--json` is unchanged.
-- Origin `app` joins the origins of the swap journal and of `events.jsonl`, and `app.action` joins the event types.
+- Origin `app` joins the origins of the swap journal and of `events.jsonl`, and `app.action` joins the event types. A swap journal that has an `app` entry may not be readable by an older `cca`: do not go back to an older version after using the app mode, or clear the journal entries first.
+- `cca swap --undo --dry-run` is refused (it used to undo for real), `--recent-window-ms` must be a whole number of milliseconds (zero or more; the app mode cannot go below the default window), `--email` must look like an address, `auto.json` is written under a file lock, and `cca` with no subcommand (or a command group such as `cca account`) still ends with exit code 1 after showing its help.
+- Free text of `wake.prompt` is never written to `events.jsonl`: the audit records only its length and a short hash.
 
 ## [0.5.0] - 2026-12-14
 
