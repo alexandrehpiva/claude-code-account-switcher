@@ -1,6 +1,9 @@
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { z } from "zod";
+import { ErrorCode } from "../core/error-codes.js";
 import { notifySchema } from "../notify/settings.js";
-import { readJsonIfExists, writeJsonAtomic } from "../registry/atomic-file.js";
+import { isNotFound, readJsonIfExists, withFileLock, writeJsonAtomic } from "../registry/atomic-file.js";
 import { accountClassSchema } from "../registry/schema.js";
 import { UserFacingError } from "../registry/user-error.js";
 
@@ -232,7 +235,7 @@ export class AutoConfigStore {
     try {
       raw = await readJsonIfExists(this.file);
     } catch {
-      throw new UserFacingError("auto.json is not valid JSON. I did not touch it.");
+      throw new UserFacingError("auto.json is not valid JSON. I did not touch it.", ErrorCode.ConfigInvalid);
     }
     if (raw === undefined) return null;
     const parsed = autoConfigSchema.safeParse(raw);
@@ -241,7 +244,10 @@ export class AutoConfigStore {
         .slice(0, 3)
         .map((issue) => issue.path.join(".") || "(root)")
         .join(", ");
-      throw new UserFacingError(`auto.json has an unexpected format (fields: ${where}). I did not touch it.`);
+      throw new UserFacingError(
+        `auto.json has an unexpected format (fields: ${where}). I did not touch it.`,
+        ErrorCode.ConfigInvalid,
+      );
     }
     return parsed.data;
   }
@@ -252,7 +258,50 @@ export class AutoConfigStore {
     return config === null ? null : withEnvOverrides(config, env);
   }
 
+  /** Under the file lock, so two writers (two `cca`, or a `cca` and the app) never interleave. */
   async save(config: AutoConfig): Promise<void> {
-    await writeJsonAtomic(this.file, autoConfigSchema.parse(config));
+    await withFileLock(this.file, () => writeJsonAtomic(this.file, autoConfigSchema.parse(config)));
+  }
+
+  /**
+   * A short identifier of the file as it is now (a hash of its bytes; `absent` when there is no file). Two readings
+   * with the same fingerprint saw the same `auto.json`.
+   */
+  async fingerprint(): Promise<string> {
+    return this.fingerprintOfFile();
+  }
+
+  private async fingerprintOfFile(): Promise<string> {
+    try {
+      return createHash("sha256")
+        .update(await readFile(this.file))
+        .digest("hex");
+    } catch (error) {
+      if (isNotFound(error)) return "absent";
+      throw error;
+    }
+  }
+
+  /**
+   * Read, change and write as one step under the file lock, so a change made by someone else in between is never
+   * overwritten with an older copy. With `unchangedSince` (a `fingerprint()` taken earlier) it writes only if the
+   * file is still exactly as it was then, and refuses with `state-changed` (nothing written) otherwise: this is
+   * what a confirmation that took minutes uses, so a decision made on an old picture is never applied to a new one.
+   */
+  async modify(
+    change: (current: AutoConfig | null) => AutoConfig,
+    unchangedSince?: string,
+  ): Promise<AutoConfig> {
+    return withFileLock(this.file, async () => {
+      if (unchangedSince !== undefined && (await this.fingerprintOfFile()) !== unchangedSince) {
+        throw new UserFacingError(
+          "The settings changed while waiting for the confirmation. Nothing was changed; ask again.",
+          ErrorCode.StateChanged,
+        );
+      }
+      const next = autoConfigSchema.parse(change(await this.load()));
+      await writeJsonAtomic(this.file, next);
+      return next;
+    });
   }
 }

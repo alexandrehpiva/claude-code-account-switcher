@@ -3,10 +3,13 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Command } from "commander";
+import { failCommand } from "../app/errors.js";
+import { reportScheduleJson } from "../app/schedule-output.js";
 import { type AutoConfig, AutoConfigStore, defaultAutoConfig } from "../auto/auto-config.js";
 import { type CommandRunner, realCommandRunner } from "../auto/command-runner.js";
 import { realSleep, type Sleep } from "../auto/run-lock.js";
 import { executableFinder, fileExistsAt } from "../auto/schedule.js";
+import { ErrorCode } from "../core/error-codes.js";
 import { searchPathOf } from "../core/paths.js";
 import { Platform, type PlatformName, platformOf, ScheduledJob } from "../core/platform.js";
 import { installedMarkerFile } from "../core/schedule-files.js";
@@ -256,8 +259,13 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
         }
         setExitCode(report.ok ? 0 : 1);
       } catch (error) {
-        io.err(error instanceof UserFacingError ? error.message : "the guard could not finish the check");
-        setExitCode(1);
+        failCommand(
+          { io, setExitCode },
+          options.json === true,
+          error,
+          "the guard could not finish the check",
+          1,
+        );
       }
     });
 
@@ -272,8 +280,13 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
       const { guard: guardService, paths } = await service();
       const limit = options.limitSeconds === undefined ? undefined : Number(options.limitSeconds);
       if (limit !== undefined && !(limit > 0)) {
-        io.err("--limit-seconds must be a positive number");
-        setExitCode(1);
+        failCommand(
+          { io, setExitCode },
+          options.json === true,
+          new UserFacingError("--limit-seconds must be a positive number", ErrorCode.InvalidValue),
+          "",
+          1,
+        );
         return;
       }
       const stamp = (line: string): void => {
@@ -479,7 +492,8 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
     .description(
       "Schedules the guard (a launchd agent on macOS, systemd user units on Linux and WSL2): at login, every few minutes and when the claude binary or a VS Code extensions folder changes.",
     )
-    .action(async () => {
+    .option("--json", "stable JSON output; a failure is an error envelope")
+    .action(async (options: { json?: boolean }) => {
       try {
         const { paths } = runtime.context();
         const config = await loadConfig(paths.autoConfigFile);
@@ -488,24 +502,31 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
           notifyProgram: config?.notify?.command?.[0] ?? null,
           optionalPrograms: config?.notify?.command === undefined ? [WA_PROGRAM] : [],
         });
+        if (options.json === true) {
+          reportScheduleJson({ io, setExitCode }, result.ok, result.messages);
+          return;
+        }
         for (const message of result.messages) (result.ok ? io.out : io.err)(message);
         setExitCode(result.ok ? 0 : 1);
       } catch (error) {
-        io.err(error instanceof UserFacingError ? error.message : "could not schedule the guard");
-        setExitCode(1);
+        failCommand({ io, setExitCode }, options.json === true, error, "could not schedule the guard", 1);
       }
     });
 
   guard
     .command("uninstall-schedule")
     .description("Stops and removes the guard schedule (launchd agent or systemd units).")
-    .action(async () => {
+    .option("--json", "stable JSON output; a failure is an error envelope")
+    .action(async (options: { json?: boolean }) => {
       try {
         const result = await uninstallGuardSchedule(await scheduleContext());
+        if (options.json === true) {
+          reportScheduleJson({ io, setExitCode }, true, result.messages);
+          return;
+        }
         for (const message of result.messages) io.out(message);
       } catch (error) {
-        io.err(error instanceof UserFacingError ? error.message : "could not unschedule the guard");
-        setExitCode(1);
+        failCommand({ io, setExitCode }, options.json === true, error, "could not unschedule the guard", 1);
       }
     });
 }

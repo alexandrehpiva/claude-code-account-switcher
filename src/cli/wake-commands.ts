@@ -1,4 +1,5 @@
 import type { Command } from "commander";
+import { failCommand } from "../app/errors.js";
 import { type AutoConfig, AutoConfigStore, defaultAutoConfig } from "../auto/auto-config.js";
 import { type CommandRunner, realCommandRunner } from "../auto/command-runner.js";
 import { executableFinder } from "../auto/schedule.js";
@@ -9,7 +10,6 @@ import { stderrTerminalWriter } from "../notify/fallback-notifier.js";
 import type { Notifier } from "../notify/notifier.js";
 import { osChannelFor } from "../notify/os-real.js";
 import { resolveNotifySettings } from "../notify/settings.js";
-import { UserFacingError } from "../registry/user-error.js";
 import { systemProcessAlive } from "../swap/lock.js";
 import { DetachedClaudeLauncher, type WakeLauncher } from "../wake/detached-launcher.js";
 import { recordStalledSession } from "../wake/record.js";
@@ -68,12 +68,11 @@ export function registerWakeCommands(program: Command, deps: WakeCliDeps = {}): 
       return null;
     }
   }
-  async function loadConfig(): Promise<AutoConfig | null> {
+  async function loadConfig(json = false): Promise<AutoConfig | null> {
     try {
       return (await new AutoConfigStore(resolvePaths(deps.env).autoConfigFile).load()) ?? defaultAutoConfig();
     } catch (error) {
-      io.err(error instanceof UserFacingError ? error.message : "could not read auto.json");
-      setExitCode(2);
+      failCommand({ io, setExitCode }, json, error, "could not read auto.json", 2);
       return null;
     }
   }
@@ -150,7 +149,7 @@ export function registerWakeCommands(program: Command, deps: WakeCliDeps = {}): 
     .option("--dry-run", "shows what would be done without sending, starting or marking anything")
     .option("--json", "stable JSON output")
     .action(async (options: { force?: boolean; dryRun?: boolean; json?: boolean }) => {
-      const config = await loadConfig();
+      const config = await loadConfig(options.json === true);
       if (config === null) return;
       const paths = resolvePaths(deps.env);
       const commands = deps.commandRunner ?? realCommandRunner;

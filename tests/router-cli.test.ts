@@ -674,3 +674,31 @@ describe("cca router serve: the upstream override (tests only)", () => {
     expect(await readFile(box.paths.routerLaunchAgentFile, "utf8")).not.toContain("CCA_ROUTER_UPSTREAM_URL");
   });
 });
+
+describe("cca router install / uninstall --json", () => {
+  it("given a working install, when --json, then it prints {version, ok, messages} and uninstall does the same", async () => {
+    // Given
+    await writeFile(settingsFile, JSON.stringify({ env: { FOO: "bar" } }));
+    // When
+    const installed = await runRouter(["install", "--json"]);
+    const removed = await runRouter(["uninstall", "--json"]);
+    // Then
+    expect(installed.exitCode).toBe(0);
+    const payload = JSON.parse(installed.out.join("")) as { ok: boolean; messages: string[] };
+    expect(payload.ok).toBe(true);
+    expect(payload.messages).toContain("Router is up.");
+    expect(JSON.parse(removed.out.join(""))).toMatchObject({ version: 1, ok: true });
+  });
+
+  it("given a router that does not come up, when installing with --json, then it is an error envelope and settings are untouched", async () => {
+    // Given
+    await writeFile(settingsFile, JSON.stringify({ env: { FOO: "bar" } }));
+    probeResult = { up: false };
+    // When
+    const run = await runRouter(["install", "--json"]);
+    // Then
+    expect(run.exitCode).toBe(1);
+    expect(JSON.parse(run.out.join("")).error.code).toBeDefined();
+    expect(await readSettings()).toEqual({ env: { FOO: "bar" } });
+  });
+});

@@ -1,0 +1,63 @@
+/**
+ * What `cca` offers to a graphical app that drives it as a process (see docs/APP-PROTOCOL.md).
+ *
+ * `PROTOCOL_VERSION` changes only when something an app relies on changes name, type or meaning. New commands,
+ * events and fields are added without changing it; an app tells them apart with `features`.
+ */
+export const PROTOCOL_VERSION = 1;
+/** Version of every JSON object and event line the app protocol prints (`version` field). */
+export const OUTPUT_VERSION = 1;
+
+/** Stable feature identifiers. Each one is only listed when the commands behind it exist (see `FEATURE_COMMANDS`). */
+export const AppFeature = {
+  UsageTokens: "usage-tokens",
+  /** Every failure of a command with `--json` or `--events` is the error envelope on stdout. */
+  ErrorJson: "error-json",
+  /** `cca swap [--undo] [--dry-run] --json`: one object with outcome, from, to, journalId and messages. */
+  SwapJson: "swap-json",
+  /** The app mode (`--events jsonl`): confirmation by the app's window, bound to a nonce. */
+  AppConfirm: "app-confirm",
+  /** `cca account add --events jsonl`: two browser sign-ins (stored login and measurement login) with events. */
+  AccountEvents: "account-events",
+  /** `cca account rename`, `set-class` and `remove`, plus `add --replace`. */
+  AccountManage: "account-manage",
+  /** `cca settings get|set|schema`, `auto enable|disable --json`, `policy set`. */
+  SettingsJson: "settings-json",
+  /** `--json` on `auto install-schedule|uninstall-schedule`, `guard install-schedule|uninstall-schedule`, `router install|uninstall`. */
+  SchedulerJson: "scheduler-json",
+} as const;
+export type AppFeatureName = (typeof AppFeature)[keyof typeof AppFeature];
+
+/** The commands each feature stands on, as command paths; a test proves every one is registered. */
+export const FEATURE_COMMANDS: Readonly<Record<AppFeatureName, readonly (readonly string[])[]>> = {
+  [AppFeature.UsageTokens]: [["usage", "tokens"]],
+  [AppFeature.ErrorJson]: [["status"], ["accounts", "list"], ["policy", "check"]],
+  [AppFeature.SwapJson]: [["swap"]],
+  [AppFeature.AppConfirm]: [["swap"]],
+  [AppFeature.AccountEvents]: [["account", "add"]],
+  [AppFeature.AccountManage]: [
+    ["account", "rename"],
+    ["account", "set-class"],
+    ["account", "remove"],
+  ],
+  [AppFeature.SettingsJson]: [
+    ["settings", "get"],
+    ["settings", "set"],
+    ["settings", "schema"],
+    ["auto", "enable"],
+    ["auto", "disable"],
+    ["policy", "set"],
+  ],
+  [AppFeature.SchedulerJson]: [
+    ["auto", "install-schedule"],
+    ["auto", "uninstall-schedule"],
+    ["guard", "install-schedule"],
+    ["guard", "uninstall-schedule"],
+    ["router", "install"],
+    ["router", "uninstall"],
+  ],
+};
+
+export function supportedFeatures(): readonly AppFeatureName[] {
+  return Object.values(AppFeature);
+}

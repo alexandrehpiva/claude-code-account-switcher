@@ -1,5 +1,7 @@
 import { resolve } from "node:path";
 import { type Command, Option } from "commander";
+import { describeError, errorEnvelope } from "../app/errors.js";
+import { ErrorCode } from "../core/error-codes.js";
 import { type CcaPaths, resolvePaths } from "../core/paths.js";
 import {
   type AccountClass,
@@ -55,6 +57,8 @@ export interface RegistryCliContext {
   readonly timeZone: string;
   /** The statusline's `limit-guard` folder; default `<userHome>/.claude/limit-guard`. */
   readonly limitGuardDir?: string;
+  /** Exit code of a `--json` failure. Default: `process.exitCode`; tests inject a recorder. */
+  readonly setExitCode?: (code: number) => void;
 }
 
 export function defaultRegistryContext(): RegistryCliContext {
@@ -76,6 +80,16 @@ export function registerRegistryCommands(
   context: RegistryCliContext = defaultRegistryContext(),
 ): void {
   const app = new RegistryApp(context);
+  const guarded = (work: () => Promise<void>, json?: boolean): Promise<void> =>
+    guard(
+      program,
+      work,
+      json === true ? context.write : null,
+      context.setExitCode ??
+        ((code) => {
+          process.exitCode = code;
+        }),
+    );
 
   program
     .command("status")
@@ -86,7 +100,7 @@ export function registerRegistryCommands(
       "measure now by running `claude -p /usage` per account (without it, only cache and files are used)",
     )
     .action((options: { json?: boolean; live?: boolean }) =>
-      guard(program, () => app.status(options.json === true, options.live === true)),
+      guarded(() => app.status(options.json === true, options.live === true), options.json === true),
     );
 
   program
@@ -97,14 +111,16 @@ export function registerRegistryCommands(
     .option("--wa-config <file>", "assistant config file (reads assistant.backends; read-only)")
     .option("--save", "save the accounts found to the registry (accounts.json)")
     .option("--json", "stable JSON output")
-    .action((options: DiscoverOptions) => guard(program, () => app.discover(options)));
+    .action((options: DiscoverOptions) => guarded(() => app.discover(options), options.json === true));
 
   const accounts = program.command("accounts").description("Registry accounts.");
   accounts
     .command("list")
     .description("Lists the registered accounts.")
     .option("--json", "stable JSON output")
-    .action((options: { json?: boolean }) => guard(program, () => app.listAccounts(options.json === true)));
+    .action((options: { json?: boolean }) =>
+      guarded(() => app.listAccounts(options.json === true), options.json === true),
+    );
 
   accounts
     .command("set-class")
@@ -112,7 +128,7 @@ export function registerRegistryCommands(
     .argument("<account>", "account id")
     .argument("<class>", "work or personal")
     .action((accountId: string, accountClass: string) =>
-      guard(program, () => app.setClass(accountId, accountClass)),
+      guarded(() => app.setClass(accountId, accountClass)),
     );
 
   program
@@ -127,7 +143,9 @@ export function registerRegistryCommands(
     .option("--holder <holder>", "who is asking (a reservation of theirs does not count against them)")
     .option("--live", "measure now before choosing")
     .option("--json", "stable JSON output")
-    .action((folder: string, options: ChooseOptions) => guard(program, () => app.choose(folder, options)));
+    .action((folder: string, options: ChooseOptions) =>
+      guarded(() => app.choose(folder, options), options.json === true),
+    );
 
   program
     .command("reserve")
@@ -140,9 +158,7 @@ export function registerRegistryCommands(
     )
     .option("--reason <reason>", "reason for the reservation", "")
     .option("--minutes <n>", "duration in minutes", String(DEFAULT_RESERVATION_MINUTES))
-    .action((accountId: string, options: ReserveOptions) =>
-      guard(program, () => app.reserve(accountId, options)),
-    );
+    .action((accountId: string, options: ReserveOptions) => guarded(() => app.reserve(accountId, options)));
 
   program
     .command("release")
@@ -154,7 +170,7 @@ export function registerRegistryCommands(
       ),
     )
     .action((accountId: string, options: { holder?: string }) =>
-      guard(program, () => app.release(accountId, options.holder)),
+      guarded(() => app.release(accountId, options.holder)),
     );
 
   const policy = program
@@ -164,12 +180,14 @@ export function registerRegistryCommands(
     .command("show")
     .description("Shows the policy in effect.")
     .option("--json", "stable JSON output")
-    .action((options: { json?: boolean }) => guard(program, () => app.showPolicy(options.json === true)));
+    .action((options: { json?: boolean }) =>
+      guarded(() => app.showPolicy(options.json === true), options.json === true),
+    );
   policy
     .command("init")
     .description("Writes policy.json with the default proposal (refuses to overwrite without --force).")
     .option("--force", "overwrite an existing policy.json")
-    .action((options: { force?: boolean }) => guard(program, () => app.initPolicy(options.force === true)));
+    .action((options: { force?: boolean }) => guarded(() => app.initPolicy(options.force === true)));
   policy
     .command("check")
     .description("Tells whether an account may be used in a folder.")
@@ -177,7 +195,7 @@ export function registerRegistryCommands(
     .argument("<account>", "account id")
     .option("--json", "stable JSON output")
     .action((folder: string, accountId: string, options: { json?: boolean }) =>
-      guard(program, () => app.checkPolicy(folder, accountId, options.json === true)),
+      guarded(() => app.checkPolicy(folder, accountId, options.json === true), options.json === true),
     );
 }
 
@@ -201,10 +219,21 @@ interface ReserveOptions {
 }
 
 /** User-facing errors become a short message and exit code 1; any other error never leaks internal text. */
-async function guard(program: Command, work: () => Promise<void>): Promise<void> {
+async function guard(
+  program: Command,
+  work: () => Promise<void>,
+  jsonWrite: ((text: string) => void) | null,
+  setExitCode: (code: number) => void,
+): Promise<void> {
   try {
     await work();
   } catch (error) {
+    if (jsonWrite !== null) {
+      // `--json`: the error envelope on stdout (docs/APP-PROTOCOL.md), the same exit code.
+      jsonWrite(JSON.stringify(errorEnvelope(describeError(error))));
+      setExitCode(1);
+      return;
+    }
     program.error(error instanceof UserFacingError ? error.message : UNEXPECTED_ERROR, { exitCode: 1 });
   }
 }
@@ -374,7 +403,7 @@ class RegistryApp {
 
   async setClass(accountId: AccountId, accountClass: string): Promise<void> {
     if (accountClass !== "work" && accountClass !== "personal") {
-      throw new UserFacingError('The class must be "work" or "personal".');
+      throw new UserFacingError('The class must be "work" or "personal".', ErrorCode.InvalidValue);
     }
     const next: AccountClass = accountClass;
     const current = await this.registry.load();
@@ -382,6 +411,7 @@ class RegistryApp {
     if (found === undefined) {
       throw new UserFacingError(
         `Unknown account "${accountId}". See the accounts with \`cca accounts list\`.`,
+        ErrorCode.UnknownAccount,
       );
     }
     if (found.class === next) {
@@ -400,6 +430,7 @@ class RegistryApp {
     if (!written) {
       throw new UserFacingError(
         "policy.json already exists; I did not overwrite it. Use `cca policy init --force` to replace it with the default proposal.",
+        ErrorCode.AlreadyExists,
       );
     }
     this.context.write(
@@ -491,6 +522,7 @@ class RegistryApp {
     if (account === undefined) {
       throw new UserFacingError(
         `Unknown account "${accountId}". See the accounts with \`cca accounts list\`.`,
+        ErrorCode.UnknownAccount,
       );
     }
     return account;

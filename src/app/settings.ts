@@ -1,0 +1,480 @@
+import { createHash } from "node:crypto";
+import {
+  type AutoConfig,
+  AutoConfigStore,
+  autoConfigSchema,
+  burnExpiringFromEnv,
+  DEFAULT_BURN_EXPIRING,
+  defaultAutoConfig,
+  isUnattendedAllowed,
+  WAKE_MODES,
+  withEnvOverrides,
+} from "../auto/auto-config.js";
+import { SMART_SWAP_PARAMETERS } from "../auto/smart-swap-parameters.js";
+import { ErrorCode } from "../core/error-codes.js";
+import type { CcaPaths } from "../core/paths.js";
+import type { ClockPort } from "../core/types.js";
+import {
+  DEFAULT_DIALOG_TIMEOUT_SECONDS,
+  MAX_DIALOG_TIMEOUT_SECONDS,
+  MIN_DIALOG_TIMEOUT_SECONDS,
+  NOTIFY_CHANNEL_PREFERENCES,
+  NotifyKind,
+  resolveNotifySettings,
+} from "../notify/settings.js";
+import { recordAppAction } from "./audit.js";
+import { plainText } from "./channel.js";
+import { ConfirmAction, type ConfirmActionName, type ConfirmationRecord } from "./confirmation.js";
+import { AppError } from "./errors.js";
+import { OUTPUT_VERSION } from "./protocol.js";
+import type { AppSession } from "./session.js";
+
+const MAX_PERCENT = 100;
+const MAX_TEXT_LENGTH = 500;
+const MAX_WAKE_SESSIONS = 50;
+
+export type SettingValue = boolean | number | string;
+export type SettingKind = "boolean" | "number" | "integer" | "enum" | "text";
+
+/** Which values of a setting need the owner's confirmation in the app: all of them, only some, or none. */
+export type ConfirmWhen = "always" | readonly SettingValue[] | null;
+
+export interface SettingSpec {
+  readonly key: string;
+  readonly group: string;
+  readonly kind: SettingKind;
+  readonly description: string;
+  readonly min?: number;
+  readonly max?: number;
+  readonly values?: readonly string[];
+  readonly confirmWhen: ConfirmWhen;
+  read(config: AutoConfig): SettingValue;
+  write(config: AutoConfig, value: SettingValue): AutoConfig;
+  /** The sentence the owner is asked to confirm, in product language. */
+  summary?(value: SettingValue): string;
+}
+
+/** The settings are plain fields of `auto.json`: this reads one named field. */
+function field(key: keyof AutoConfig): Pick<SettingSpec, "read" | "write"> {
+  return {
+    read: (config) => config[key] as SettingValue,
+    write: (config, value) => ({ ...config, [key]: value }),
+  };
+}
+
+const scalar = (
+  key: keyof AutoConfig & string,
+  group: string,
+  kind: SettingKind,
+  description: string,
+  limits: { min?: number; max?: number; values?: readonly string[] } = {},
+): SettingSpec => ({ key, group, kind, description, confirmWhen: null, ...limits, ...field(key) });
+
+const AUTO_SWAP: SettingSpec = {
+  key: "autoSwap",
+  group: "auto-swap",
+  kind: "boolean",
+  description:
+    "Authorizes cca to swap the account of the default login by itself, without you present (the same as cca auto enable / disable).",
+  confirmWhen: [true],
+  read: (config) => isUnattendedAllowed(config),
+  write: (config, value) => ({ ...config, enabled: value === true, unattended: value === true }),
+  summary: () =>
+    "Allow cca to swap your Claude Code account by itself, without you present, when an account is close to its limit.",
+};
+
+const SMART_SWAP_SPECS: readonly SettingSpec[] = SMART_SWAP_PARAMETERS.map((parameter) => ({
+  key: parameter.key,
+  group: "smart-swap",
+  kind: "number" as const,
+  description: parameter.description,
+  min: parameter.min,
+  ...(parameter.max === null ? {} : { max: parameter.max }),
+  confirmWhen: null,
+  ...field(parameter.key),
+}));
+
+const nested = (
+  key: string,
+  group: string,
+  kind: SettingKind,
+  description: string,
+  read: SettingSpec["read"],
+  write: SettingSpec["write"],
+  extra: Partial<SettingSpec> = {},
+): SettingSpec => ({ key, group, kind, description, confirmWhen: null, read, write, ...extra });
+
+const notifyKindSpec = (kind: NotifyKind, description: string): SettingSpec =>
+  nested(
+    `notify.kinds.${kind}`,
+    "notifications",
+    "boolean",
+    description,
+    (config) => resolveNotifySettings(config.notify).kinds[kind],
+    (config, value) => ({
+      ...config,
+      notify: {
+        ...(config.notify ?? {}),
+        kinds: { ...(config.notify?.kinds ?? {}), [kind]: value === true },
+      },
+    }),
+  );
+
+/** Every setting an app may read and change. `notify.command` is not here on purpose: it runs a program. */
+export const SETTINGS: readonly SettingSpec[] = [
+  AUTO_SWAP,
+  scalar(
+    "thresholdPercent",
+    "auto-swap",
+    "number",
+    "Leave the active account when its worst window reaches this percent.",
+    {
+      min: 1,
+      max: MAX_PERCENT,
+    },
+  ),
+  scalar(
+    "minMinutesBetweenSwaps",
+    "auto-swap",
+    "number",
+    "Least minutes between two automatic swaps (not for a blocked account).",
+    {
+      min: 0,
+    },
+  ),
+  scalar("preferClass", "auto-swap", "enum", "The account class to prefer when several fit.", {
+    values: ["work", "personal"],
+  }),
+  scalar(
+    "returnMarginPercent",
+    "auto-swap",
+    "number",
+    "How far below the threshold an account must be to be returned to.",
+    {
+      min: 0,
+      max: MAX_PERCENT,
+    },
+  ),
+  scalar(
+    "moveToFirstReturn",
+    "auto-swap",
+    "boolean",
+    "When every account is spent, move to the one that returns first.",
+  ),
+  scalar(
+    "burnExpiring",
+    "auto-swap",
+    "boolean",
+    "Use up the account whose week is about to reset, ignoring the threshold.",
+  ),
+  scalar(
+    "unmeasuredSwapRounds",
+    "auto-swap",
+    "integer",
+    "Runs in a row without measuring the active account before it leaves for a measured one.",
+    {
+      min: 1,
+    },
+  ),
+  ...SMART_SWAP_SPECS,
+  nested(
+    "wake.mode",
+    "wake",
+    "enum",
+    "What to do with sessions a limit stopped, after a swap: nothing, notify, or resume them.",
+    (config) => config.wake.mode,
+    (config, value) => ({ ...config, wake: { ...config.wake, mode: value as AutoConfig["wake"]["mode"] } }),
+    {
+      values: [...WAKE_MODES],
+      confirmWhen: ["resume"],
+      summary: () => "Allow cca to resume, by itself, the Claude Code sessions that a usage limit stopped.",
+    },
+  ),
+  nested(
+    "wake.prompt",
+    "wake",
+    "text",
+    "The message sent to a resumed session.",
+    (config) => config.wake.prompt,
+    (config, value) => ({ ...config, wake: { ...config.wake, prompt: String(value) } }),
+    {
+      confirmWhen: "always",
+      // The whole text: what the owner agrees to is what gets written.
+      summary: (value) => `Change the message cca types into a resumed session to: "${String(value)}"`,
+    },
+  ),
+  nested(
+    "wake.maxSessions",
+    "wake",
+    "integer",
+    "Sessions handled by one wake run.",
+    (config) => config.wake.maxSessions,
+    (config, value) => ({ ...config, wake: { ...config.wake, maxSessions: Number(value) } }),
+    { min: 1, max: MAX_WAKE_SESSIONS },
+  ),
+  nested(
+    "notify.channel",
+    "notifications",
+    "enum",
+    "Which channel notifications prefer: auto, whatsapp, os or none.",
+    (config) => resolveNotifySettings(config.notify).channel,
+    (config, value) => ({
+      ...config,
+      notify: { ...(config.notify ?? {}), channel: value as (typeof NOTIFY_CHANNEL_PREFERENCES)[number] },
+    }),
+    { values: [...NOTIFY_CHANNEL_PREFERENCES] },
+  ),
+  notifyKindSpec(NotifyKind.Swap, "Tell me about a swap that happened."),
+  notifyKindSpec(NotifyKind.Refusal, "Tell me about a swap that did not happen."),
+  notifyKindSpec(NotifyKind.GuardPause, "Tell me when the guard pauses or resumes auto-swap."),
+  notifyKindSpec(NotifyKind.Alarm, "Tell me about an alarm (measuring keeps failing, a monitor stopped)."),
+  nested(
+    "notify.dialogTimeoutSeconds",
+    "notifications",
+    "integer",
+    "How long a desktop dialog waits for an answer, in seconds.",
+    (config) => resolveNotifySettings(config.notify).dialogTimeoutSeconds,
+    (config, value) => ({
+      ...config,
+      notify: { ...(config.notify ?? {}), dialogTimeoutSeconds: Number(value) },
+    }),
+    { min: MIN_DIALOG_TIMEOUT_SECONDS, max: MAX_DIALOG_TIMEOUT_SECONDS },
+  ),
+];
+
+const SPEC_BY_KEY = new Map(SETTINGS.map((spec) => [spec.key, spec]));
+
+function specOf(key: string): SettingSpec {
+  const spec = SPEC_BY_KEY.get(key);
+  if (spec === undefined) {
+    throw new AppError(ErrorCode.UnknownSetting, `Unknown setting "${key}". See cca settings schema --json.`);
+  }
+  return spec;
+}
+
+/** Turns the text of the command line into the value of the setting, or says why it cannot. */
+export function parseSettingValue(spec: SettingSpec, raw: string): SettingValue {
+  const invalid = (reason: string): AppError =>
+    new AppError(ErrorCode.InvalidValue, `${spec.key}: ${reason}`);
+  switch (spec.kind) {
+    case "boolean":
+      if (raw === "true") return true;
+      if (raw === "false") return false;
+      throw invalid("must be true or false");
+    case "number":
+    case "integer": {
+      const value = Number(raw);
+      if (raw.trim() === "" || !Number.isFinite(value)) throw invalid("must be a number");
+      if (spec.kind === "integer" && !Number.isInteger(value)) throw invalid("must be a whole number");
+      if (spec.min !== undefined && value < spec.min) throw invalid(`must be at least ${spec.min}`);
+      if (spec.max !== undefined && value > spec.max) throw invalid(`must be at most ${spec.max}`);
+      return value;
+    }
+    case "enum":
+      if (!(spec.values ?? []).includes(raw))
+        throw invalid(`must be one of ${(spec.values ?? []).join(", ")}`);
+      return raw;
+    case "text":
+      if (raw.length < 1 || raw.length > MAX_TEXT_LENGTH || plainText(raw, MAX_TEXT_LENGTH + 1) !== raw) {
+        throw invalid(`must be 1 to ${MAX_TEXT_LENGTH} printable characters`);
+      }
+      return raw;
+  }
+}
+
+export function needsConfirmation(spec: SettingSpec, value: SettingValue): boolean {
+  if (spec.confirmWhen === null) return false;
+  return spec.confirmWhen === "always" || spec.confirmWhen.includes(value);
+}
+
+export interface SettingEntry {
+  readonly key: string;
+  readonly group: string;
+  readonly kind: SettingKind;
+  readonly value: SettingValue;
+  readonly default: SettingValue;
+  readonly isDefault: boolean;
+  /** `burnExpiring` only, when the environment forces another value for this process. */
+  readonly effective?: boolean;
+}
+
+export interface SettingsPayload {
+  readonly version: typeof OUTPUT_VERSION;
+  readonly settings: readonly SettingEntry[];
+  readonly [key: string]: unknown;
+}
+
+function entryOf(
+  spec: SettingSpec,
+  config: AutoConfig,
+  env: Readonly<Record<string, string | undefined>>,
+): SettingEntry {
+  const value = spec.read(config);
+  const base = spec.read(defaultAutoConfig());
+  const forced = spec.key === "burnExpiring" ? burnExpiringFromEnv(env) : null;
+  return {
+    key: spec.key,
+    group: spec.group,
+    kind: spec.kind,
+    value,
+    default: base,
+    isDefault: value === base,
+    ...(forced !== null && forced !== value ? { effective: forced } : {}),
+  };
+}
+
+/** `cca settings get [key] --json`: the values, with the default of each. Read-only. */
+export async function readSettings(
+  paths: CcaPaths,
+  env: Readonly<Record<string, string | undefined>>,
+  key?: string,
+): Promise<SettingsPayload> {
+  const config = (await new AutoConfigStore(paths.autoConfigFile).load()) ?? defaultAutoConfig();
+  const specs = key === undefined ? SETTINGS : [specOf(key)];
+  return { version: OUTPUT_VERSION, settings: specs.map((spec) => entryOf(spec, config, env)) };
+}
+
+/** `cca settings schema --json`: every key with its type, limits, default and whether it needs the owner's confirmation. */
+export function settingsSchema(): {
+  version: typeof OUTPUT_VERSION;
+  settings: readonly Record<string, unknown>[];
+  [key: string]: unknown;
+} {
+  const defaults = defaultAutoConfig();
+  return {
+    version: OUTPUT_VERSION,
+    settings: SETTINGS.map((spec) => ({
+      key: spec.key,
+      group: spec.group,
+      kind: spec.kind,
+      description: spec.description,
+      default: spec.read(defaults),
+      ...(spec.min === undefined ? {} : { min: spec.min }),
+      ...(spec.max === undefined ? {} : { max: spec.max }),
+      ...(spec.values === undefined ? {} : { values: spec.values }),
+      confirmation:
+        spec.confirmWhen === null
+          ? "none"
+          : spec.confirmWhen === "always"
+            ? "required"
+            : { requiredFor: spec.confirmWhen },
+    })),
+  };
+}
+
+/** What the audit line says about a value: the value itself, except for free text, which is only measured. */
+function auditedValue(spec: SettingSpec, value: SettingValue): string {
+  if (spec.kind !== "text") return `${spec.key}=${String(value)}`;
+  const text = String(value);
+  return `${spec.key} changed (length ${text.length}, sha256 ${createHash("sha256").update(text).digest("hex").slice(0, 12)})`;
+}
+
+/**
+ * What the owner is asked to allow when auto-swap is turned on, written from the configuration that will be saved:
+ * the limit, what happens to an account about to reset, and what happens to sessions a limit stopped (with the text
+ * that would be typed into them, in full).
+ */
+export function autoSwapSummary(config: AutoConfig): string {
+  const parts = [
+    `Allow cca to swap your Claude Code account by itself, without you present, when the active account reaches ${config.thresholdPercent}% of its worst usage window.`,
+  ];
+  if (config.burnExpiring) {
+    parts.push("It will also use up an account whose week is about to reset, ignoring that limit.");
+  }
+  if (config.wake.mode === "notify") {
+    parts.push("After a swap it will tell you about the sessions a limit stopped.");
+  } else if (config.wake.mode === "resume") {
+    parts.push(
+      `After a swap it will resume, by itself, up to ${config.wake.maxSessions} sessions a limit stopped, typing into each: "${config.wake.prompt}"`,
+    );
+  }
+  return parts.join(" ");
+}
+
+export interface SetSettingPayload {
+  readonly version: typeof OUTPUT_VERSION;
+  readonly key: string;
+  readonly value: SettingValue;
+  readonly previous: SettingValue;
+  readonly changed: boolean;
+  readonly [key: string]: unknown;
+}
+
+export interface SetSettingDeps {
+  readonly paths: CcaPaths;
+  readonly clock: ClockPort;
+}
+
+/**
+ * `cca settings set <key> <value>`. The value is checked before anything is written, so a value that is not allowed
+ * leaves `auto.json` exactly as it was. A setting that gives `cca` more power (swap by itself, resume sessions, change
+ * what is typed into them) needs the owner's confirmation in the app, so it is refused without `--events jsonl`.
+ */
+export async function setSetting(
+  deps: SetSettingDeps,
+  app: AppSession,
+  key: string,
+  raw: string,
+): Promise<SetSettingPayload> {
+  const spec = specOf(key);
+  const value = parseSettingValue(spec, raw);
+  const store = new AutoConfigStore(deps.paths.autoConfigFile);
+  const seen = await store.fingerprint();
+  const current = (await store.load()) ?? defaultAutoConfig();
+  const previous = spec.read(current);
+  const grantsAutoSwap = spec.key === "autoSwap" && value === true;
+  /** The configuration after this change, from `config`; refuses a value the schema does not accept. */
+  const apply = (config: AutoConfig): AutoConfig => {
+    let next = spec.write(config, value);
+    if (grantsAutoSwap) {
+      next = {
+        ...next,
+        authorizedBy: "the owner, confirmed in the app",
+        authorizedAt: deps.clock.now().toISOString(),
+      };
+    }
+    const checked = autoConfigSchema.safeParse(next);
+    if (!checked.success) {
+      const issue = checked.error.issues[0];
+      throw new AppError(ErrorCode.InvalidValue, `${key}: ${issue?.message ?? "the value is not allowed"}`);
+    }
+    return checked.data;
+  };
+  const proposed = apply(current); // refuses a bad value before the owner is asked anything
+  let confirmation: ConfirmationRecord | undefined;
+  if (needsConfirmation(spec, value)) {
+    if (!app.appMode) {
+      throw new AppError(
+        ErrorCode.NotConfirmed,
+        `${key} gives cca more power on its own; it needs --events jsonl so you confirm it in the app. In a terminal use cca auto enable.`,
+        { reason: "confirmation-required" },
+      );
+    }
+    const action: ConfirmActionName = grantsAutoSwap
+      ? ConfirmAction.EnableAutoSwap
+      : ConfirmAction.GrantPower;
+    confirmation = await app.confirm({
+      action,
+      summary: grantsAutoSwap ? autoSwapSummary(proposed) : (spec.summary?.(value) ?? `Change ${key}.`),
+    });
+  }
+  if (previous !== value || grantsAutoSwap) {
+    // Written under the lock from what is in the file NOW. After a confirmation, only if the file is still the one
+    // the owner was told about: a change made meanwhile (an `auto disable`, say) is never undone with an old copy.
+    await store.modify(
+      (latest) => apply(latest ?? defaultAutoConfig()),
+      confirmation === undefined ? undefined : seen,
+    );
+    if (app.appMode) {
+      await recordAppAction(deps.paths, deps.clock, {
+        action: "settings-set",
+        reason: auditedValue(spec, value),
+        message: `Setting ${auditedValue(spec, value)}`,
+        ...(confirmation === undefined ? {} : { confirmation }),
+      });
+    }
+  }
+  return { version: OUTPUT_VERSION, key, value, previous, changed: previous !== value };
+}
+
+export { DEFAULT_BURN_EXPIRING, DEFAULT_DIALOG_TIMEOUT_SECONDS, withEnvOverrides };

@@ -2,6 +2,13 @@ import { realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Command, Option } from "commander";
+import { recordAppAction } from "../app/audit.js";
+import { ConfirmAction } from "../app/confirmation.js";
+import { failCommand } from "../app/errors.js";
+import { OUTPUT_VERSION } from "../app/protocol.js";
+import { reportScheduleJson } from "../app/schedule-output.js";
+import { EVENTS_FORMAT, isStructured, runAppCommand } from "../app/session.js";
+import { autoSwapSummary } from "../app/settings.js";
 import {
   type AutoConfig,
   AutoConfigStore,
@@ -63,6 +70,7 @@ import {
   simulateUnattended,
   simulationJson,
 } from "../auto/simulate.js";
+import { SMART_SWAP_PARAMETERS, type SmartSwapParameter } from "../auto/smart-swap-parameters.js";
 import { SWAP_LOCK_WAIT_MS } from "../auto/swap-delivery.js";
 import { UnattendedAction } from "../auto/unattended-decision.js";
 import {
@@ -73,6 +81,7 @@ import {
   type Sleep,
   type UnattendedResult,
 } from "../auto/unattended-run.js";
+import { ErrorCode } from "../core/error-codes.js";
 import { Origin, originOfRun } from "../core/origin.js";
 import { resolvePaths, searchPathOf } from "../core/paths.js";
 import { inspectHint, Platform, platformOf, ScheduledJob } from "../core/platform.js";
@@ -140,263 +149,6 @@ export interface AutoCliDeps extends SwapCliDeps {
   readonly resolveExecutable?: (name: string) => Promise<string | null>;
   readonly fileExists?: (file: string) => Promise<boolean>;
 }
-
-/** Numeric smart-swap parameter (see docs/SMART-SWAP.md) that `enable` accepts. */
-interface SmartSwapParameter {
-  readonly flag: string;
-  readonly description: string;
-  readonly key:
-    | "nearResetFiveHourMinutes"
-    | "nearResetWeekHours"
-    | "nearResetCeilingPercent"
-    | "minCandidateSlackPercent"
-    | "projectionHorizonMinutes"
-    | "projectionLookbackMinutes"
-    | "harvestWeekHours"
-    | "harvestMinSlackPercent"
-    | "ceilingPercent"
-    | "safetyMarginPercent"
-    | "projectionShortMinutes"
-    | "projectionMinSpanMinutes"
-    | "projectionSafetyFactor"
-    | "checkMinSeconds"
-    | "checkMaxSeconds"
-    | "minMeasureSeconds"
-    | "measureLatencySeconds"
-    | "weekPerFiveHourPoint"
-    | "fiveHourRenewalMinutes"
-    | "minDestinationGainPercent"
-    | "emergencySlackPercent"
-    | "inactiveMeasureSeconds"
-    | "swapPersistMinutes"
-    | "swapRetryInitialMs"
-    | "swapRetryMaxMs"
-    | "urgentRecentWriteMs"
-    | "runLockWaitSeconds"
-    | "swapSlowNotifySeconds"
-    | "unknownLoadPercentPerMinute";
-  readonly min: number;
-  /** null = no ceiling (minutes and hours). */
-  readonly max: number | null;
-}
-
-const SMART_SWAP_PARAMETERS: readonly SmartSwapParameter[] = [
-  {
-    flag: "--near-reset-5h-min <minutes>",
-    description:
-      "a 5 h window reset within this many minutes counts as near: stay on the active account up to the ceiling",
-    key: "nearResetFiveHourMinutes",
-    min: 0,
-    max: null,
-  },
-  {
-    flag: "--near-reset-week-h <hours>",
-    description:
-      "a weekly reset within this many hours counts as near: stay on the active account up to the ceiling",
-    key: "nearResetWeekHours",
-    min: 0,
-    max: null,
-  },
-  {
-    flag: "--near-reset-ceiling <percent>",
-    description: "with a reset near, how far (in %) to stay on the active account",
-    key: "nearResetCeilingPercent",
-    min: 1,
-    max: MAX_PERCENT,
-  },
-  {
-    flag: "--min-candidate-slack <percent>",
-    description: "minimum headroom (in %) for an account to be a destination",
-    key: "minCandidateSlackPercent",
-    min: 0,
-    max: MAX_PERCENT,
-  },
-  {
-    flag: "--projection-horizon-min <minutes>",
-    description: "horizon (min) of the active account's usage projection",
-    key: "projectionHorizonMinutes",
-    min: 0,
-    max: null,
-  },
-  {
-    flag: "--projection-lookback-min <minutes>",
-    description: "how much of the history (min) goes into the usage pace",
-    key: "projectionLookbackMinutes",
-    min: 0,
-    max: null,
-  },
-  {
-    flag: "--harvest-week-h <hours>",
-    description:
-      "another account's week resetting within this many hours makes it worth harvesting its leftover first",
-    key: "harvestWeekHours",
-    min: 0,
-    max: null,
-  },
-  {
-    flag: "--harvest-min-slack <percent>",
-    description: "minimum leftover (in %) of the week about to reset for the harvest to be worth it",
-    key: "harvestMinSlackPercent",
-    min: 0,
-    max: MAX_PERCENT,
-  },
-  {
-    flag: "--ceiling <percent>",
-    description:
-      "any window of the active account at or above this (in %) is an immediate exit, whatever the threshold",
-    key: "ceilingPercent",
-    min: 1,
-    max: MAX_PERCENT,
-  },
-  {
-    flag: "--safety-margin <percent>",
-    description: "the projection leaves when it reaches 100 minus this margin (in %) inside the horizon",
-    key: "safetyMarginPercent",
-    min: 0,
-    max: MAX_PERCENT,
-  },
-  {
-    flag: "--projection-short-min <minutes>",
-    description: "recent window (min) whose usage slope counts as the short-term rate",
-    key: "projectionShortMinutes",
-    min: 0,
-    max: null,
-  },
-  {
-    flag: "--projection-min-span-min <minutes>",
-    description: "shortest span (min) a usage rate is measured over; closer points are not trusted",
-    key: "projectionMinSpanMinutes",
-    min: 0,
-    max: null,
-  },
-  {
-    flag: "--projection-safety-factor <factor>",
-    description:
-      "multiplier on the measured usage rate, for agents that start between measurements (1 = none)",
-    key: "projectionSafetyFactor",
-    min: 1,
-    max: null,
-  },
-  {
-    flag: "--check-min-seconds <seconds>",
-    description: "shortest wait between checks while usage is high or near an exit",
-    key: "checkMinSeconds",
-    min: 5,
-    max: null,
-  },
-  {
-    flag: "--check-max-seconds <seconds>",
-    description: "longest wait between checks while the account is idle",
-    key: "checkMaxSeconds",
-    min: 5,
-    max: null,
-  },
-  {
-    flag: "--measure-latency-seconds <seconds>",
-    description:
-      "how long one measurement of the active account takes, at most: the floor of the check interval and the lead of the projection",
-    key: "measureLatencySeconds",
-    min: 0,
-    max: null,
-  },
-  {
-    flag: "--inactive-measure-seconds <seconds>",
-    description:
-      "accounts other than the active one are measured for real only when their numbers are older than this (s); the rest of the time the cache answers",
-    key: "inactiveMeasureSeconds",
-    min: 0,
-    max: null,
-  },
-  {
-    flag: "--min-destination-gain <points>",
-    description:
-      "a destination above the threshold must be at least this many points lighter than the active account (stops ping-pong)",
-    key: "minDestinationGainPercent",
-    min: 0,
-    max: MAX_PERCENT,
-  },
-  {
-    flag: "--emergency-slack <percent>",
-    description:
-      "headroom (in %) a destination needs when the active account is blocked, at 99% or about to overflow",
-    key: "emergencySlackPercent",
-    min: 0,
-    max: MAX_PERCENT,
-  },
-  {
-    flag: "--week-per-five-hour-point <points>",
-    description:
-      "effective slack: week points that one 5 h point costs (learned per account from the history when it is long enough)",
-    key: "weekPerFiveHourPoint",
-    min: 0.001,
-    max: null,
-  },
-  {
-    flag: "--five-hour-renewal-min <minutes>",
-    description: "effective slack: a 5 h window resetting within this many minutes counts as renewed",
-    key: "fiveHourRenewalMinutes",
-    min: 0,
-    max: null,
-  },
-  {
-    flag: "--min-measure-seconds <seconds>",
-    description: "minimum time between two real measurements (a due check closer than this reuses the cache)",
-    key: "minMeasureSeconds",
-    min: 0,
-    max: null,
-  },
-  {
-    flag: "--unknown-load-pp-min <points>",
-    description:
-      "pace (points per minute of the candidate's 5 h window) assumed for a destination when no load is known and sessions are open (0 = no floor)",
-    key: "unknownLoadPercentPerMinute",
-    min: 0,
-    max: null,
-  },
-  {
-    flag: "--swap-persist-min <minutes>",
-    description:
-      "an urgent swap keeps retrying for this long (min) before it is left to the next run (0 = few attempts only)",
-    key: "swapPersistMinutes",
-    min: 0,
-    max: null,
-  },
-  {
-    flag: "--swap-retry-initial-ms <ms>",
-    description: "first wait (ms) between attempts of a persistent swap; it grows by half each time",
-    key: "swapRetryInitialMs",
-    min: 100,
-    max: null,
-  },
-  {
-    flag: "--swap-retry-max-ms <ms>",
-    description: "longest wait (ms) between attempts of a persistent swap",
-    key: "swapRetryMaxMs",
-    min: 100,
-    max: null,
-  },
-  {
-    flag: "--urgent-recent-write-ms <ms>",
-    description: "recent-write window (ms) of an urgent swap (the strict 10 s window stays for the others)",
-    key: "urgentRecentWriteMs",
-    min: 0,
-    max: null,
-  },
-  {
-    flag: "--run-lock-wait-seconds <seconds>",
-    description: "how long (s) a run that lost the single-flight lock waits for the run that holds it",
-    key: "runLockWaitSeconds",
-    min: 0,
-    max: null,
-  },
-  {
-    flag: "--swap-slow-notify-seconds <seconds>",
-    description: "an urgent swap that needed at least this many seconds is mentioned in the notification",
-    key: "swapSlowNotifySeconds",
-    min: 0,
-    max: null,
-  },
-];
 
 /** The scheduled run holds this lock while it measures: one measurement at a time, however many ticks overlap. */
 const MEASURE_LOCK_FILE = "auto-measure.lock";
@@ -846,83 +598,133 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
     )
     .option("--wake-prompt <text>", "message sent to a resumed session (wake mode resume)")
     .option("--wake-max-sessions <n>", "sessions handled by one wake run");
+  enable
+    .option("--json", "print one JSON object; a failure is an error envelope")
+    .addOption(
+      new Option(
+        "--events <format>",
+        "app mode: the owner confirms in the app (see docs/APP-PROTOCOL.md)",
+      ).choices([EVENTS_FORMAT]),
+    )
+    .option("--confirm-timeout <seconds>", "app mode: how long to wait for the confirmation (default 120)");
   enable.action(
     async (
-      options: { threshold?: string; authorizedBy?: string; burnExpiring?: boolean } & Record<
-        string,
-        unknown
-      >,
+      options: {
+        threshold?: string;
+        authorizedBy?: string;
+        burnExpiring?: boolean;
+        json?: boolean;
+        events?: string;
+        confirmTimeout?: string;
+      } & Record<string, unknown>,
     ) => {
       const store = configStore();
-      let current: AutoConfig;
+      const invalid = (message: string): UserFacingError =>
+        new UserFacingError(message, ErrorCode.InvalidValue);
+      const loadCurrent = async (): Promise<AutoConfig> => {
+        try {
+          return (await store.load()) ?? defaultAutoConfig();
+        } catch (error) {
+          if (error instanceof UserFacingError) throw error;
+          throw new UserFacingError("could not read auto.json", ErrorCode.ConfigInvalid);
+        }
+      };
+      /** The configuration `enable` writes, from `current`; refuses invalid options. Pure: nothing is read or written. */
+      const build = (current: AutoConfig): AutoConfig => {
+        let thresholdPercent = current.thresholdPercent;
+        if (options.threshold !== undefined) {
+          thresholdPercent = Number(options.threshold);
+          if (!Number.isFinite(thresholdPercent) || thresholdPercent <= 0 || thresholdPercent > MAX_PERCENT) {
+            throw invalid("the threshold must be a percentage between 1 and 100");
+          }
+        }
+        const smart: Partial<Record<SmartSwapParameter["key"], number>> = {};
+        for (const { parameter, option } of smartSwapOptions) {
+          const given = options[option.attributeName()];
+          if (typeof given !== "string") continue;
+          const value = Number(given);
+          const flagName = parameter.flag.split(" ")[0] ?? parameter.flag;
+          const aboveMax = parameter.max !== null && value > parameter.max;
+          if (given.trim() === "" || !Number.isFinite(value) || value < parameter.min || aboveMax) {
+            throw invalid(
+              parameter.max === null
+                ? `${flagName} must be a number greater than or equal to ${parameter.min}`
+                : `${flagName} must be a number between ${parameter.min} and ${parameter.max}`,
+            );
+          }
+          smart[parameter.key] = value;
+        }
+        const wake = { ...current.wake };
+        if (typeof options.wakeMode === "string") wake.mode = options.wakeMode as WakeMode;
+        if (typeof options.wakePrompt === "string") wake.prompt = options.wakePrompt;
+        if (typeof options.wakeMaxSessions === "string") wake.maxSessions = Number(options.wakeMaxSessions);
+        const wakeCheck = wakeConfigSchema.safeParse(wake);
+        if (!wakeCheck.success) {
+          throw invalid(
+            "the wake options are invalid: --wake-prompt needs 1 to 500 characters and --wake-max-sessions a whole number from 1 to 50",
+          );
+        }
+        const merged = { ...current, ...smart };
+        if (merged.checkMinSeconds > merged.checkMaxSeconds) {
+          throw invalid("--check-min-seconds must not be greater than --check-max-seconds");
+        }
+        if (merged.swapRetryInitialMs > merged.swapRetryMaxMs) {
+          throw invalid("--swap-retry-initial-ms must not be greater than --swap-retry-max-ms");
+        }
+        return {
+          ...current,
+          ...smart,
+          wake: wakeCheck.data,
+          enabled: true,
+          unattended: true,
+          authorizedBy: options.authorizedBy ?? current.authorizedBy ?? "the user, via cca auto enable",
+          authorizedAt: clock.now().toISOString(),
+          thresholdPercent,
+          burnExpiring: options.burnExpiring ?? current.burnExpiring,
+        };
+      };
+      const prepare = async (): Promise<AutoConfig> => build(await loadCurrent());
+      if (isStructured(options)) {
+        await runAppCommand(
+          runtime.app,
+          options,
+          async (app) => {
+            const seen = await store.fingerprint();
+            const proposed = await prepare();
+            const confirmation = app.appMode
+              ? await app.confirm({
+                  action: ConfirmAction.EnableAutoSwap,
+                  summary: autoSwapSummary(proposed),
+                })
+              : undefined;
+            // Written under the lock from what is in the file now; after the owner's answer, only if the file is
+            // still the one they were told about (an `auto disable` made meanwhile is not undone).
+            const next = await store.modify(
+              (latest) => build(latest ?? defaultAutoConfig()),
+              app.appMode ? seen : undefined,
+            );
+            if (app.appMode) {
+              await recordAppAction(runtime.context().paths, clock, {
+                action: "auto-enable",
+                reason: `auto-swap on, wake ${next.wake.mode}`,
+                message: `Auto-swap turned on from the app (threshold ${next.thresholdPercent}%, wake ${next.wake.mode})`,
+                ...(confirmation === undefined ? {} : { confirmation }),
+              });
+            }
+            return { version: OUTPUT_VERSION, enabled: true, thresholdPercent: next.thresholdPercent };
+          },
+          () => [],
+        );
+        return;
+      }
+      let next: AutoConfig;
       try {
-        current = (await store.load()) ?? defaultAutoConfig();
+        next = await prepare();
       } catch (error) {
         io.err(error instanceof UserFacingError ? error.message : "could not read auto.json");
         setExitCode(2);
         return;
       }
-      let thresholdPercent = current.thresholdPercent;
-      if (options.threshold !== undefined) {
-        thresholdPercent = Number(options.threshold);
-        if (!Number.isFinite(thresholdPercent) || thresholdPercent <= 0 || thresholdPercent > MAX_PERCENT) {
-          io.err("the threshold must be a percentage between 1 and 100");
-          setExitCode(2);
-          return;
-        }
-      }
-      const smart: Partial<Record<SmartSwapParameter["key"], number>> = {};
-      for (const { parameter, option } of smartSwapOptions) {
-        const given = options[option.attributeName()];
-        if (typeof given !== "string") continue;
-        const value = Number(given);
-        const flagName = parameter.flag.split(" ")[0] ?? parameter.flag;
-        const aboveMax = parameter.max !== null && value > parameter.max;
-        if (given.trim() === "" || !Number.isFinite(value) || value < parameter.min || aboveMax) {
-          io.err(
-            parameter.max === null
-              ? `${flagName} must be a number greater than or equal to ${parameter.min}`
-              : `${flagName} must be a number between ${parameter.min} and ${parameter.max}`,
-          );
-          setExitCode(2);
-          return;
-        }
-        smart[parameter.key] = value;
-      }
-      const wake = { ...current.wake };
-      if (typeof options.wakeMode === "string") wake.mode = options.wakeMode as WakeMode;
-      if (typeof options.wakePrompt === "string") wake.prompt = options.wakePrompt;
-      if (typeof options.wakeMaxSessions === "string") wake.maxSessions = Number(options.wakeMaxSessions);
-      const wakeCheck = wakeConfigSchema.safeParse(wake);
-      if (!wakeCheck.success) {
-        io.err(
-          "the wake options are invalid: --wake-prompt needs 1 to 500 characters and --wake-max-sessions a whole number from 1 to 50",
-        );
-        setExitCode(2);
-        return;
-      }
-      const merged = { ...current, ...smart };
-      if (merged.checkMinSeconds > merged.checkMaxSeconds) {
-        io.err("--check-min-seconds must not be greater than --check-max-seconds");
-        setExitCode(2);
-        return;
-      }
-      if (merged.swapRetryInitialMs > merged.swapRetryMaxMs) {
-        io.err("--swap-retry-initial-ms must not be greater than --swap-retry-max-ms");
-        setExitCode(2);
-        return;
-      }
-      const next: AutoConfig = {
-        ...current,
-        ...smart,
-        wake: wakeCheck.data,
-        enabled: true,
-        unattended: true,
-        authorizedBy: options.authorizedBy ?? current.authorizedBy ?? "the user, via cca auto enable",
-        authorizedAt: clock.now().toISOString(),
-        thresholdPercent,
-        burnExpiring: options.burnExpiring ?? current.burnExpiring,
-      };
       await store.save(next);
       io.out("Auto-swap turned ON. To turn it off: cca auto disable.");
       io.out(describeConfig(next, env()));
@@ -933,15 +735,37 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
   auto
     .command("disable")
     .description("Turns auto-swap off (the parameters stay in auto.json).")
-    .action(async () => {
+    .option("--json", "print one JSON object; a failure is an error envelope")
+    .addOption(
+      new Option(
+        "--events <format>",
+        "app mode: events on stdout (turning off needs no confirmation)",
+      ).choices([EVENTS_FORMAT]),
+    )
+    .action(async (options: { json?: boolean; events?: string }) => {
       const store = configStore();
+      if (isStructured(options)) {
+        await runAppCommand(
+          runtime.app,
+          options,
+          async () => {
+            const current = await store.load();
+            const changed = current !== null && (current.enabled || current.unattended);
+            if (current !== null && changed)
+              await store.save({ ...current, enabled: false, unattended: false });
+            return { version: OUTPUT_VERSION, enabled: false, changed };
+          },
+          () => [],
+        );
+        return;
+      }
       try {
         const current = await store.load();
         if (current === null) {
           io.out("Auto-swap was already off (there is no auto.json).");
           return;
         }
-        await store.save({ ...current, enabled: false, unattended: false });
+        await store.modify((latest) => ({ ...(latest ?? current), enabled: false, unattended: false }));
         io.out("Auto-swap turned OFF. The schedule, if there is one, keeps running but swaps nothing.");
         io.out("To remove the schedule: cca auto uninstall-schedule");
       } catch (error) {
@@ -1100,11 +924,21 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       "scheduler tick between runs; the shortest possible check interval",
       String(DEFAULT_INTERVAL_SECONDS),
     )
-    .action(async (options: { every: string }) => {
+    .option("--json", "stable JSON output; a failure is an error envelope")
+    .action(async (options: { every: string; json?: boolean }) => {
+      const json = options.json === true;
       const seconds = Number(options.every);
       if (!Number.isInteger(seconds) || seconds < MIN_INTERVAL_SECONDS) {
-        io.err(`the interval must be a whole number of seconds, at least ${MIN_INTERVAL_SECONDS}`);
-        setExitCode(2);
+        failCommand(
+          { io, setExitCode },
+          json,
+          new UserFacingError(
+            `the interval must be a whole number of seconds, at least ${MIN_INTERVAL_SECONDS}`,
+            ErrorCode.InvalidValue,
+          ),
+          "invalid interval",
+          2,
+        );
         return;
       }
       try {
@@ -1115,29 +949,37 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
           optionalPrograms: config?.notify?.command === undefined ? [WA_PROGRAM] : [],
           claudeProgram: deps.claudeCommand ?? "claude",
         });
-        for (const message of result.messages) (result.ok ? io.out : io.err)(message);
-        if (!isUnattendedAllowed(config)) {
-          io.out(
-            "Warning: auto-swap is not turned on yet; the schedule swaps nothing until you run: cca auto enable",
-          );
+        const warning = isUnattendedAllowed(config)
+          ? []
+          : [
+              "Warning: auto-swap is not turned on yet; the schedule swaps nothing until you run: cca auto enable",
+            ];
+        if (json) {
+          reportScheduleJson({ io, setExitCode }, result.ok, [...result.messages, ...warning]);
+          return;
         }
+        for (const message of result.messages) (result.ok ? io.out : io.err)(message);
+        for (const message of warning) io.out(message);
         setExitCode(result.ok ? 0 : 1);
       } catch (error) {
-        io.err(error instanceof UserFacingError ? error.message : "could not schedule");
-        setExitCode(1);
+        failCommand({ io, setExitCode }, json, error, "could not schedule", 1);
       }
     });
 
   auto
     .command("uninstall-schedule")
     .description("Stops and removes the auto-swap schedule (launchd agent or systemd timer).")
-    .action(async () => {
+    .option("--json", "stable JSON output; a failure is an error envelope")
+    .action(async (options: { json?: boolean }) => {
       try {
         const result = await uninstallSchedule(scheduleContext());
+        if (options.json === true) {
+          reportScheduleJson({ io, setExitCode }, true, result.messages);
+          return;
+        }
         for (const message of result.messages) io.out(message);
       } catch (error) {
-        io.err(error instanceof UserFacingError ? error.message : "could not unschedule");
-        setExitCode(1);
+        failCommand({ io, setExitCode }, options.json === true, error, "could not unschedule", 1);
       }
     });
 }
