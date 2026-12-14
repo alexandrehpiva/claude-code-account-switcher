@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- `cca usage tokens [--from <day>] [--to <day>] [--timezone <zone>] [--no-scan] [--json]`: tokens per day, model, speed, region and account, counted from the local Claude Code session records (input, output, cache write in 5 minute and 1 hour classes, cache read, web searches). It reads only metadata and counters, streams large files, keeps an incremental cache (`usage-tokens.json`) so repeat runs read only what was appended and the totals of deleted history remain, and counts each response once across files. The account of each response is `recorded` (measured: the session wrote the account hash, or the file is in the account's folder), `timeline` (estimated from the swap journal) or `unknown`, with the share of each in the `--json` output.
+
 ## [0.5.0] - 2026-12-14
 
 This release makes `cca` usable by someone else on their own computer, without the WhatsApp assistant: it installs with one command on macOS and WSL2, tells you about swaps with desktop notifications, checks for its own updates and ships a skill that teaches an agent to operate and fix it.

@@ -155,6 +155,7 @@ Commands that touch your real login (`--live`) need an interactive terminal, you
 | `cca wake list \| run [--force] [--dry-run] \| clear`                                   | Sessions a limit stopped: what is on record, wake them after a swap (see [Waking stopped sessions](#waking-stopped-sessions)). |
 | `cca guard check \| status \| resume \| heal \| install-schedule \| uninstall-schedule` | Version watcher.                                                                                                               |
 | `cca notify status \| test \| ask`                                                      | Which channel notifications take, a test message, a dialog with buttons (see [Notifications](#notifications)).                 |
+| `cca usage tokens [--from <day>] [--to <day>] [--timezone <zone>] [--no-scan] [--json]` | Tokens per day, model and account from the local Claude Code records (see [Token usage](#token-usage)).                        |
 | `cca update check \| apply \| config`                                                   | Looks for a newer release and updates a clean checkout when you ask.                                                           |
 | `cca router install \| status \| start \| stop \| uninstall \| serve`                   | Optional local router for Claude Code (see [Local router](#local-router)).                                                     |
 
@@ -169,6 +170,18 @@ Nothing was swapped. To execute, run again with --apply (and --live, with you pr
 ```
 
 Every decision is also appended to `~/.claude-accounts/events.jsonl` (one JSON line per event, no secrets). The file rotates at 5 MB (three rotated files are kept) and repeated identical `keep` decisions are written at most every 30 minutes; see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#retention).
+
+## Token usage
+
+`cca usage tokens` adds up the tokens Claude Code recorded on this computer, per day, model and account, from the session files (`~/.claude/projects` and the folder of each registered account). It reads only metadata and counters (model, time, token counts, request id, account hash), never the text of a conversation, and keeps an incremental cache in `~/.claude-accounts/usage-tokens.json`: the first run reads everything, the next ones read only what was appended, and the totals of days Claude Code already deleted stay. Each response is counted once even when a resumed session copied it into another file.
+
+```
+cca usage tokens --from 2026-12-01 --to 2026-12-07 --json
+```
+
+Which account a response belongs to is never guessed: `recorded` is measured (the session wrote the account hash, or the file is in that account's own folder), `timeline` is estimated from the swap journal (who held the default login at that moment), and `unknown` is the rest (before the first journal entry, or an account that is not registered). The report gives the share of each, by tokens. Limits: only this computer; a response in progress during a swap, or a `/login` that `cca` did not see, can land on the wrong account in the estimated part.
+
+The `--json` document has `version`, `generatedAt`, `from`, `to`, `timeZone`, `coveredSince`, `attribution` (`recorded`, `timeline`, `unknown`, each with `responses`, `tokens` and `percent`), `scan` and `buckets`. A bucket is one day, account (`null` = none), model, speed (`fast`), region (`inferenceGeo`) and attribution, with `responses`, `inputTokens`, `outputTokens`, `cacheWrite5mTokens`, `cacheWrite1hTokens`, `cacheReadTokens` and `webSearchRequests`. Days are counted in `--timezone` (default: this computer's).
 
 ## Auto-swap
 
