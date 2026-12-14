@@ -66,6 +66,8 @@ export interface CcaPaths {
   readonly routerLaunchAgentFile: string;
   /** How settings.json was before `cca router install` (so the uninstall can restore it). */
   readonly routerInstallStateFile: string;
+  /** Incremental cache of `cca usage tokens`: counters per slot, model and account, never conversation content. */
+  readonly usageCacheFile: string;
   readonly journalDir: string;
   readonly backupDir: string;
   readonly labKeychainDir: string;
@@ -107,6 +109,7 @@ export function resolvePaths(env: CcaEnv = process.env as CcaEnv): CcaPaths {
     routerLaunchdLogFile: join(home, "router.launchd.log"),
     routerLaunchAgentFile: join(userHome, "Library", "LaunchAgents", "com.claude-accounts.router.plist"),
     routerInstallStateFile: join(home, "router-install-state.json"),
+    usageCacheFile: join(home, "usage-tokens.json"),
     journalDir: join(home, "journal"),
     backupDir: join(home, "backups"),
     labKeychainDir: env.CCA_LAB_KEYCHAIN_DIR ?? join(home, "lab-keychain"),

@@ -16,6 +16,11 @@ export const Origin = {
   Client: "client",
   /** An agent asked through the cca MCP server (`cca mcp`). */
   Agent: "agent",
+  /**
+   * A graphical app drove `cca` in the app mode (`--events jsonl`) and the owner confirmed in the app's window.
+   * Never set by a hook, a scheduled run or the MCP server (docs/APP-PROTOCOL.md, "Confirmation").
+   */
+  App: "app",
   /** A switch detected in the slot that cca did not perform (for example a `/login` or the VS Code extension). */
   External: "external",
 } as const;
@@ -28,6 +33,7 @@ export const ORIGIN_VALUES = [
   Origin.ManualSwap,
   Origin.Client,
   Origin.Agent,
+  Origin.App,
   Origin.External,
 ] as const;
 

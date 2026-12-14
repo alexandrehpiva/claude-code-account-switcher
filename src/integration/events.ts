@@ -25,6 +25,8 @@ export const EventType = {
   AutoGap: "auto.gap",
   /** An auto-swap setting was changed through the MCP server (`reason` = `<setting>=<value>`, `message` says who asked). */
   ConfigChange: "config.change",
+  /** A change the owner confirmed in a graphical app (app mode): an account added, renamed or removed, a setting changed. */
+  AppAction: "app.action",
 } as const;
 export type EventType = (typeof EventType)[keyof typeof EventType];
 

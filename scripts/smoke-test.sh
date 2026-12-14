@@ -286,6 +286,12 @@ cca release work-b --holder agent >"$OUT/release.txt"
 # Vault accounts have no config folder of their own: `env` explains how to use them instead of printing lines.
 cca env work-b >"$OUT/env.txt" 2>&1 || true
 check "env explains that a vault account is used through a swap" grep -q 'cca swap work-b' "$OUT/env.txt"
+cca capabilities --json >"$OUT/capabilities.json"
+check "capabilities --json lists the app protocol features" node -e 'const c = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); if (c.version !== 1 || c.protocol !== 1 || !c.features.includes("app-confirm")) process.exit(1)' "$OUT/capabilities.json"
+cca settings get thresholdPercent --json >"$OUT/settings-get.json"
+check "settings get --json is valid JSON with the default" node -e 'const s = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); if (s.settings[0].key !== "thresholdPercent") process.exit(1)' "$OUT/settings-get.json"
+cca settings get nope --json >"$OUT/settings-error.json" 2>/dev/null || true
+check "a failure with --json is the error envelope on stdout" node -e 'const e = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); if (e.error.code !== "unknown-setting") process.exit(1)' "$OUT/settings-error.json"
 cca discover --default-slot --json >"$OUT/discover.json"
 check "discover --json is valid JSON" node -e 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))' "$OUT/discover.json"
 cca swap work-b --dry-run >"$OUT/swap-dry-run.txt"

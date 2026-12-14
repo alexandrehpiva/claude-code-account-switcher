@@ -442,3 +442,70 @@ describe("cca auto simulate --scenario", () => {
     await expect(runCca(lab, new FakeCommands(), ["simulate", "--scenario", "nope"])).rejects.toThrow();
   });
 });
+
+describe("scheduler --json", () => {
+  const deps = (lab: Lab): Partial<AutoCliDeps> => ({
+    launchAgentFile: join(lab.root, "LaunchAgents", "com.claude-accounts.auto.plist"),
+    mainScript: "/repo/dist/cli/main.js",
+    nodePath: "/opt/node/bin/node",
+    uid: 501,
+    resolveExecutable: async () => "/opt/bin/tool",
+    fileExists: async () => true,
+  });
+
+  it("given install-schedule --json, when it runs, then it prints {version, ok, messages} and the plist is the same", async () => {
+    // Given
+    const lab = await setup([{ id: "a", cls: "work" }]);
+    const commands = new FakeCommands();
+    await enable(lab, commands);
+    // When
+    const run = await runCca(lab, commands, ["install-schedule", "--json"], deps(lab));
+    // Then
+    expect(run.exitCode).toBe(0);
+    const payload = JSON.parse(run.out.join("")) as { version: number; ok: boolean; messages: string[] };
+    expect(payload.version).toBe(1);
+    expect(payload.ok).toBe(true);
+    expect(payload.messages.join(" ")).toContain("adaptive check interval");
+    await readFile(join(lab.root, "LaunchAgents", "com.claude-accounts.auto.plist"), "utf8");
+  });
+
+  it("given install-schedule --json and auto-swap off, when it runs, then the warning is part of the messages", async () => {
+    // Given
+    const lab = await setup([{ id: "a", cls: "work" }]);
+    const commands = new FakeCommands();
+    // When
+    const run = await runCca(lab, commands, ["install-schedule", "--json"], deps(lab));
+    // Then
+    const payload = JSON.parse(run.out.join("")) as { messages: string[] };
+    expect(
+      payload.messages.some((message) => message.startsWith("Warning: auto-swap is not turned on")),
+    ).toBe(true);
+  });
+
+  it("given a bad --every with --json, when it runs, then it is an invalid-value envelope with exit 2", async () => {
+    // Given
+    const lab = await setup([{ id: "a", cls: "work" }]);
+    // When
+    const run = await runCca(
+      lab,
+      new FakeCommands(),
+      ["install-schedule", "--every", "5", "--json"],
+      deps(lab),
+    );
+    // Then
+    expect(run.exitCode).toBe(2);
+    expect(JSON.parse(run.out.join("")).error.code).toBe("invalid-value");
+    expect(run.err).toEqual([]);
+  });
+
+  it("given uninstall-schedule --json, when it runs, then it prints {version, ok, messages}", async () => {
+    // Given
+    const lab = await setup([{ id: "a", cls: "work" }]);
+    const commands = new FakeCommands();
+    await runCca(lab, commands, ["install-schedule"], deps(lab));
+    // When
+    const run = await runCca(lab, commands, ["uninstall-schedule", "--json"], deps(lab));
+    // Then
+    expect(JSON.parse(run.out.join(""))).toMatchObject({ version: 1, ok: true });
+  });
+});

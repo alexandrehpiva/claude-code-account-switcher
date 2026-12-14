@@ -78,6 +78,10 @@ It does not:
 
 **The argv exception.** When the default login item is larger than the `security -i` line limit (about 4 KB), `cca` writes it with `security add-generic-password ... -X <hex>` as arguments, which is exactly what Claude Code does for the same item. For a few milliseconds the value is visible to other processes of the same user in `ps`. Items that belong to `cca` always go through stdin. Credentials too large for even that path (the `-overflow-a/b` format of Claude Code) are refused rather than guessed.
 
+## The app mode
+
+A graphical app can run `cca` with `--events jsonl` and confirm an action with a button in its window instead of the typed word. The terminal lock is not changed. The app mode exists only on a closed list of commands, is never a default, and is never used by hooks, schedulers, the router, the guard or `cca mcp` (tests check each of these). Each confirmation is bound to a single-use nonce with a short life, the state is checked again after it, and every action is recorded with origin `app` and no secret. A same-user program that speaks the protocol can confirm: the owner accepted that for the app. The analysis, with replay, race, agent and same-user cases, is in [adr/0001-app-mode-confirmation.md](adr/0001-app-mode-confirmation.md).
+
 ## The local router
 
 `cca router` is the only part of `cca` that listens on a socket. It is optional (off until `cca router install`), and it sits on the path of Claude Code's requests, which carry the OAuth credential. That makes it worth its own threat model.

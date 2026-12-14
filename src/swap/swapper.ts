@@ -140,6 +140,9 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "unknown error";
 }
 
+/** How long a change to the vault waits for a swap in progress to finish. */
+const EXCLUSIVE_WAIT_MS = 5000;
+
 /** Hot swap of the default slot: credential + `oauthAccount` together, with journal, restore and undo. */
 export class HotSwapper {
   readonly vault: Vault;
@@ -166,6 +169,7 @@ export class HotSwapper {
       keychainAccount: config.keychainAccount,
       clock: config.clock,
       stateStore: this.stateStore,
+      withLock: (work) => this.withExclusiveLock(work),
       ...(config.slotService === undefined ? {} : { slotService: config.slotService }),
       ...(config.slotClaudeJson === undefined ? {} : { slotClaudeJson: config.slotClaudeJson }),
     });
@@ -173,6 +177,16 @@ export class HotSwapper {
 
   loadState(): Promise<SwapState> {
     return this.stateStore.load();
+  }
+
+  /** Runs `work` holding the same exclusive lock a swap takes (waits a few seconds for a swap in progress). */
+  private async withExclusiveLock<T>(work: () => Promise<T>): Promise<T> {
+    const handle = await this.lock.acquire({ waitMs: EXCLUSIVE_WAIT_MS });
+    try {
+      return await work();
+    } finally {
+      await handle.release();
+    }
   }
 
   listJournal(): Promise<JournalRecord[]> {
@@ -235,6 +249,7 @@ export class HotSwapper {
       if (entry === undefined || !(await this.vault.has(to))) {
         throw new SwapRefusedError(
           `account ${to} is not in the vault; run "cca vault import ${to} --from <folder|slot>"`,
+          SwapRefusalCode.NoLogin,
         );
       }
       const from = state.activeAccountId;
@@ -267,7 +282,14 @@ export class HotSwapper {
       };
     } catch (error) {
       if (error instanceof SwapRefusedError) {
-        return { outcome: SwapOutcome.Refused, journalId: null, from: null, to, messages: [error.message] };
+        return {
+          outcome: SwapOutcome.Refused,
+          journalId: null,
+          from: null,
+          to,
+          messages: [error.message],
+          ...(error.code === null ? {} : { refusalCode: error.code }),
+        };
       }
       throw error;
     }
@@ -279,12 +301,16 @@ export class HotSwapper {
     return external === null ? report : { ...report, messages: [external, ...report.messages] };
   }
 
-  /** Reverts the last completed swap: swaps back to the outgoing account (preserves refreshed tokens). */
-  async undo(options: SwapOptions = {}): Promise<SwapReport> {
-    const records = await this.journals.list();
-    const last = [...records]
+  /** The swap that `undo` would revert (the last committed one not yet undone). Reads only; nothing changes. */
+  async lastUndoable(): Promise<JournalRecord | undefined> {
+    return [...(await this.journals.list())]
       .reverse()
       .find((record) => record.outcome === SwapOutcome.Committed && record.undoneBy === null);
+  }
+
+  /** Reverts the last completed swap: swaps back to the outgoing account (preserves refreshed tokens). */
+  async undo(options: SwapOptions = {}): Promise<SwapReport> {
+    const last = await this.lastUndoable();
     if (last === undefined || last.to === null) {
       return refusal("there is no completed swap to undo");
     }

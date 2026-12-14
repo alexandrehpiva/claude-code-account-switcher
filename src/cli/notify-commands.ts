@@ -1,4 +1,5 @@
 import type { Command } from "commander";
+import { failCommand } from "../app/errors.js";
 import { AutoConfigStore } from "../auto/auto-config.js";
 import { type CommandRunner, realCommandRunner } from "../auto/command-runner.js";
 import { executableFinder } from "../auto/schedule.js";
@@ -69,8 +70,13 @@ export function registerNotifyCommands(program: Command, deps: NotifyCliDeps = {
         if (options.json === true) io.out(JSON.stringify({ version: 1, ...status }, null, JSON_INDENT));
         else for (const line of describeNotifyStatus(status)) io.out(line);
       } catch (error) {
-        io.err(error instanceof UserFacingError ? error.message : "could not read the notification status");
-        setExitCode(1);
+        failCommand(
+          { io, setExitCode },
+          options.json === true,
+          error,
+          "could not read the notification status",
+          1,
+        );
       }
     });
 
@@ -158,8 +164,13 @@ export function registerNotifyCommands(program: Command, deps: NotifyCliDeps = {
         }
         setExitCode(failed ? 1 : 0);
       } catch (error) {
-        io.err(error instanceof UserFacingError ? error.message : "could not run the notification test");
-        setExitCode(1);
+        failCommand(
+          { io, setExitCode },
+          options.json === true,
+          error,
+          "could not run the notification test",
+          1,
+        );
       }
     });
 
@@ -196,8 +207,7 @@ export function registerNotifyCommands(program: Command, deps: NotifyCliDeps = {
           );
         setExitCode(result.status === "answered" ? 0 : 3);
       } catch (error) {
-        io.err(error instanceof UserFacingError ? error.message : "could not show the dialog");
-        setExitCode(1);
+        failCommand({ io, setExitCode }, options.json === true, error, "could not show the dialog", 1);
       }
     });
 }
