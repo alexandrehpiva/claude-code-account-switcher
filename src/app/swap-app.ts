@@ -21,7 +21,15 @@ export interface StructuredSwapInput {
   readonly restore: boolean;
   readonly waitSeconds: number;
   readonly live: boolean;
-  readonly recentWindowMs?: number;
+  /** The text of `--recent-window-ms`, checked here. */
+  readonly recentWindowMsText?: string;
+}
+
+/** `--recent-window-ms`: a whole number of milliseconds, zero or more; null for anything else (empty, NaN, 1.5, -1). */
+export function parseRecentWindowMs(text: string): number | null {
+  if (text.trim() === "") return null;
+  const value = Number(text);
+  return Number.isInteger(value) && value >= 0 ? value : null;
 }
 
 /** The answer of `cca swap --json`: the same object the MCP server returns, plus `version`. */
@@ -75,7 +83,30 @@ export async function runStructuredSwap(
   if (!Number.isFinite(input.waitSeconds) || input.waitSeconds < 0) {
     throw new AppError(ErrorCode.InvalidValue, "--wait must be a number of seconds, zero or more");
   }
-  const { swapper, touchesReal, paths } = runtime.context(input.recentWindowMs);
+  if (input.undo && input.dryRun) {
+    throw new AppError(
+      ErrorCode.InvalidInput,
+      "--undo and --dry-run cannot be combined: --undo would really undo the last swap.",
+    );
+  }
+  let recentWindowMs: number | undefined;
+  if (input.recentWindowMsText !== undefined) {
+    const parsed = parseRecentWindowMs(input.recentWindowMsText);
+    if (parsed === null) {
+      throw new AppError(
+        ErrorCode.InvalidValue,
+        "--recent-window-ms must be a whole number of milliseconds, zero or more.",
+      );
+    }
+    if (app.appMode && parsed < runtime.minRecentWindowMs) {
+      throw new AppError(
+        ErrorCode.InvalidValue,
+        `In the app mode --recent-window-ms cannot be below ${runtime.minRecentWindowMs}: the check that something wrote the login a moment ago cannot be switched off.`,
+      );
+    }
+    recentWindowMs = parsed;
+  }
+  const { swapper, touchesReal, paths } = runtime.context(recentWindowMs);
   const clock = runtime.app.clock;
   const snapshot = await new AccountSource(paths).load();
   const label = (id: string | null): string => (id === null ? "no account" : labelOf(snapshot.views, id));
@@ -123,7 +154,7 @@ export async function runStructuredSwap(
             ConfirmAction.Undo,
             `Go back to ${label(last.from)}: undo the last swap, which moved from ${label(last.from)} to ${label(last.to)}.`,
           );
-    if (last !== undefined && confirmation !== null && (await swapper.lastUndoable())?.id !== last.id) {
+    if ((await swapper.lastUndoable())?.id !== last?.id) {
       throw new AppError(
         ErrorCode.StateChanged,
         "The accounts changed while waiting for the confirmation. Nothing was changed; ask again.",

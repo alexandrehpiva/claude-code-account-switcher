@@ -6,7 +6,7 @@ import type { Readable } from "node:stream";
 import { type Command, Option } from "commander";
 import { AppError } from "../app/errors.js";
 import { type AppRuntime, isStructured, runAppCommand } from "../app/session.js";
-import { runStructuredSwap } from "../app/swap-app.js";
+import { parseRecentWindowMs, runStructuredSwap } from "../app/swap-app.js";
 import { autoConfigSchema } from "../auto/auto-config.js";
 import { ErrorCode } from "../core/error-codes.js";
 import { type CcaEnv, resolvePaths } from "../core/paths.js";
@@ -17,7 +17,7 @@ import { NodeProcessRunner } from "../launcher/node-process-runner.js";
 import type { OsChannelDeps } from "../notify/os-channel.js";
 import { RegistryStore } from "../registry/store.js";
 import { registerVaultAccount } from "../registry/vault-registration.js";
-import { SourceKind, SwapOutcome } from "../swap/constants.js";
+import { DEFAULT_RECENT_WRITE_WINDOW_MS, SourceKind, SwapOutcome } from "../swap/constants.js";
 import { SwapRefusedError } from "../swap/errors.js";
 import { swapPatiently } from "../swap/patient-swap.js";
 import { HotSwapper, type SwapReport } from "../swap/swapper.js";
@@ -59,6 +59,8 @@ export interface SwapCliDeps {
   readonly appRandom?: (size: number) => Buffer;
   /** Tests only: how long a confirmation waits (ms), instead of `--confirm-timeout`. */
   readonly appConfirmTimeoutMs?: number;
+  /** Tests only: the shortest recent-write window (ms) the app mode accepts. Default: the protection's own default. */
+  readonly appMinRecentWindowMs?: number;
   /** Tests only: replaces the engine (e.g. with failure hooks). */
   readonly createSwapper?: (config: ConstructorParameters<typeof HotSwapper>[0]) => HotSwapper;
 }
@@ -109,6 +111,8 @@ export interface SwapRuntime {
   show(report: SwapReport): void;
   /** What the app protocol needs: the I/O, the clock and where the app's answers come from. */
   readonly app: AppRuntime;
+  /** The shortest recent-write window (ms) the app mode accepts: an app cannot switch the protection off. */
+  readonly minRecentWindowMs: number;
 }
 
 /**
@@ -243,8 +247,9 @@ export function createSwapRuntime(deps: SwapCliDeps = {}): SwapRuntime {
     ...(deps.appRandom === undefined ? {} : { random: deps.appRandom }),
     ...(deps.appConfirmTimeoutMs === undefined ? {} : { confirmTimeoutMs: deps.appConfirmTimeoutMs }),
   };
+  const minRecentWindowMs = deps.appMinRecentWindowMs ?? DEFAULT_RECENT_WRITE_WINDOW_MS;
 
-  return { io, setExitCode, context, authorize, terminalConsent, show, app };
+  return { io, setExitCode, context, authorize, terminalConsent, show, app, minRecentWindowMs };
 }
 
 /**
@@ -486,15 +491,25 @@ export function registerSwapCommands(program: Command, deps: SwapCliDeps = {}): 
                 live: options.live === true,
                 ...(options.recentWindowMs === undefined
                   ? {}
-                  : { recentWindowMs: Number(options.recentWindowMs) }),
+                  : { recentWindowMsText: options.recentWindowMs }),
               }),
             (payload) => [JSON.stringify(payload)],
           );
           return;
         }
-        const { swapper, touchesReal } = context(
-          options.recentWindowMs === undefined ? undefined : Number(options.recentWindowMs),
-        );
+        const recentWindowMs =
+          options.recentWindowMs === undefined ? undefined : parseRecentWindowMs(options.recentWindowMs);
+        if (recentWindowMs === null) {
+          io.err("--recent-window-ms must be a whole number of milliseconds, zero or more");
+          setExitCode(2);
+          return;
+        }
+        if (options.undo === true && options.dryRun === true) {
+          io.err("--undo and --dry-run cannot be combined: --undo would really undo the last swap");
+          setExitCode(2);
+          return;
+        }
+        const { swapper, touchesReal } = context(recentWindowMs);
         const waitSeconds = options.wait === undefined ? 0 : Number(options.wait);
         if (!Number.isFinite(waitSeconds) || waitSeconds < 0) {
           io.err("--wait must be a number of seconds, zero or more");

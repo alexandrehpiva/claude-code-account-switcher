@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { Command } from "commander";
 import { afterEach, describe, expect, it } from "vitest";
 import { registerSwapCommands, type SwapCliDeps } from "../src/cli/swap-commands.js";
+import { HotSwapper } from "../src/swap/swapper.js";
 import { AppDriver, type AppReply, approve } from "./app-support.js";
 import { createLabWithAAndB, KEYCHAIN_ACCOUNT, type Lab } from "./swap-helpers.js";
 
@@ -36,6 +37,7 @@ async function runSwap(
     clock: lab.clock,
     appInput: driver.input,
     appConfirmTimeoutMs: 60_000,
+    appMinRecentWindowMs: 0,
     ...extra,
   });
   // The fixtures were written a moment ago: the recent-write window is off unless a test sets it.
@@ -361,5 +363,116 @@ describe("cca swap in the app mode", () => {
     // Then
     const haystack = `${driver.all()}\n${await allText(lab.paths.journalDir)}\n${await readFile(lab.paths.eventsFile, "utf8")}`;
     for (const secret of secretsOf(lab)) expect(haystack).not.toContain(secret);
+  });
+});
+
+describe("review fixes: recent-write window, undo with dry-run, undo race", () => {
+  it.each([
+    ["NaN", "abc"],
+    ["empty", ""],
+    ["negative", "-5"],
+    ["fraction", "1.5"],
+  ])(
+    "given --recent-window-ms %s, when swapping with --json, then it is invalid-value and nothing changes",
+    async (_name, value) => {
+      // Given
+      const lab = await newLab();
+      const driver = new AppDriver();
+      // When
+      await runSwap(lab, ["swap", "b", "--json", "--recent-window-ms", value], driver);
+      // Then
+      expect(driver.error()?.code).toBe("invalid-value");
+      expect(await lab.readSlotCredential()).toBe(lab.accounts.a?.credential(1));
+    },
+  );
+
+  it("given the real minimum of the app mode, when an app asks for a window of 0, then it is refused and the default window stays", async () => {
+    // Given
+    const lab = await newLab();
+    const driver = new AppDriver();
+    // When
+    await runSwap(lab, ["swap", "b", "--events", "jsonl", "--recent-window-ms", "0"], driver, {
+      appMinRecentWindowMs: 10_000,
+    });
+    // Then
+    expect(driver.error()?.code).toBe("invalid-value");
+    expect(driver.events()).not.toContain("confirm-required");
+    expect(await lab.readSlotCredential()).toBe(lab.accounts.a?.credential(1));
+  });
+
+  it("given --json alone and the terminal rule, when the window is 0, then it is allowed as before", async () => {
+    // Given
+    const lab = await newLab();
+    const driver = new AppDriver();
+    // When
+    await runSwap(lab, ["swap", "b", "--json", "--recent-window-ms", "0"], driver, {
+      appMinRecentWindowMs: 10_000,
+    });
+    // Then
+    expect(driver.result() ?? JSON.parse(driver.printed.join("\n"))).toMatchObject({ outcome: "committed" });
+  });
+
+  it("given a terminal command with a bad window, when it runs, then it says so and exits 2", async () => {
+    // Given
+    const lab = await newLab();
+    const driver = new AppDriver();
+    // When
+    await runSwap(lab, ["swap", "b", "--recent-window-ms", "abc"], driver);
+    // Then
+    expect(driver.stderr.join("\n")).toContain("--recent-window-ms must be a whole number");
+    expect(driver.exitCode).toBe(2);
+    expect(await lab.readSlotCredential()).toBe(lab.accounts.a?.credential(1));
+  });
+
+  it.each([["--json"], ["--events"]])(
+    "given --undo with --dry-run (%s), when it runs, then it is refused and the last swap is NOT undone",
+    async (mode) => {
+      // Given
+      const lab = await newLab();
+      await runSwap(lab, ["swap", "b", "--json"], new AppDriver());
+      const driver = new AppDriver();
+      const flags = mode === "--json" ? ["--json"] : ["--events", "jsonl"];
+      // When
+      await runSwap(lab, ["swap", "--undo", "--dry-run", ...flags], driver);
+      // Then
+      expect(driver.error()?.code).toBe("invalid-input");
+      expect(driver.events()).not.toContain("confirm-required");
+      expect(await lab.readSlotCredential()).toBe(lab.accounts.b?.credential(1));
+    },
+  );
+
+  it("given --undo with --dry-run in the terminal, when it runs, then it is refused with exit 2 and nothing is undone", async () => {
+    // Given
+    const lab = await newLab();
+    await runSwap(lab, ["swap", "b", "--json"], new AppDriver());
+    const driver = new AppDriver();
+    // When
+    await runSwap(lab, ["swap", "--undo", "--dry-run"], driver);
+    // Then
+    expect(driver.exitCode).toBe(2);
+    expect(await lab.readSlotCredential()).toBe(lab.accounts.b?.credential(1));
+  });
+
+  it("given the last swap changes between reading it and undoing it, when no question was needed, then it still refuses with state-changed", async () => {
+    // Given
+    const lab = await newLab();
+    await runSwap(lab, ["swap", "b", "--json"], new AppDriver());
+    const driver = new AppDriver();
+    // When
+    await runSwap(lab, ["swap", "--undo", "--events", "jsonl"], driver, {
+      createSwapper: (config) => {
+        const swapper = new HotSwapper(config);
+        const original = swapper.lastUndoable.bind(swapper);
+        let calls = 0;
+        swapper.lastUndoable = async () => {
+          calls += 1;
+          return calls === 1 ? undefined : original();
+        };
+        return swapper;
+      },
+    });
+    // Then
+    expect(driver.error()?.code).toBe("state-changed");
+    expect(await lab.readSlotCredential()).toBe(lab.accounts.b?.credential(1));
   });
 });
