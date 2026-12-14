@@ -1,0 +1,24 @@
+/**
+ * What `cca` offers to a graphical app that drives it as a process (see docs/APP-PROTOCOL.md).
+ *
+ * `PROTOCOL_VERSION` changes only when something an app relies on changes name, type or meaning. New commands,
+ * events and fields are added without changing it; an app tells them apart with `features`.
+ */
+export const PROTOCOL_VERSION = 1;
+/** Version of every JSON object and event line the app protocol prints (`version` field). */
+export const OUTPUT_VERSION = 1;
+
+/** Stable feature identifiers. Each one is only listed when the commands behind it exist (see `FEATURE_COMMANDS`). */
+export const AppFeature = {
+  UsageTokens: "usage-tokens",
+} as const;
+export type AppFeatureName = (typeof AppFeature)[keyof typeof AppFeature];
+
+/** The commands each feature stands on, as command paths; a test proves every one is registered. */
+export const FEATURE_COMMANDS: Readonly<Record<AppFeatureName, readonly (readonly string[])[]>> = {
+  [AppFeature.UsageTokens]: [["usage", "tokens"]],
+};
+
+export function supportedFeatures(): readonly AppFeatureName[] {
+  return Object.values(AppFeature);
+}

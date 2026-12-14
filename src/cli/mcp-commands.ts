@@ -1,10 +1,10 @@
-import { readFileSync } from "node:fs";
 import type { Command } from "commander";
 import { AutoConfigStore } from "../auto/auto-config.js";
 import { type CommandRunner, realCommandRunner } from "../auto/command-runner.js";
 import { executableFinder } from "../auto/schedule.js";
 import { type CcaEnv, searchPathOf } from "../core/paths.js";
 import { systemClock } from "../core/types.js";
+import { packageVersion } from "../core/version.js";
 import { createCcaTools } from "../mcp/cca-tools.js";
 import { McpServer, serveStdio } from "../mcp/server.js";
 import { realProcessRunner } from "../meter/process-runner.js";
@@ -16,17 +16,6 @@ import { OsChannel } from "../notify/os-channel.js";
 import { osChannelFor } from "../notify/os-real.js";
 import { resolveNotifySettings } from "../notify/settings.js";
 import { createSwapRuntime, type SwapCliDeps } from "./swap-commands.js";
-
-/** Version of the installed package (`dist/cli` and `src/cli` both sit two folders below `package.json`). */
-function packageVersion(): string {
-  try {
-    const raw: unknown = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
-    const version = (raw as { version?: unknown }).version;
-    return typeof version === "string" ? version : "0.0.0";
-  } catch {
-    return "0.0.0";
-  }
-}
 
 export interface McpCliDeps extends SwapCliDeps {
   readonly env?: CcaEnv;

@@ -1,0 +1,57 @@
+import type { Command } from "commander";
+import { describe, expect, it } from "vitest";
+import { FEATURE_COMMANDS, supportedFeatures } from "../src/app/protocol.js";
+import { registerAppCommands } from "../src/cli/app-commands.js";
+import { buildProgram } from "../src/cli/program.js";
+import { type CaptureDeps, runCommand } from "./app-support.js";
+
+function hasCommand(program: Command, path: readonly string[]): boolean {
+  let current: Command | undefined = program;
+  for (const name of path) {
+    current = current?.commands.find((command) => command.name() === name);
+  }
+  return current !== undefined;
+}
+
+describe("cca capabilities", () => {
+  it("given the app protocol, when asking for capabilities as JSON, then it answers version 1 with the cca version, the protocol and the features", async () => {
+    // Given
+    const register = (program: Command, base: CaptureDeps) =>
+      registerAppCommands(program, { ...base, version: "9.9.9" });
+    // When
+    const result = await runCommand(register, ["capabilities", "--json"]);
+    // Then
+    expect(result.exitCode).toBe(0);
+    const answer = JSON.parse(result.out.join("\n")) as Record<string, unknown>;
+    expect(answer).toEqual({
+      version: 1,
+      cca: "9.9.9",
+      protocol: 1,
+      features: [...supportedFeatures()],
+    });
+  });
+
+  it("given no flag, when asking for capabilities, then it prints one readable line per fact", async () => {
+    // Given
+    const register = (program: Command, base: CaptureDeps) =>
+      registerAppCommands(program, { ...base, version: "9.9.9" });
+    // When
+    const result = await runCommand(register, ["capabilities"]);
+    // Then
+    expect(result.out[0]).toBe("cca 9.9.9, app protocol 1");
+    expect(result.out[1]).toContain("usage-tokens");
+  });
+
+  it("given every announced feature, when the real command tree is built, then each feature stands on commands that exist (a feature never promises what is missing)", () => {
+    // Given
+    const program = buildProgram();
+    // When / Then
+    for (const feature of supportedFeatures()) {
+      const paths = FEATURE_COMMANDS[feature];
+      expect(paths.length).toBeGreaterThan(0);
+      for (const path of paths) {
+        expect(hasCommand(program, path), `${feature}: ${path.join(" ")}`).toBe(true);
+      }
+    }
+  });
+});
