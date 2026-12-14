@@ -23,6 +23,8 @@ export const AppFeature = {
   AccountManage: "account-manage",
   /** `cca settings get|set|schema`, `auto enable|disable --json`, `policy set`. */
   SettingsJson: "settings-json",
+  /** `--json` on `auto install-schedule|uninstall-schedule`, `guard install-schedule|uninstall-schedule`, `router install|uninstall`. */
+  SchedulerJson: "scheduler-json",
 } as const;
 export type AppFeatureName = (typeof AppFeature)[keyof typeof AppFeature];
 
@@ -45,6 +47,14 @@ export const FEATURE_COMMANDS: Readonly<Record<AppFeatureName, readonly (readonl
     ["auto", "enable"],
     ["auto", "disable"],
     ["policy", "set"],
+  ],
+  [AppFeature.SchedulerJson]: [
+    ["auto", "install-schedule"],
+    ["auto", "uninstall-schedule"],
+    ["guard", "install-schedule"],
+    ["guard", "uninstall-schedule"],
+    ["router", "install"],
+    ["router", "uninstall"],
   ],
 };
 

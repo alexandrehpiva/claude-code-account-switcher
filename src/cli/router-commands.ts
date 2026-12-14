@@ -2,6 +2,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Command } from "commander";
 import { failCommand } from "../app/errors.js";
+import { reportScheduleJson } from "../app/schedule-output.js";
 import { type CommandRunner, realCommandRunner } from "../auto/command-runner.js";
 import { fileExistsAt } from "../auto/schedule.js";
 import { type CcaEnv, resolvePaths } from "../core/paths.js";
@@ -170,31 +171,47 @@ export function registerRouterCommands(program: Command, deps: RouterCliDeps = {
       "Installs the router as a background service (launchd on macOS, a systemd user service on Linux and WSL2), waits for it to answer and only then points new sessions at it (settings.json).",
     )
     .option("--port <port>", "local port of the router (default 20992)")
-    .action((options: { port?: string }) =>
+    .option("--json", "stable JSON output; a failure is an error envelope")
+    .action((options: { port?: string; json?: boolean }) =>
       run(async () => {
+        const json = options.json === true;
+        const lines: string[] = [];
+        const say = (line: string): void => {
+          if (json) lines.push(line);
+          else io.out(line);
+        };
         const svc = service();
         const settings = new RouterSettings(paths());
         if (options.port !== undefined) await svc.config.update({ port: parsePort(options.port) });
-        for (const line of await svc.install()) io.out(line);
+        for (const line of await svc.install()) say(line);
         await svc.waitUntilUp();
-        io.out("Router is up.");
+        say("Router is up.");
         const { port } = await svc.config.load();
-        for (const line of (await settings.install(port, clock.now())).lines) io.out(line);
-      }),
+        for (const line of (await settings.install(port, clock.now())).lines) say(line);
+        if (json) reportScheduleJson({ io, setExitCode }, true, lines);
+      }, options.json === true),
     );
 
   router
     .command("uninstall")
     .description("Restores settings.json and removes the router service (the emergency exit).")
-    .action(() =>
+    .option("--json", "stable JSON output; a failure is an error envelope")
+    .action((options: { json?: boolean }) =>
       run(async () => {
+        const json = options.json === true;
+        const lines: string[] = [];
+        const say = (line: string): void => {
+          if (json) lines.push(line);
+          else io.out(line);
+        };
         const svc = service();
-        for (const line of (await new RouterSettings(paths()).uninstall()).lines) io.out(line);
-        for (const line of await svc.uninstall()) io.out(line);
-        io.out(
+        for (const line of (await new RouterSettings(paths()).uninstall()).lines) say(line);
+        for (const line of await svc.uninstall()) say(line);
+        say(
           "Warning: Claude Code sessions that were already open with the router stop connecting now; reopen each one once.",
         );
-      }),
+        if (json) reportScheduleJson({ io, setExitCode }, true, lines);
+      }, options.json === true),
     );
 
   router

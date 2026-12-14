@@ -4,7 +4,9 @@ import { fileURLToPath } from "node:url";
 import { type Command, Option } from "commander";
 import { recordAppAction } from "../app/audit.js";
 import { ConfirmAction } from "../app/confirmation.js";
+import { failCommand } from "../app/errors.js";
 import { OUTPUT_VERSION } from "../app/protocol.js";
+import { reportScheduleJson } from "../app/schedule-output.js";
 import { EVENTS_FORMAT, isStructured, runAppCommand } from "../app/session.js";
 import {
   type AutoConfig,
@@ -913,11 +915,21 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       "scheduler tick between runs; the shortest possible check interval",
       String(DEFAULT_INTERVAL_SECONDS),
     )
-    .action(async (options: { every: string }) => {
+    .option("--json", "stable JSON output; a failure is an error envelope")
+    .action(async (options: { every: string; json?: boolean }) => {
+      const json = options.json === true;
       const seconds = Number(options.every);
       if (!Number.isInteger(seconds) || seconds < MIN_INTERVAL_SECONDS) {
-        io.err(`the interval must be a whole number of seconds, at least ${MIN_INTERVAL_SECONDS}`);
-        setExitCode(2);
+        failCommand(
+          { io, setExitCode },
+          json,
+          new UserFacingError(
+            `the interval must be a whole number of seconds, at least ${MIN_INTERVAL_SECONDS}`,
+            ErrorCode.InvalidValue,
+          ),
+          "invalid interval",
+          2,
+        );
         return;
       }
       try {
@@ -928,29 +940,37 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
           optionalPrograms: config?.notify?.command === undefined ? [WA_PROGRAM] : [],
           claudeProgram: deps.claudeCommand ?? "claude",
         });
-        for (const message of result.messages) (result.ok ? io.out : io.err)(message);
-        if (!isUnattendedAllowed(config)) {
-          io.out(
-            "Warning: auto-swap is not turned on yet; the schedule swaps nothing until you run: cca auto enable",
-          );
+        const warning = isUnattendedAllowed(config)
+          ? []
+          : [
+              "Warning: auto-swap is not turned on yet; the schedule swaps nothing until you run: cca auto enable",
+            ];
+        if (json) {
+          reportScheduleJson({ io, setExitCode }, result.ok, [...result.messages, ...warning]);
+          return;
         }
+        for (const message of result.messages) (result.ok ? io.out : io.err)(message);
+        for (const message of warning) io.out(message);
         setExitCode(result.ok ? 0 : 1);
       } catch (error) {
-        io.err(error instanceof UserFacingError ? error.message : "could not schedule");
-        setExitCode(1);
+        failCommand({ io, setExitCode }, json, error, "could not schedule", 1);
       }
     });
 
   auto
     .command("uninstall-schedule")
     .description("Stops and removes the auto-swap schedule (launchd agent or systemd timer).")
-    .action(async () => {
+    .option("--json", "stable JSON output; a failure is an error envelope")
+    .action(async (options: { json?: boolean }) => {
       try {
         const result = await uninstallSchedule(scheduleContext());
+        if (options.json === true) {
+          reportScheduleJson({ io, setExitCode }, true, result.messages);
+          return;
+        }
         for (const message of result.messages) io.out(message);
       } catch (error) {
-        io.err(error instanceof UserFacingError ? error.message : "could not unschedule");
-        setExitCode(1);
+        failCommand({ io, setExitCode }, options.json === true, error, "could not unschedule", 1);
       }
     });
 }

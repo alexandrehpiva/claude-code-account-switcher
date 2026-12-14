@@ -993,3 +993,19 @@ describe("guard: local router (optional, never pauses swapping)", () => {
     expect((await readState(env)).router).toBeUndefined();
   });
 });
+
+describe("guard schedule --json", () => {
+  it("given install-schedule --json and then uninstall-schedule --json, when they run, then both print {version, ok, messages}", async () => {
+    // Given
+    const env = await setupEnv();
+    const plistFile = join(env.lab.root, "LaunchAgents", "com.claude-accounts.guard.plist");
+    // When
+    const installed = await runGuard(env, ["install-schedule", "--json"], { launchAgentFile: plistFile });
+    const removed = await runGuard(env, ["uninstall-schedule", "--json"], { launchAgentFile: plistFile });
+    // Then
+    expect(installed.exitCode).toBe(0);
+    expect(JSON.parse(installed.out.join(""))).toMatchObject({ version: 1, ok: true });
+    expect(JSON.parse(removed.out.join(""))).toMatchObject({ version: 1, ok: true });
+    expect(installed.err).toEqual([]);
+  });
+});
