@@ -65,6 +65,11 @@ export interface VaultDeps {
   readonly stateStore: SwapStateStore;
   readonly slotService?: string;
   readonly slotClaudeJson?: string;
+  /**
+   * Runs `work` while holding the exclusive swap lock. Given by the swapper, so that changes to the vault's state
+   * file made outside a swap (`remove`, `setLabel`) never interleave with a swap that is writing it.
+   */
+  readonly withLock?: <T>(work: () => Promise<T>) => Promise<T>;
 }
 
 export interface ImportOptions {
@@ -259,6 +264,14 @@ export class Vault {
    */
   async remove(id: AccountId): Promise<boolean> {
     assertValidAccountId(id);
+    return this.locked(() => this.removeLocked(id));
+  }
+
+  private locked<T>(work: () => Promise<T>): Promise<T> {
+    return this.deps.withLock === undefined ? work() : this.deps.withLock(work);
+  }
+
+  private async removeLocked(id: AccountId): Promise<boolean> {
     const state = await this.deps.stateStore.load();
     if (state.activeAccountId === id) {
       throw new SwapRefusedError(
@@ -277,10 +290,15 @@ export class Vault {
 
   /** Changes the friendly name kept in the swap state for an account (a label, never a secret). */
   async setLabel(id: AccountId, label: string): Promise<void> {
-    const state = await this.deps.stateStore.load();
-    const held = state.accounts[id];
-    if (held === undefined) return;
-    await this.deps.stateStore.save({ ...state, accounts: { ...state.accounts, [id]: { ...held, label } } });
+    await this.locked(async () => {
+      const state = await this.deps.stateStore.load();
+      const held = state.accounts[id];
+      if (held === undefined) return;
+      await this.deps.stateStore.save({
+        ...state,
+        accounts: { ...state.accounts, [id]: { ...held, label } },
+      });
+    });
   }
 
   /**

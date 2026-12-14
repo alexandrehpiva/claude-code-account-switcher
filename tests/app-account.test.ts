@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { type AppCliDeps, registerAppCommands } from "../src/cli/app-commands.js";
 import type { FileKeychain } from "../src/keychain/file-keychain.js";
 import { RegistryStore } from "../src/registry/store.js";
+import { DEFAULT_LOCK_STALE_MS } from "../src/swap/constants.js";
+import { SwapLock } from "../src/swap/lock.js";
 import { HotSwapper } from "../src/swap/swapper.js";
 import { vaultService } from "../src/swap/vault.js";
 import { fakeLogin, type LoginBehavior, SIGN_IN_URL } from "./app-login-support.js";
@@ -771,5 +773,132 @@ describe("review fixes: --email", () => {
     await run(lab, ADD("work-b", ["--email", "person@example.test"]), driver, { loginSpawner: spawner });
     // Then
     expect(calls[0]?.request.args).toEqual(["auth", "login", "--email", "person@example.test"]);
+  });
+});
+
+const holdSwapLock = (lab: Lab) =>
+  new SwapLock(join(lab.paths.home, "swap.lock"), lab.clock, DEFAULT_LOCK_STALE_MS).acquire();
+
+describe("review fixes: lost registrations, swap lock, reserved names", () => {
+  const record = (id: string, configDir: string | null = null) => ({
+    id,
+    label: `Account ${id}`,
+    configDir,
+    accountHash: null,
+    orgName: null,
+    orgType: null,
+    plan: null,
+    emailMasked: null,
+    hasExtraUsage: null,
+    class: "work" as const,
+    vaulted: false,
+  });
+
+  async function labWithB(): Promise<Lab> {
+    const lab = await newLab();
+    const { spawner } = fakeLogin(lab, sameAccountTwice(account(lab, "b")));
+    await run(lab, ADD("work-b"), new AppDriver(), { loginSpawner: spawner });
+    return lab;
+  }
+
+  it("given an account registered while the owner decides on a removal, when the removal is confirmed, then that account is still registered", async () => {
+    // Given
+    const lab = await labWithB();
+    const driver = new AppDriver(async (question) => {
+      await new RegistryStore(lab.paths.registryFile).update((accounts) => [
+        ...accounts,
+        record("registered-meanwhile"),
+      ]);
+      return approve(question);
+    });
+    // When
+    await run(lab, ["account", "remove", "work-b", "--events", "jsonl"], driver);
+    // Then
+    expect(driver.result()).toMatchObject({ removed: { registry: ["work-b", "work-b-measure"] } });
+    expect(await registryIds(lab)).toEqual(["registered-meanwhile"]);
+  });
+
+  it("given a swap holds the lock, when an account is removed, then the removal waits for it instead of writing the state in the middle of it", async () => {
+    // Given
+    const lab = await labWithB();
+    const handle = await holdSwapLock(lab);
+    let released = false;
+    const release = setTimeout(() => {
+      released = true;
+      void handle.release();
+    }, 300);
+    const driver = new AppDriver();
+    // When
+    await run(lab, ["account", "remove", "work-b", "--events", "jsonl"], driver);
+    clearTimeout(release);
+    // Then
+    expect(released).toBe(true);
+    expect(driver.result()).toMatchObject({ id: "work-b" });
+    expect(await vaultIds(lab)).toEqual(["a"]);
+  });
+
+  it("given a swap holds the lock for longer than the wait, when an account is renamed, then it refuses and the vault state is unchanged", async () => {
+    // Given
+    const lab = await labWithB();
+    const handle = await holdSwapLock(lab);
+    const before = (await lab.swapper().vault.loadState()).accounts["work-b"]?.label;
+    const driver = new AppDriver();
+    // When
+    await run(lab, ["account", "rename", "work-b", "New name", "--json"], driver, {});
+    await handle.release();
+    // Then
+    expect(driver.error()).toBeDefined();
+    expect((await lab.swapper().vault.loadState()).accounts["work-b"]?.label).toBe(before);
+  }, 20_000);
+
+  it("given an account of the owner called <id>-measure, when adding <id>, then it is refused with id-conflict and the owner's account is untouched", async () => {
+    // Given
+    const lab = await newLab();
+    await new RegistryStore(lab.paths.registryFile).update(() => [
+      record("work-b-measure", "/somewhere/else"),
+    ]);
+    const driver = new AppDriver();
+    const { spawner, calls } = fakeLogin(lab, sameAccountTwice(account(lab, "b")));
+    // When
+    await run(lab, ADD("work-b"), driver, { loginSpawner: spawner });
+    // Then
+    expect(driver.error()?.code).toBe("id-conflict");
+    expect(driver.error()?.message).toContain("work-b-measure");
+    expect(driver.events()).not.toContain("confirm-required");
+    expect(calls).toHaveLength(0);
+    const accounts = (await new RegistryStore(lab.paths.registryFile).load()).accounts;
+    expect(accounts.map((a) => [a.id, a.configDir])).toEqual([["work-b-measure", "/somewhere/else"]]);
+  });
+
+  it("given a vault account called <id>-measure, when adding <id>, then it is refused with id-conflict too", async () => {
+    // Given
+    const lab = await newLab();
+    await lab
+      .swapper()
+      .vault.recordLogin(
+        "work-b-measure",
+        account(lab, "b").credential(1),
+        account(lab, "b").oauthAccount as never,
+        "Mine",
+        false,
+      );
+    const driver = new AppDriver();
+    const { spawner } = fakeLogin(lab, sameAccountTwice(account(lab, "b")));
+    // When
+    await run(lab, ADD("work-b"), driver, { loginSpawner: spawner });
+    // Then
+    expect(driver.error()?.code).toBe("id-conflict");
+  });
+
+  it("given the measurement login cca made, when signing in again with --replace, then it is allowed", async () => {
+    // Given
+    const lab = await labWithB();
+    const driver = new AppDriver();
+    const { spawner } = fakeLogin(lab, sameAccountTwice(account(lab, "b")));
+    // When
+    await run(lab, ADD("work-b", ["--replace"]), driver, { loginSpawner: spawner });
+    // Then
+    expect(driver.error()).toBeUndefined();
+    expect(driver.result()).toMatchObject({ id: "work-b", replaced: true });
   });
 });

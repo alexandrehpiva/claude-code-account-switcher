@@ -19,6 +19,8 @@ export const ErrorCode = {
   UnknownAccount: "unknown-account",
   /** The account id is already registered (use `--replace` to redo its login). */
   AccountExists: "account-exists",
+  /** The id's measurement-login name (`<id>-measure`) is already used by another account that cca did not make. */
+  IdConflict: "id-conflict",
   /** The login is the same real account as another registered one. */
   SameRealAccount: "same-real-account",
   /** The account has no stored login (not in the vault, or a folder without a login). */

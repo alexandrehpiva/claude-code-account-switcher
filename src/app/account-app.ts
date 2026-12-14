@@ -130,6 +130,24 @@ export async function runAccountAdd(
   if (input.replace && !known) {
     throw new AppError(ErrorCode.UnknownAccount, `Unknown account "${input.id}".`);
   }
+  const ownsFolder = new MeasurementLogin({
+    paths,
+    keychain,
+    keychainAccount,
+    baseEnv: deps.baseEnv,
+    runner: { run: () => Promise.resolve(1) },
+  });
+  const companionId = companionIdOf(input.id);
+  const taken = registry.accounts.find((account) => account.id === companionId);
+  const takenByOther =
+    (taken !== undefined && !(taken.configDir !== null && ownsFolder.isOwned(taken.configDir))) ||
+    state.accounts[companionId] !== undefined;
+  if (takenByOther) {
+    throw new AppError(
+      ErrorCode.IdConflict,
+      `The name "${companionId}" is already used by another account, and cca needs it for the measurement login of "${input.id}". Pick another id, or rename or remove that account first.`,
+    );
+  }
   const label = requestedLabel ?? existing?.label ?? input.id;
 
   const confirmation = await app.confirm({
@@ -259,20 +277,23 @@ interface StoreStep {
 /** Writes the registry, then the vault; if the vault write fails the registry goes back to what it was. */
 async function storeAccount(deps: AccountAppDeps, step: StoreStep): Promise<AddPayload> {
   const { input, store, identity, label } = step;
-  const before = (await store.load()).accounts;
   const mainId = input.id;
   const measureId = companionIdOf(mainId);
-  const oldMeasure = before.find((account) => account.id === measureId);
-  const oldMain = before.find((account) => account.id === mainId);
   const main = recordFromIdentity(mainId, label, null, identity);
   const second = recordFromIdentity(measureId, `${label} (measurement)`, step.folder, identity);
-  const accountClass = step.accountClass ?? main.class;
-  const next: AccountRecord[] = [
-    ...before.filter((account) => account.id !== mainId && account.id !== measureId),
-    { ...main, class: accountClass, ...(oldMain === undefined ? {} : { plan: oldMain.plan }) },
-    { ...second, class: accountClass },
-  ];
-  await store.save(next);
+  let oldMain: AccountRecord | undefined;
+  let oldMeasure: AccountRecord | undefined;
+  let accountClass: AccountClass = step.accountClass ?? main.class;
+  await store.update((before) => {
+    oldMain = before.find((account) => account.id === mainId);
+    oldMeasure = before.find((account) => account.id === measureId);
+    accountClass = step.accountClass ?? main.class;
+    return [
+      ...before.filter((account) => account.id !== mainId && account.id !== measureId),
+      { ...main, class: accountClass, ...(oldMain === undefined ? {} : { plan: oldMain.plan }) },
+      { ...second, class: accountClass },
+    ];
+  });
   try {
     await step.vault.recordLogin(
       mainId,
@@ -282,7 +303,12 @@ async function storeAccount(deps: AccountAppDeps, step: StoreStep): Promise<AddP
       input.replace,
     );
   } catch (error) {
-    await store.save(before);
+    // Put back only the two records this step wrote; accounts registered meanwhile stay.
+    await store.update((now) => [
+      ...now.filter((account) => account.id !== mainId && account.id !== measureId),
+      ...(oldMain === undefined ? [] : [oldMain]),
+      ...(oldMeasure === undefined ? [] : [oldMeasure]),
+    ]);
     throw error;
   }
   if (oldMeasure?.configDir != null && oldMeasure.configDir !== step.folder) {
@@ -334,10 +360,10 @@ export async function runAccountRename(
   rawLabel: string,
 ): Promise<RenamePayload> {
   const label = checkLabel(rawLabel);
-  const { paths, swapper, store, registry } = await requireKnown(deps, id);
+  const { paths, swapper, store } = await requireKnown(deps, id);
   const measureId = companionIdOf(id);
-  await store.save(
-    registry.accounts.map((account) =>
+  await store.update((accounts) =>
+    accounts.map((account) =>
       account.id === id
         ? { ...account, label }
         : account.id === measureId
@@ -376,8 +402,8 @@ export async function runAccountSetClass(
     throw new AppError(ErrorCode.UnknownAccount, `Account "${id}" is not in the registry.`);
   }
   const measureId = companionIdOf(id);
-  await store.save(
-    registry.accounts.map((account) =>
+  await store.update((accounts) =>
+    accounts.map((account) =>
       account.id === id || account.id === measureId ? { ...account, class: accountClass } : account,
     ),
   );
@@ -453,13 +479,18 @@ export async function runAccountRemove(
     baseEnv: deps.baseEnv,
     runner: { run: () => Promise.resolve(1) },
   });
+  // Taken from the files as they are now, not as they were before the owner answered: an account registered during
+  // the wait is never written back out, and the vault state is changed under the swap lock.
   const removedVault = await swapper.vault.remove(id);
-  const gone = registry.accounts.filter(
-    (account) =>
-      account.id === id ||
-      (account.id === measureId && account.configDir !== null && measure.isOwned(account.configDir)),
-  );
-  await store.save(registry.accounts.filter((account) => !gone.includes(account)));
+  let gone: readonly AccountRecord[] = [];
+  await store.update((accounts) => {
+    gone = accounts.filter(
+      (account) =>
+        account.id === id ||
+        (account.id === measureId && account.configDir !== null && measure.isOwned(account.configDir)),
+    );
+    return accounts.filter((account) => !gone.includes(account));
+  });
   let measurementFolder = false;
   for (const account of gone) {
     if (account.configDir !== null && (await measure.discard(account.configDir))) measurementFolder = true;
