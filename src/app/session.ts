@@ -66,7 +66,7 @@ function timeoutOf(runtime: AppRuntime, options: AppOptions): number {
 }
 
 export function isStructured(options: AppOptions): boolean {
-  return options.json === true || options.events === EVENTS_FORMAT;
+  return options.json === true || options.events !== undefined;
 }
 
 /**

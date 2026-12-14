@@ -2,8 +2,13 @@ import { readFileSync, realpathSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
-import type { Command } from "commander";
+import type { Readable } from "node:stream";
+import { type Command, Option } from "commander";
+import { AppError } from "../app/errors.js";
+import { type AppRuntime, isStructured, runAppCommand } from "../app/session.js";
+import { runStructuredSwap } from "../app/swap-app.js";
 import { autoConfigSchema } from "../auto/auto-config.js";
+import { ErrorCode } from "../core/error-codes.js";
 import { type CcaEnv, resolvePaths } from "../core/paths.js";
 import { type PlatformName, platformOf } from "../core/platform.js";
 import { type ClockPort, systemClock } from "../core/types.js";
@@ -48,6 +53,12 @@ export interface SwapCliDeps {
   /** Your environment, passed on to the login (without the account variables). Defaults to process.env. */
   readonly baseEnv?: Readonly<Record<string, string | undefined>>;
   readonly claudeCommand?: string;
+  /** Where the app writes its answers in the app mode. Default: standard input. Tests inject a stream. */
+  readonly appInput?: Readable;
+  /** Tests only: the random bytes of a confirmation nonce. */
+  readonly appRandom?: (size: number) => Buffer;
+  /** Tests only: how long a confirmation waits (ms), instead of `--confirm-timeout`. */
+  readonly appConfirmTimeoutMs?: number;
   /** Tests only: replaces the engine (e.g. with failure hooks). */
   readonly createSwapper?: (config: ConstructorParameters<typeof HotSwapper>[0]) => HotSwapper;
 }
@@ -59,8 +70,8 @@ const defaultIo: SwapCliIo = {
   err: (text) => process.stderr.write(`${text}\n`),
 };
 
-async function defaultAsk(question: string): Promise<string> {
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
+async function defaultAsk(question: string, output: NodeJS.WritableStream = process.stdout): Promise<string> {
+  const rl = createInterface({ input: process.stdin, output });
   try {
     return await rl.question(question);
   } finally {
@@ -84,7 +95,20 @@ export interface SwapRuntime {
     keychainAccount: string;
   };
   authorize(touchesReal: boolean, flags: LiveFlags, what: string): Promise<boolean>;
+  /**
+   * The terminal confirmation (`--live`, an interactive terminal, the typed word) as a result instead of a printed
+   * refusal: `null` = allowed. `authorize` is this plus the old messages. In `--json` the question goes to stderr so
+   * stdout stays one JSON document.
+   */
+  terminalConsent(
+    touchesReal: boolean,
+    flags: LiveFlags,
+    what: string,
+    questionTo?: NodeJS.WritableStream,
+  ): Promise<AppError | null>;
   show(report: SwapReport): void;
+  /** What the app protocol needs: the I/O, the clock and where the app's answers come from. */
+  readonly app: AppRuntime;
 }
 
 /**
@@ -149,32 +173,46 @@ export function createSwapRuntime(deps: SwapCliDeps = {}): SwapRuntime {
     return { paths, swapper, touchesReal, keychain: selection.keychain, keychainAccount };
   }
 
-  async function authorize(touchesReal: boolean, flags: LiveFlags, what: string): Promise<boolean> {
+  async function terminalConsent(
+    touchesReal: boolean,
+    flags: LiveFlags,
+    what: string,
+    questionTo?: NodeJS.WritableStream,
+  ): Promise<AppError | null> {
     if (!touchesReal) {
-      return true;
+      return null;
     }
     if (flags.live !== true) {
-      io.err(
+      return new AppError(
+        ErrorCode.LiveRequired,
         `this ${what} on the REAL Claude Code account: use --live, while you are present. To rehearse, use --dry-run.`,
       );
-      setExitCode(2);
-      return false;
     }
     const interactive = (deps.isInteractive ?? (() => process.stdin.isTTY === true))();
     if (!interactive) {
-      io.err("--live mode only runs in an interactive terminal, with you present");
-      setExitCode(2);
-      return false;
+      return new AppError(
+        ErrorCode.NotInteractive,
+        "--live mode only runs in an interactive terminal, with you present",
+      );
     }
-    const answer = await (deps.ask ?? defaultAsk)(
-      `This ${what} on the REAL account. Type "${CONFIRMATION_WORD}" to continue: `,
-    );
+    const question = `This ${what} on the REAL account. Type "${CONFIRMATION_WORD}" to continue: `;
+    const answer = await (deps.ask ?? ((text: string) => defaultAsk(text, questionTo)))(question);
     if (answer.trim() !== CONFIRMATION_WORD) {
-      io.err("confirmation not received; nothing was done");
-      setExitCode(2);
-      return false;
+      return new AppError(ErrorCode.NotConfirmed, "confirmation not received; nothing was done", {
+        reason: "denied",
+      });
     }
-    return true;
+    return null;
+  }
+
+  async function authorize(touchesReal: boolean, flags: LiveFlags, what: string): Promise<boolean> {
+    const refusal = await terminalConsent(touchesReal, flags, what);
+    if (refusal === null) {
+      return true;
+    }
+    io.err(refusal.message);
+    setExitCode(2);
+    return false;
   }
 
   function show(report: SwapReport): void {
@@ -197,7 +235,16 @@ export function createSwapRuntime(deps: SwapCliDeps = {}): SwapRuntime {
     setExitCode(succeeded ? 0 : 1);
   }
 
-  return { io, setExitCode, context, authorize, show };
+  const app: AppRuntime = {
+    io,
+    setExitCode,
+    clock: deps.clock ?? systemClock,
+    ...(deps.appInput === undefined ? {} : { input: deps.appInput }),
+    ...(deps.appRandom === undefined ? {} : { random: deps.appRandom }),
+    ...(deps.appConfirmTimeoutMs === undefined ? {} : { confirmTimeoutMs: deps.appConfirmTimeoutMs }),
+  };
+
+  return { io, setExitCode, context, authorize, terminalConsent, show, app };
 }
 
 /**
@@ -400,6 +447,17 @@ export function registerSwapCommands(program: Command, deps: SwapCliDeps = {}): 
       "for up to this many seconds, queue when another swap holds the lock and retry when open sessions wrote the slot a moment ago, instead of refusing at once (default 0)",
     )
     .option("--live", "confirms this is the real account, with you present")
+    .option(
+      "--json",
+      "print one JSON object (outcome, from, to, journalId, messages); a failure is an error envelope",
+    )
+    .addOption(
+      new Option(
+        "--events <format>",
+        "app mode: event lines on stdout, the owner's confirmation read from standard input (see docs/APP-PROTOCOL.md)",
+      ).choices(["jsonl"]),
+    )
+    .option("--confirm-timeout <seconds>", "app mode: how long to wait for the confirmation (default 120)")
     .action(
       async (
         id: string | undefined,
@@ -409,8 +467,31 @@ export function registerSwapCommands(program: Command, deps: SwapCliDeps = {}): 
           restore?: string;
           recentWindowMs?: string;
           wait?: string;
+          json?: boolean;
+          events?: string;
+          confirmTimeout?: string;
         } & LiveFlags,
       ) => {
+        if (isStructured(options)) {
+          await runAppCommand(
+            runtime.app,
+            options,
+            (app) =>
+              runStructuredSwap(runtime, app, {
+                id,
+                undo: options.undo === true,
+                dryRun: options.dryRun === true,
+                restore: options.restore !== undefined,
+                waitSeconds: options.wait === undefined ? 0 : Number(options.wait),
+                live: options.live === true,
+                ...(options.recentWindowMs === undefined
+                  ? {}
+                  : { recentWindowMs: Number(options.recentWindowMs) }),
+              }),
+            (payload) => [JSON.stringify(payload)],
+          );
+          return;
+        }
         const { swapper, touchesReal } = context(
           options.recentWindowMs === undefined ? undefined : Number(options.recentWindowMs),
         );

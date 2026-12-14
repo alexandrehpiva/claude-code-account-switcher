@@ -13,6 +13,10 @@ export const AppFeature = {
   UsageTokens: "usage-tokens",
   /** Every failure of a command with `--json` or `--events` is the error envelope on stdout. */
   ErrorJson: "error-json",
+  /** `cca swap [--undo] [--dry-run] --json`: one object with outcome, from, to, journalId and messages. */
+  SwapJson: "swap-json",
+  /** The app mode (`--events jsonl`): confirmation by the app's window, bound to a nonce. */
+  AppConfirm: "app-confirm",
 } as const;
 export type AppFeatureName = (typeof AppFeature)[keyof typeof AppFeature];
 
@@ -20,6 +24,8 @@ export type AppFeatureName = (typeof AppFeature)[keyof typeof AppFeature];
 export const FEATURE_COMMANDS: Readonly<Record<AppFeatureName, readonly (readonly string[])[]>> = {
   [AppFeature.UsageTokens]: [["usage", "tokens"]],
   [AppFeature.ErrorJson]: [["status"], ["accounts", "list"], ["policy", "check"]],
+  [AppFeature.SwapJson]: [["swap"]],
+  [AppFeature.AppConfirm]: [["swap"]],
 };
 
 export function supportedFeatures(): readonly AppFeatureName[] {

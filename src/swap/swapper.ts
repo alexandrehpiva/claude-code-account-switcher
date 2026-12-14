@@ -235,6 +235,7 @@ export class HotSwapper {
       if (entry === undefined || !(await this.vault.has(to))) {
         throw new SwapRefusedError(
           `account ${to} is not in the vault; run "cca vault import ${to} --from <folder|slot>"`,
+          SwapRefusalCode.NoLogin,
         );
       }
       const from = state.activeAccountId;
@@ -267,7 +268,14 @@ export class HotSwapper {
       };
     } catch (error) {
       if (error instanceof SwapRefusedError) {
-        return { outcome: SwapOutcome.Refused, journalId: null, from: null, to, messages: [error.message] };
+        return {
+          outcome: SwapOutcome.Refused,
+          journalId: null,
+          from: null,
+          to,
+          messages: [error.message],
+          ...(error.code === null ? {} : { refusalCode: error.code }),
+        };
       }
       throw error;
     }
@@ -279,12 +287,16 @@ export class HotSwapper {
     return external === null ? report : { ...report, messages: [external, ...report.messages] };
   }
 
-  /** Reverts the last completed swap: swaps back to the outgoing account (preserves refreshed tokens). */
-  async undo(options: SwapOptions = {}): Promise<SwapReport> {
-    const records = await this.journals.list();
-    const last = [...records]
+  /** The swap that `undo` would revert (the last committed one not yet undone). Reads only; nothing changes. */
+  async lastUndoable(): Promise<JournalRecord | undefined> {
+    return [...(await this.journals.list())]
       .reverse()
       .find((record) => record.outcome === SwapOutcome.Committed && record.undoneBy === null);
+  }
+
+  /** Reverts the last completed swap: swaps back to the outgoing account (preserves refreshed tokens). */
+  async undo(options: SwapOptions = {}): Promise<SwapReport> {
+    const last = await this.lastUndoable();
     if (last === undefined || last.to === null) {
       return refusal("there is no completed swap to undo");
     }
