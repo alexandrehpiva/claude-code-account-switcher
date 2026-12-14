@@ -9,6 +9,10 @@ import { UsageCommandSource } from "./usage-command-source.js";
 import { UsageMeter } from "./usage-meter.js";
 import type { ProcessRunner } from "./usage-source.js";
 
+const STATUSLINE_MAX_AGE_MS = 2 * 60_000;
+/** The router rewrites the header capture on every answered request: a capture older than this is stale. */
+const RATE_LIMIT_MAX_AGE_MS = 10 * 60_000;
+
 export interface DefaultMeterOptions {
   readonly paths: CcaPaths;
   readonly clock: ClockPort;
@@ -39,10 +43,14 @@ export function createDefaultMeter(options: DefaultMeterOptions): UsageMeter {
       new StatuslineSource({
         limitGuardDir: options.limitGuardDir ?? join(paths.userHome, ".claude", "limit-guard"),
         clock,
+        // A reading that comes from a file must be recent to count as a measurement of an account that is being
+        // watched closely: two minutes, not the ten of a status screen.
+        maxAgeMs: STATUSLINE_MAX_AGE_MS,
       }),
       new RateLimitSource({
         clock,
         fileFor: (account) => join(paths.home, "meter-input", `${account.id}.txt`),
+        maxAgeMs: RATE_LIMIT_MAX_AGE_MS,
       }),
       options.commandApplies === undefined
         ? command

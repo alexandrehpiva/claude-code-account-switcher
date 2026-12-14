@@ -42,7 +42,16 @@ export class UsageCommandSource implements UsageSource {
       source: this.kind,
       ...(this.options.defaultTimeZone ? { defaultTimeZone: this.options.defaultTimeZone } : {}),
     });
-    if (sample === null) throw new UsageSourceError("/usage answered in a format that is not recognized");
+    if (sample === null) {
+      throw new UsageSourceError(`/usage answered in a format that is not recognized (${shapeOf(output)})`);
+    }
     return sample;
   }
+}
+
+/** Counts only, never the text: how much the output said and how much of it looks like a usage line. */
+function shapeOf(output: string): string {
+  const lines = output.split(/\r?\n/).filter((line) => line.trim() !== "");
+  const withPercent = lines.filter((line) => /\d\s*%/.test(line)).length;
+  return lines.length === 0 ? "empty output" : `${lines.length} lines, ${withPercent} with a percentage`;
 }

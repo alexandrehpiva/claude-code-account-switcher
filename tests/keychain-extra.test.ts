@@ -115,7 +115,7 @@ describe("FileKeychain (lab backend)", () => {
     // Then
     expect(selection.backend).toBe("file");
     expect(await readdir(join(dir, "lab-keychain"))).toHaveLength(1);
-    expect(createKeychain({ CCA_HOME: dir, CCA_USER_HOME: dir }).backend).toBe("keychain");
+    expect(createKeychain({ CCA_HOME: dir, CCA_USER_HOME: dir }, "macos").backend).toBe("keychain");
   });
 });
 

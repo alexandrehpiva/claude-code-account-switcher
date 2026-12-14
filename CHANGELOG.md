@@ -4,6 +4,75 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [0.5.0] - 2026-12-14
+
+This release makes `cca` usable by someone else on their own computer, without the WhatsApp assistant: it installs with one command on macOS and WSL2, tells you about swaps with desktop notifications, checks for its own updates and ships a skill that teaches an agent to operate and fix it.
+
+### Added
+
+- `burnExpiring` (on by default): an account whose week resets within `harvestWeekHours` is used up to its limit, ignoring the threshold, the near-reset ceiling and the minimum interval; when its 5 hour window blocks, another account takes over, and it comes back when the window reopens, until the week resets. Never asks anyone. Turn it off with `cca auto enable --no-burn-expiring`, `cca auto config --no-burn-expiring`, `CCA_AUTO_BURN_EXPIRING=0` or the new `cca_setting` MCP tool (read or change this one setting; journaled as `config.change`). New scenario `cca auto simulate --scenario burn-expiring`. With it off, decisions are unchanged.
+- `cca update check [--json] [--force]`, `cca update apply [--dry-run]` and `cca update config`: a cached (24 h by default), silent-when-offline check for a newer release tag in the repository (the checkout's `origin`, so a fork follows itself; configurable), and an explicit, reversible update of a clean checkout. Nothing updates by itself and nothing is sent anywhere.
+- `scripts/install.sh`: one-command installer (clone, build, link `cca` and the skill) for macOS and WSL2.
+- Linux and WSL2 support, chosen by platform with no configuration. The default login is `~/.claude/.credentials.json`; the vault and backups are `0600` files in `~/.claude-accounts/vault` (no encryption at rest, see the security model). Auto-swap, the guard and the router are scheduled as systemd user units behind the same commands, with a message that says how to enable systemd when it is off. The guard skips the Keychain checks and says so, looks in `~/.vscode-server/extensions`, and checks the `.credentials.json` mark. Open sessions are read from `/proc`. `cca vscode-setting` uses the Linux terminal key. The limit hook is now POSIX `sh` and no longer needs zsh. macOS behaviour is unchanged. See `docs/WSL.md`.
+- Desktop notifications from the daemon itself, so `cca` is self-sufficient without the WhatsApp assistant: macOS through `osascript` (`display notification`), WSL through `powershell.exe` (a Windows toast, with a tray balloon if the toast cannot be shown) and Linux through `notify-send`. The channel order is now `notify.command`, then the WhatsApp assistant when it is installed and connected, then the desktop notification, then the terminal/log fallback; nothing changes while `wa` works. Programs are found, not guessed; messages travel as data (AppleScript `argv`, base64 JSON on standard input for PowerShell, an argument after `--` for `notify-send`), with no shell, a hard timeout and a fixed error text. Alarms (a failing measurement, a stopped monitor, an account returning) also fall back to the desktop when the assistant is missing, instead of being retried forever.
+- `notify` block of `auto.json`: `channel` (`auto`, `whatsapp`, `os`, `none`), `kinds` (`swap`, `refusal`, `guardPause`, `alarm`, each can be turned off) and `dialogTimeoutSeconds`. `notify.command` keeps working unchanged.
+- `cca notify status` (which channel the next message would take and why the others are not used), `cca notify test` (one harmless test message; `--ask` also a Yes/No dialog) and `cca notify ask "<question>" --button A --button B` (a dialog with one to three buttons: macOS `display dialog` with `giving up after`, a Windows Forms dialog through WSL, `zenity` or `kdialog` on Linux; a timeout, a closed window or no graphical session is "no answer" and the process is killed at a hard limit).
+- MCP tool `cca_ask_owner` (offered when the machine has a desktop channel): an agent asks the owner a one-to-three-button question in a desktop dialog and gets the button pressed, or "no answer". One dialog at a time, five in ten minutes. `CCA_NOTIFY_OS=off` switches the desktop channel off for a process.
+- The router is now an interceptor. A plan-limit 429 no longer reaches the agents while another account has room: the first one puts the account on hold until its window resets (in the same `observedRejections` registry auto-swap uses), a single swap runs for everyone (`cca auto --unattended --apply --limit-hit`, journaled as always), requests that would have used the held account wait in the router, and when the slot has moved they are released in order, `releaseSpacingMs` apart, and repeated with the credential now in the slot. In-flight requests that come back with a plan limit join the same swap. A request never waits more than `maxWaitSeconds` (default 90): after it, or when no account has room or the swap fails, the original 429 is handed back untouched and the owner is told once on WhatsApp. Sessions of another account (their own `CLAUDE_CONFIG_DIR`) are never moved onto the slot's account. Streams in progress are never cut.
+- Preventive swap: every answered request writes the `anthropic-ratelimit-unified-*` utilization to `meter-input/<account>.txt` (the file the meter already reads; the meter now ignores a capture older than 10 minutes), and a swap is asked for when the worse window reaches `preventivePercent` (default 99).
+- `router.json` gets an `interceptor` block (`enabled`, `maxWaitSeconds`, `releaseSpacingMs`, `preventivePercent`, `maxQueued`). Held request bodies are limited in memory (24 MiB each, 256 MiB together); beyond the limits, or if the gate itself fails, the request is forwarded straight (fail-open).
+- Watchdog from outside the monitor: the `guard` job now runs every 5 minutes and reads the heartbeat of the `auto` job. A stopped job, a hung one (live process, no tick) or one that ticks but does not measure is restarted with `launchctl kickstart -k` (up to 3 times per incident) and the assistant is told once per incident (once more if the restarts did not cure it). `cca guard watchdog` runs one pass by hand.
+- The `auto` job checks the guard heartbeat in turn (restarts the guard and tells once if it stays silent), `cca guard status` warns about a silent guard and `cca_status` (MCP) returns a `health` block for both jobs.
+
+### Fixed
+
+- The frontmatter of the `claude-accounts` skill is valid YAML again: the description lines were not indented, so Claude Code listed the skill without its description.
+- `CCA_AUTO_BURN_EXPIRING` and `CCA_NOTIFY_OS`, when set at install time, reach every scheduled job (launchd and systemd), and the router applies `CCA_AUTO_BURN_EXPIRING` to its headroom verdict.
+- The over-threshold alarm no longer fires when the tool kept the active account on purpose (stay near a reset, a reservation, the minimum interval, no lighter account); it still fires when the swap failed to move it.
+- An independent login (`cca vault login <id> --replace`) done while the account was still live in the slot is no longer overwritten by the older, shared slot token when the account leaves the slot, and `cca status` no longer calls it an obsolete copy.
+- A usage limit that Claude Code already refused (a 429 or a `rate_limit_event` with status `rejected`, or a window measured at 100%) stays on that account until the window resets. A later `/usage` that still shows headroom no longer heals the vault copy and swaps the slot back onto the account that just ran out.
+
+## [0.4.0] - 2026-12-11
+
+This release answers the request that the monitor never again leaves an account to run out while another one has room: it leaves earlier, looks faster the closer it gets, tells an agent exactly what broke when it cannot measure, and refuses an account whose folder was logged in as someone else.
+
+### Changed
+
+- The default swap threshold is 85% (it was 90%), for the 5 h window and the week. `auto.json` keeps whatever it already says.
+- The default `checkMinSeconds` is 10 and `minMeasureSeconds` is 5. The interval now counts from the start of a measurement.
+- An account that cannot be measured is retried once a minute instead of twice the minimum.
+- `cca status --live` measures for real (it ignored a cache younger than 5 minutes before).
+
+### Added
+
+- Adaptive pace of the active account: 5 minutes below 60%, 2 minutes from 60 to 75%, then 60 seconds shrinking to the minimum at the exit, and never so long that six readings do not fit before the exit at the current rate. A scheduled run stays in the process and measures again by itself while the wait is 45 seconds or less (a burst of up to 10 minutes), under a measurement lock so two measurements never overlap.
+- Projection to the threshold: a window that would reach the exit before the next reading is in hand makes the account leave now (`exit-projected`).
+- Only the active account is measured every run; the others every `inactiveMeasureSeconds` (240) and from the cache in between. New `measureLatencySeconds` (30).
+- Alarm for a failing measurement: after `unmeasuredSwapRounds` runs (3) one alarm wakes the session with the exact error (kind of process failure, or the shape of an unrecognized `/usage` output), what may have changed and what to do; it is not repeated while the error is the same, and one message goes out when the measurement works again. With it the slot already moves to the account with the most real headroom, or, when none qualifies, the alarm lists every account with the reason and the time the first one returns.
+- Identity guard: a registered folder logged in as a different account, or as another registered account, is not eligible, is not measured and is not counted as headroom; `cca status` and `cca_status` say why, the owner is told once, and it is accepted again on its own when the folder holds the right login. The usage cache drops a sample taken under another identity.
+- Minimum gain (`minDestinationGainPercent`, 5) for a destination above the threshold, so two accounts between 85 and 96% do not trade places; the last headroom (`emergencySlackPercent`, 1) is accepted when the active account is blocked, at 99% or about to overflow.
+- Effective slack across the two windows (`weekPerFiveHourPoint`, `fiveHourRenewalMinutes`): the points of 5 h an account can still spend before any limit, weighing the week against the window and the window's coming reset. See the README.
+- When every account is spent, the slot moves to the one that returns first (`moveToFirstReturn`), one notice names the time, and when one returns a single alarm lists the sessions that stopped (id, folder, time, last action, resume command) without waking any. Transcripts with a limit record trigger an immediate fresh measurement.
+- Stale vault copies: when the active account is within 15 points of the threshold (or cannot be measured) and a parked account has a stale vault copy but its own folder is logged in as the same account, measured in both windows with headroom, the copy is refreshed from the folder before deciding (`vault-copy-healed` event) instead of dropping the account. If that is not possible, the over-threshold alarm now names the free account, why it was left out and the command to fix it, once.
+- A reserved active account at the ceiling leaves; an old reading no longer stands in for an account that could not be measured now; the first tick after a silent gap raises an alarm.
+
+## [0.3.0] - 2026-12-11
+
+This release answers an incident in which the active account hit its limit while the automatic swap kept saying "not measured": `claude -p /usage` had started to print elapsed-time segments, which the parser could not read.
+
+### Fixed
+
+- `/usage` parser: the lines now carry elapsed-time segments (`23% used · 19m of 5h · resets ...`, `... · day 3 of 7 · resets ...`), which made the whole line unreadable, so the account counted as "not measured" or lost its weekly figure. The `Session (5hr)`, `Weekly (7 day)` and `Weekly <model>` headings are read too.
+- An account whose week (or 5 h) was not measured no longer counts as free: headroom is the larger of both windows, and the auto-swap and `cca choose` do not pick it.
+- `cca swap --wait` now also retries a swap refused only because open sessions wrote the slot a moment ago.
+
+### Added
+
+- `cca mcp`: MCP server (`cca_status`, `cca_recommend`, `cca_swap`, `cca_undo`) so agents swap without the typed confirmation; the checks live in the tools, who asked goes to the journal (`requestedBy`, origin `agent`) and the owner is told on every swap.
+- Auto-swap leaves an active account that cannot be measured for `unmeasuredSwapRounds` runs (default 3) when another account is measured in both windows with headroom, and raises an alarm (`wa notify`, optional `alarmSessionId` to wake a session) when measuring keeps failing or the active account is past the threshold without a swap.
+
 ## [0.2.0] - 2026-12-09
 
 This release answers an incident in which every account ran out of window in turn, the monitor looked at the clock only every five minutes while it waited, the open sessions that had stopped were never told about the new account, and nobody could say who had triggered a swap.

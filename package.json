@@ -1,6 +1,6 @@
 {
   "name": "claude-code-account-switcher",
-  "version": "0.2.0",
+  "version": "0.5.0",
   "description": "Claude Code Account Switcher: account registry, usage meter, per-account launcher and hot swap of the default credential slot.",
   "type": "module",
   "license": "MIT",
@@ -12,7 +12,14 @@
     "account-switcher",
     "usage",
     "keychain",
-    "macos"
+    "macos",
+    "linux",
+    "wsl",
+    "systemd"
+  ],
+  "os": [
+    "darwin",
+    "linux"
   ],
   "engines": {
     "node": ">=24"

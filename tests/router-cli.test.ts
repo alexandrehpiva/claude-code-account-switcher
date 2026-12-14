@@ -20,6 +20,10 @@ class FakeCommands implements CommandRunner {
   failBootstrap = false;
   failKickstart = false;
   failBootout = false;
+  /** `systemctl --user` does not answer (no systemd user manager). */
+  failSystemctl = false;
+  /** One `systemctl --user` verb is refused while the manager answers. */
+  failSystemctlVerb: string | null = null;
   async run(command: string, args: readonly string[], input?: string): Promise<string> {
     this.calls.push({ command, args, input });
     if (command === "launchctl" && args[0] === "kickstart" && this.failKickstart) {
@@ -31,7 +35,12 @@ class FakeCommands implements CommandRunner {
     if (command === "launchctl" && args[0] === "bootstrap" && this.failBootstrap) {
       throw new CommandError("refused", "");
     }
+    if (command === "systemctl" && this.failSystemctl) throw new CommandError("refused", "");
+    if (command === "systemctl" && args[1] === this.failSystemctlVerb) throw new CommandError("refused", "");
     return "";
+  }
+  systemctlVerbs(): string[] {
+    return this.calls.filter((call) => call.command === "systemctl").map((call) => call.args.join(" "));
   }
   verbs(): string[] {
     return this.calls.filter((call) => call.command === "launchctl").map((call) => call.args[0] ?? "");
@@ -98,6 +107,7 @@ async function runRouter(args: string[], extra: Partial<RouterCliDeps> = {}): Pr
   const result: Out = { out: [], err: [], exitCode: 0 };
   const program = new Command("cca").exitOverride();
   registerRouterCommands(program, {
+    platform: "macos",
     ...deps(extra),
     io: { out: (text) => result.out.push(text), err: (text) => result.err.push(text) },
     setExitCode: (code) => {
@@ -107,6 +117,9 @@ async function runRouter(args: string[], extra: Partial<RouterCliDeps> = {}): Pr
   await program.parseAsync(["router", ...args], { from: "user" });
   return result;
 }
+
+const runLinuxRouter = (args: string[], extra: Partial<RouterCliDeps> = {}) =>
+  runRouter(args, { platform: "linux", ...extra });
 
 const readSettings = async () => JSON.parse(await readFile(settingsFile, "utf8")) as Record<string, unknown>;
 
@@ -147,6 +160,13 @@ describe("cca router install / uninstall", () => {
     expect(JSON.parse(await readFile(box.paths.routerConfigFile, "utf8"))).toEqual({
       version: 1,
       port: 21000,
+      interceptor: {
+        enabled: true,
+        maxWaitSeconds: 90,
+        releaseSpacingMs: 150,
+        preventivePercent: 99,
+        maxQueued: 256,
+      },
     });
     expect(((await readSettings()).env as Record<string, string>).ANTHROPIC_BASE_URL).toBe(
       "http://127.0.0.1:21000",
@@ -262,6 +282,109 @@ describe("cca router install / uninstall", () => {
     // Then
     expect(run.err.join("\n")).toContain("is not valid JSON");
     expect(await readFile(settingsFile, "utf8")).toBe("{ broken");
+  });
+});
+
+describe("cca router on Linux (systemd user service)", () => {
+  const unitFile = () => join(box.paths.systemdUserDir, "cca-router.service");
+
+  it("given install on Linux, when it runs, then it writes cca-router.service (always restarted, no secret), enables and starts it, and only then points settings at the router", async () => {
+    // Given
+    await writeFile(settingsFile, JSON.stringify({ env: { FOO: "bar" } }));
+    // When
+    const run = await runLinuxRouter(["install"]);
+    // Then
+    expect(run.exitCode).toBe(0);
+    const unit = await readFile(unitFile(), "utf8");
+    expect(unit).toContain(`ExecStart="/fake/bin/node" "${mainScript}" "router" "serve"`);
+    expect(unit).toContain("Restart=always");
+    expect(unit).toContain("WantedBy=default.target");
+    expect(unit).not.toContain("token");
+    expect(commands.systemctlVerbs()).toEqual([
+      "--user show-environment",
+      "--user daemon-reload",
+      "--user enable cca-router.service",
+      "--user restart cca-router.service",
+    ]);
+    expect(commands.verbs()).toEqual([]);
+    const settings = (await readSettings()).env as Record<string, string>;
+    expect(settings.ANTHROPIC_BASE_URL).toBe("http://127.0.0.1:20992");
+    expect(settings.FOO).toBe("bar");
+  });
+
+  it("given no systemd user manager, when installing on Linux, then it fails with the WSL fix and touches neither the unit folder nor settings", async () => {
+    // Given
+    commands.failSystemctl = true;
+    // When
+    const run = await runLinuxRouter(["install"]);
+    // Then
+    expect(run.exitCode).toBe(1);
+    expect(run.err.join("\n")).toContain("systemd=true");
+    expect(run.err.join("\n")).toContain("wsl --shutdown");
+    await expect(stat(unitFile())).rejects.toThrow();
+    await expect(readFile(settingsFile, "utf8")).rejects.toThrow();
+  });
+
+  it("given an installed router, when uninstalling on Linux, then the unit is disabled and removed and settings come back as they were", async () => {
+    // Given
+    const original = { env: { FOO: "bar" } };
+    await writeFile(settingsFile, JSON.stringify(original));
+    await runLinuxRouter(["install"]);
+    commands.calls.length = 0;
+    // When
+    const run = await runLinuxRouter(["uninstall"]);
+    // Then
+    expect(run.exitCode).toBe(0);
+    expect(commands.systemctlVerbs()).toContain("--user disable --now cca-router.service");
+    await expect(stat(unitFile())).rejects.toThrow();
+    expect(await readSettings()).toEqual(original);
+  });
+
+  it("given systemctl refuses each step, when installing, stopping and uninstalling on Linux, then settings stay safe and each message says what happened", async () => {
+    // Given
+    commands.failSystemctlVerb = "enable";
+    // When
+    const install = await runLinuxRouter(["install"]);
+    commands.failSystemctlVerb = null;
+    await runLinuxRouter(["install"]);
+    commands.failSystemctlVerb = "stop";
+    const stop = await runLinuxRouter(["stop"]);
+    commands.failSystemctlVerb = "disable";
+    const uninstall = await runLinuxRouter(["uninstall"]);
+    commands.failSystemctlVerb = null;
+    commands.failSystemctl = true;
+    const without = await runLinuxRouter(["uninstall"]);
+    // Then
+    expect(install.exitCode).toBe(1);
+    expect(install.err.join("\n")).toContain("systemctl --user enable --now cca-router.service");
+    expect(stop.out.join("\n")).toContain("nothing to stop");
+    expect(uninstall.out.join("\n")).toContain("systemctl --user status cca-router.service");
+    expect(without.out.join("\n")).toContain("systemd is not running");
+  });
+
+  it("given status, start and stop on Linux, when they run, then they talk to systemd and say systemd, not launchd", async () => {
+    // Given
+    await runLinuxRouter(["install"]);
+    commands.calls.length = 0;
+    // When
+    const status = await runLinuxRouter(["status"]);
+    const stop = await runLinuxRouter(["stop"]);
+    const start = await runLinuxRouter(["start"]);
+    // Then
+    expect(status.out.join("\n")).toContain("systemd schedule: installed.");
+    expect(status.out.join("\n")).not.toContain("launchd");
+    expect(commands.systemctlVerbs()).toContain("--user stop cca-router.service");
+    expect(commands.systemctlVerbs()).toContain("--user restart cca-router.service");
+    expect(stop.exitCode).toBe(0);
+    expect(start.exitCode).toBe(0);
+    expect(commands.verbs()).toEqual([]);
+  });
+
+  it("given a router that was never installed, when running status on Linux, then it says the systemd schedule is not installed", async () => {
+    // When
+    const run = await runLinuxRouter(["status"]);
+    // Then
+    expect(run.out.join("\n")).toContain("systemd schedule: not installed.");
   });
 });
 

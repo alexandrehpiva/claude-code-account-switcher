@@ -16,6 +16,8 @@ export interface BinaryDiscoveryDeps {
   readonly resolveExecutable: (name: string) => Promise<string | null>;
   /** `~/.vscode/extensions` (injectable). */
   readonly extensionsDir: string;
+  /** Every extensions folder to look in (Linux and WSL2 add `~/.vscode-server/extensions`). Default: `[extensionsDir]`. */
+  readonly extensionsDirs?: readonly string[];
   readonly fileExists: (file: string) => Promise<boolean>;
   /** Default: `readdir`. Missing folder = empty list. */
   readonly listDirectory?: (directory: string) => Promise<readonly string[]>;
@@ -73,18 +75,20 @@ export async function discoverBinaries(deps: BinaryDiscoveryDeps): Promise<reado
       // the PATH claude did not answer: only the extension is left
     }
   }
-  let folders: readonly string[] = [];
-  try {
-    folders = await (deps.listDirectory ?? ((directory: string) => readdir(directory)))(deps.extensionsDir);
-  } catch {
-    folders = [];
-  }
-  for (const folder of [...folders].sort()) {
-    const version = parseExtensionFolder(folder);
-    if (version === null) continue;
-    const candidate = join(deps.extensionsDir, folder, ...EXTENSION_BINARY_PARTS);
-    if (await deps.fileExists(candidate)) {
-      found.push({ path: await resolvePath(candidate), version, source: BinarySource.Extension });
+  for (const extensionsDir of deps.extensionsDirs ?? [deps.extensionsDir]) {
+    let folders: readonly string[] = [];
+    try {
+      folders = await (deps.listDirectory ?? ((directory: string) => readdir(directory)))(extensionsDir);
+    } catch {
+      folders = [];
+    }
+    for (const folder of [...folders].sort()) {
+      const version = parseExtensionFolder(folder);
+      if (version === null) continue;
+      const candidate = join(extensionsDir, folder, ...EXTENSION_BINARY_PARTS);
+      if (await deps.fileExists(candidate)) {
+        found.push({ path: await resolvePath(candidate), version, source: BinarySource.Extension });
+      }
     }
   }
   const byVersion = new Map<string, ClaudeBinary>();

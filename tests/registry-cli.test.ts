@@ -175,11 +175,11 @@ describe("cli: registry, meter and policy commands", () => {
     await mkdir(join(box.home, "meter-input"), { recursive: true });
     await writeFile(
       join(box.home, "meter-input", "claude-2.txt"),
-      "anthropic-ratelimit-unified-5h-utilization: 0.10\nanthropic-ratelimit-unified-5h-reset: 1798588800\n",
+      "anthropic-ratelimit-unified-5h-utilization: 0.10\nanthropic-ratelimit-unified-5h-reset: 1798588800\nanthropic-ratelimit-unified-7d-utilization: 0.10\nanthropic-ratelimit-unified-7d-reset: 1798588800\n",
     );
     await writeFile(
       join(box.home, "meter-input", "claude-1.txt"),
-      "anthropic-ratelimit-unified-5h-utilization: 0.90\nanthropic-ratelimit-unified-5h-reset: 1798588800\n",
+      "anthropic-ratelimit-unified-5h-utilization: 0.90\nanthropic-ratelimit-unified-5h-reset: 1798588800\nanthropic-ratelimit-unified-7d-utilization: 0.10\nanthropic-ratelimit-unified-7d-reset: 1798588800\n",
     );
     output.length = 0;
 
@@ -204,7 +204,7 @@ describe("cli: registry, meter and policy commands", () => {
     await mkdir(join(box.home, "meter-input"), { recursive: true });
     await writeFile(
       join(box.home, "meter-input", "claude-2.txt"),
-      "anthropic-ratelimit-unified-5h-utilization: 0.10\nanthropic-ratelimit-unified-5h-reset: 1798588800\n",
+      "anthropic-ratelimit-unified-5h-utilization: 0.10\nanthropic-ratelimit-unified-5h-reset: 1798588800\nanthropic-ratelimit-unified-7d-utilization: 0.10\nanthropic-ratelimit-unified-7d-reset: 1798588800\n",
     );
     await writeFile(
       join(box.home, "meter-input", "claude-4.txt"),

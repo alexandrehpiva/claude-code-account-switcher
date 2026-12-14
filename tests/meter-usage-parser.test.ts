@@ -15,6 +15,54 @@ const USAGE_OUTPUT = [
 ].join("\n");
 
 describe("meter: /usage parsing", () => {
+  it("given the current /usage format with elapsed-time segments, when parsing, then percentages and resets are read", () => {
+    // Given
+    const output = [
+      "You are currently using your subscription to power your Claude Code usage",
+      "",
+      "Current session: 23% used · 19m of 5h · resets Dec 11 at 7:10pm (America/Sao_Paulo)",
+      "Current week (all models): 99% used · day 3 of 7 · resets Dec 16 at 9am (America/Sao_Paulo)",
+      "Current week (Fable): 0% used · resets Dec 16 at 9am (America/Sao_Paulo)",
+      "Last 24h · 13296 requests · 111 sessions",
+      "  91%  Review sessions active over many hours",
+    ].join("\n");
+
+    // When
+    const lines = parseUsageOutput(output);
+    const sample = usageLinesToSample(lines, { accountId: "a", now: NOW, source: "usage-command" });
+
+    // Then
+    expect(lines.map((line) => [line.kind, line.usedPercent])).toEqual([
+      ["session", 23],
+      ["week", 99],
+      ["week_model", 0],
+    ]);
+    expect(sample).toMatchObject({ fiveHourPercent: 23, weeklyPercent: 99, blocked: false });
+    expect(sample?.weeklyResetsAt).toBe("2026-12-16T12:00:00.000Z");
+  });
+
+  it("given the Session (5hr) / Weekly (7 day) / Weekly Fable headings, when parsing, then they map to session, week and per-model week", () => {
+    // Given
+    const output = [
+      "Session (5hr): 12% used · resets 7:10pm (America/Sao_Paulo)",
+      "Weekly (7 day): 100% used · resets Dec 16 at 9am (America/Sao_Paulo)",
+      "Weekly Fable: 3% used · resets Dec 16 at 9am (America/Sao_Paulo)",
+    ].join("\n");
+
+    // When
+    const lines = parseUsageOutput(output);
+
+    // Then
+    expect(lines.map((line) => [line.kind, line.usedPercent])).toEqual([
+      ["session", 12],
+      ["week", 100],
+      ["week_model", 3],
+    ]);
+    expect(usageLinesToSample(lines, { accountId: "a", now: NOW, source: "usage-command" })?.blocked).toBe(
+      true,
+    );
+  });
+
   it("given /usage output, when parsing, then it recognizes session, week and per-model week and ignores the rest", () => {
     // When
     const lines = parseUsageOutput(USAGE_OUTPUT);

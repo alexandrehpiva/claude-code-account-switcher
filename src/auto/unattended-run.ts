@@ -1,17 +1,23 @@
 import { join } from "node:path";
 import { Origin, type OriginName, originOfRun } from "../core/origin.js";
 import type { CcaPaths } from "../core/paths.js";
-import type { ClockPort } from "../core/types.js";
+import type { PlatformName } from "../core/platform.js";
+import type { ClockPort, UsageSample } from "../core/types.js";
 import { GuardService } from "../guard/guard-service.js";
 import { pausedBySentinelText } from "../guard/messages.js";
 import { AccountSource } from "../integration/account-source.js";
 import { type CcaEvent, EventLog, EventType } from "../integration/events.js";
-import { isAnthropicMeasurable } from "../integration/slot-model.js";
+import { type AccountView, isAnthropicMeasurable } from "../integration/slot-model.js";
 import { createDefaultMeter } from "../meter/default-meter.js";
+import { bothWindowsMeasured, headroomPercent } from "../meter/usage-math.js";
 import { MeterOrigin } from "../meter/usage-meter.js";
 import type { ProcessRunner } from "../meter/usage-source.js";
+import { raiseAlarm } from "../notify/alarm.js";
+import { alarmRouteOf } from "../notify/alarm-route.js";
 import { createNotifier } from "../notify/create-notifier.js";
 import { type ExecutableResolver, type Notifier, NotifyChannel } from "../notify/notifier.js";
+import type { OsChannelDeps } from "../notify/os-channel.js";
+import { NotifyKind, resolveNotifySettings } from "../notify/settings.js";
 import { PolicyStore } from "../policy/policy-store.js";
 import { ReservationStore } from "../registry/reservations.js";
 import { SwapOutcome } from "../swap/constants.js";
@@ -19,12 +25,29 @@ import { SwapRefusalCode } from "../swap/errors.js";
 import { type ProcessAliveCheck, systemProcessAlive } from "../swap/lock.js";
 import type { HotSwapper } from "../swap/swapper.js";
 import { DetachedClaudeLauncher, type WakeLauncher } from "../wake/detached-launcher.js";
+import { type LimitSignal, scanTranscriptsForLimit } from "../wake/limit-scan.js";
+import { describeStalledSessions } from "../wake/session-brief.js";
+import { StalledSessionStore } from "../wake/stalled-sessions.js";
 import { hasSessionsToWake, runWake, WakeTrigger } from "../wake/wake-run.js";
 import type { AutoConfig } from "./auto-config.js";
 import { type AutoState, AutoStateStore, nextHarvestState } from "./auto-state.js";
-import { type CheckInterval, checkIntervalAfter } from "./check-interval.js";
+import { type CheckInterval, CheckReason, checkIntervalAfter } from "./check-interval.js";
+import { MEASURE_GAP_SECONDS } from "./check-pace.js";
 import type { CommandRunner } from "./command-runner.js";
-import { noCandidateText, swapDoneText, swapFailedText, swapRefusedText } from "./messages.js";
+import { announceIdentityIssues } from "./identity-alert.js";
+import {
+  labelOf,
+  measurementRecoveredText,
+  noCandidateText,
+  noGainText,
+  overThresholdAlarmText,
+  recoveredAlarmText,
+  swapDoneText,
+  swapFailedText,
+  swapRefusedText,
+  unmeasuredAlarmText,
+} from "./messages.js";
+import { applyObservedRejections, nextObservedRejections, observedWindowOf } from "./observed-rejection.js";
 import { discoverOpenFolders } from "./open-folders.js";
 import { RunLock } from "./run-lock.js";
 import {
@@ -38,6 +61,9 @@ import {
 } from "./swap-delivery.js";
 import {
   decideUnattended,
+  isDeliberateKeep,
+  RejectionCode,
+  rejectionPhrase,
   UnattendedAction,
   type UnattendedDecision,
   UnattendedReason,
@@ -45,7 +71,13 @@ import {
   worstUsage,
 } from "./unattended-decision.js";
 import { UsageHistoryStore } from "./usage-history.js";
+import { folderSource, type HealCandidate, healCandidates, healIsNeeded } from "./vault-heal.js";
 
+/** While every account is spent, the others are measured at least this often (s). */
+const EXHAUSTED_MEASURE_SECONDS = 60;
+/** Sessions that stopped up to this long before the monitor noticed the exhaustion still count as stopped by it. */
+const RECOVERY_LOOKBACK_MS = 60 * 60_000;
+const UNMEASURED_KEY_PREFIX = "unmeasured:";
 const NOTIFY_SENT = "sent";
 const NOTIFY_FAILED = "failed";
 const NOTIFY_FALLBACK = "fallback";
@@ -66,6 +98,12 @@ export interface UnattendedContext {
   readonly fresh?: boolean;
   /** Claude Code just reported a limit (the limit hook): measures fresh and any exit skips the minimum interval between swaps. */
   readonly limitHit?: boolean;
+  /** Account that was active when the transcript limit was seen. Absent = the active account of this run. */
+  readonly limitAccountId?: string | null;
+  /** `resetsAt` from that transcript record, when it names one. */
+  readonly limitResetsAt?: string | null;
+  /** Window named by that record, already mapped (`five-hour` / `week`). */
+  readonly limitWindow?: "five-hour" | "week" | null;
   /** The run was asked for by an external client (`cca limit-hit`): only changes the origin written to events, journals and the log. */
   readonly client?: boolean;
   /** A run of the schedule: it measures again (ignoring the cache) when the last real measurement is older than `minMeasureSeconds`. */
@@ -74,12 +112,16 @@ export interface UnattendedContext {
   readonly config: AutoConfig;
   readonly swapper: HotSwapper;
   readonly clock: ClockPort;
+  /** Default: macOS. Picks how open sessions are found and how the alarm tells the user to restart the jobs. */
+  readonly platform?: PlatformName;
   readonly meterRunner: ProcessRunner;
   readonly claudeCommand: string;
   readonly timeZone: string;
   readonly commands: CommandRunner;
   /** Tests only: replaces the notification sending. Default: `notify.command` from auto.json, else WhatsApp with fallback. */
   readonly notifier?: Notifier;
+  /** The desktop notification channel of this machine; absent = none (tests). */
+  readonly os?: OsChannelDeps;
   /** Finds `wa` (and any program) on the PATH. Absent = `wa` counts as not installed. */
   readonly resolveExecutable?: ExecutableResolver;
   /** Terminal for the fallback notification; null/absent = no terminal. */
@@ -121,6 +163,67 @@ export interface DueContext {
 }
 
 /**
+ * Concrete limit signal: a session transcript (`~/.claude/projects`) got a limit record (`rate_limit_event` rejected,
+ * or an API error 429 / `rate_limit_error`) since the last look. It does not wait for the next check: the run that
+ * follows measures fresh and treats the active account as having hit a limit (`limitHit`), and the sessions that
+ * stopped are recorded for the alarm. The rejection also sticks (`observedRejections`) until that window resets,
+ * so a later `/usage` that still shows headroom cannot swap the slot back onto it. Only the default slot's
+ * sessions are covered (accounts with their own folder keep their transcripts elsewhere). Reads only the end of
+ * the few transcripts changed in the last minutes.
+ */
+export interface LimitDetection {
+  readonly hit: boolean;
+  readonly accountId: string | null;
+  readonly resetsAt: string | null;
+  readonly window: "five-hour" | "week" | null;
+}
+
+const NO_LIMIT: LimitDetection = { hit: false, accountId: null, resetsAt: null, window: null };
+
+export async function detectLimitSignal(
+  context: Pick<DueContext, "paths" | "clock">,
+  apply: boolean,
+): Promise<LimitDetection> {
+  const { paths, clock } = context;
+  const store = new AutoStateStore(paths.autoStateFile);
+  const state = await store.load();
+  const now = clock.now();
+  const since = state.lastLimitScanAt === null ? now : new Date(state.lastLimitScanAt);
+  let signals: LimitSignal[];
+  try {
+    signals = await scanTranscriptsForLimit(join(paths.userHome, ".claude", "projects"), now, since);
+  } catch {
+    return NO_LIMIT;
+  }
+  if (apply) await store.update({ lastLimitScanAt: now.toISOString() });
+  if (signals.length === 0) return NO_LIMIT;
+  const active = (await new AccountSource(paths).load()).state.activeAccountId;
+  if (apply) {
+    const stalled = new StalledSessionStore(paths.stalledSessionsFile, clock);
+    for (const signal of signals) {
+      await stalled.record({
+        sessionId: signal.sessionId,
+        cwd: signal.cwd,
+        transcriptPath: signal.transcriptPath,
+        pid: null,
+        accountId: active,
+        at: signal.at,
+        errorType: "rate_limit",
+      });
+    }
+  }
+  const newest = signals.reduce((best, signal) =>
+    Date.parse(signal.at) >= Date.parse(best.at) ? signal : best,
+  );
+  return {
+    hit: true,
+    accountId: active,
+    resetsAt: newest.resetsAt,
+    window: observedWindowOf(newest.window),
+  };
+}
+
+/**
  * Is a scheduled run due? The run measures from `nextCheckAt` on (see `checkIntervalAfter`); the ticks before it
  * exit at once without measuring, deciding or logging. No recorded time = due. Even before `nextCheckAt` the run
  * becomes due when the files that Claude Code itself keeps current (statusline, rate-limit headers; no process is
@@ -141,7 +244,11 @@ export async function isCheckDue(context: DueContext): Promise<boolean> {
     claudeCommand: context.claudeCommand,
     timeZone: context.timeZone,
   });
-  const [reading] = await meter.measure([active.account], { live: false, fresh: true });
+  const [reading] = await meter.measure([active.account], {
+    live: false,
+    fresh: true,
+    identity: snapshot.liveHashes,
+  });
   if (reading === undefined || !reading.measured) return false;
   const worst = worstUsage(reading.sample, clock.now());
   return worst !== null && (worst.window === WorstWindow.Blocked || worst.percent >= config.ceilingPercent);
@@ -158,17 +265,23 @@ export async function isCheckDue(context: DueContext): Promise<boolean> {
  * clears the record.
  */
 export async function runUnattendedCycle(context: UnattendedContext): Promise<UnattendedResult> {
+  const startedAt = context.clock.now();
   const result = await runCycle(context);
   if (!context.apply) return { ...result, nextCheck: null };
-  return { ...result, nextCheck: await recordNextCheck(context, result) };
+  return { ...result, nextCheck: await recordNextCheck(context, result, startedAt) };
 }
 
 type CycleResult = Omit<UnattendedResult, "nextCheck">;
 
-/** Decides when the next scheduled run should measure and writes it to `auto-state.json`. */
+/**
+ * Decides when the next scheduled run should measure and writes it to `auto-state.json`. The interval counts from
+ * the start of this cycle, so a short interval is the spacing between measurements and not measurement plus wait;
+ * a measurement that took longer than the interval pushes the next one to just after this one ended.
+ */
 async function recordNextCheck(
   context: UnattendedContext,
   result: CycleResult,
+  startedAt: Date,
 ): Promise<CheckInterval & { at: string }> {
   const { paths, config, clock } = context;
   const swapAttempted = result.outcome !== null;
@@ -176,7 +289,11 @@ async function recordNextCheck(
     ? // After a swap, or a refused or failed attempt: confirm the new situation soon.
       { seconds: config.checkMinSeconds, reason: "urgent" }
     : checkIntervalAfter(result.decision, config, clock.now());
-  const at = new Date(clock.now().getTime() + interval.seconds * MS_PER_SECOND).toISOString();
+  const finished = clock.now().getTime();
+  // After a swap, or when waiting for a reset, the interval counts from now: it is a wait, not a cadence.
+  const cadence = swapAttempted || interval.reason === CheckReason.Waiting;
+  const target = (cadence ? finished : startedAt.getTime()) + interval.seconds * MS_PER_SECOND;
+  const at = new Date(Math.max(target, finished + MEASURE_GAP_SECONDS * MS_PER_SECOND)).toISOString();
   const store = new AutoStateStore(paths.autoStateFile);
   await store.update({ nextCheckAt: at });
   return { ...interval, at };
@@ -196,7 +313,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
     await events.append(externalSwitchEvent(config, clock.now(), external));
   }
 
-  const snapshot = await new AccountSource(paths).load();
+  let snapshot = await new AccountSource(paths).load();
   const activeId = snapshot.state.activeAccountId;
   const blocked = new Set(snapshot.views.filter((view) => !view.runnableNow).map((view) => view.account.id));
   const meter = createDefaultMeter({
@@ -215,10 +332,39 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
   const staleEnough =
     state.lastMeasuredAt === null ||
     before.getTime() - Date.parse(state.lastMeasuredAt) >= config.minMeasureSeconds * MS_PER_SECOND;
-  const fresh =
-    context.fresh === true || context.limitHit === true || (context.scheduled === true && staleEnough);
-  const readings = await meter.measure(measurable, { live: true, fresh });
-  const open = await discoverOpenFolders(context.commands);
+  const forced = context.fresh === true || context.limitHit === true;
+  const identity = snapshot.liveHashes;
+  let readings: Awaited<ReturnType<typeof meter.measure>>;
+  if (context.scheduled === true) {
+    // The active account is measured every run, as often as its pace asks; the others only when their numbers
+    // are `inactiveMeasureSeconds` old (they idle, so their numbers move slowly), and the rest of the time they
+    // come from the cache. One account is measured at a time, not all of them every few seconds.
+    const activeHash = measurable.find((account) => account.id === activeId)?.accountHash ?? null;
+    const isActiveReal = (account: (typeof measurable)[number]): boolean =>
+      account.id === activeId || (activeHash !== null && account.accountHash === activeHash);
+    const activeGroup = measurable.filter(isActiveReal);
+    const others = measurable.filter((account) => !isActiveReal(account));
+    const othersDue =
+      forced ||
+      state.othersMeasuredAt === null ||
+      before.getTime() - Date.parse(state.othersMeasuredAt) >=
+        // With every account spent the one that returns is an inactive account: its number must not be minutes old.
+        (state.exhaustedSince === null
+          ? config.inactiveMeasureSeconds
+          : Math.min(config.inactiveMeasureSeconds, EXHAUSTED_MEASURE_SECONDS)) *
+          MS_PER_SECOND;
+    const [activeReadings, otherReadings] = await Promise.all([
+      meter.measure(activeGroup, { live: true, fresh: forced || staleEnough, identity }),
+      meter.measure(others, { live: othersDue, fresh: othersDue, identity }),
+    ]);
+    readings = [...activeReadings, ...otherReadings];
+    if (context.apply && othersDue && others.length > 0) {
+      state = await stateStore.update({ othersMeasuredAt: clock.now().toISOString() });
+    }
+  } else {
+    readings = await meter.measure(measurable, { live: true, fresh: forced, identity });
+  }
+  const open = await discoverOpenFolders(context.commands, context.platform);
   const { policy } = await new PolicyStore(paths.policyFile).load();
   // Applies the patch to the latest file (another run may have written it since this one started) and follows
   // what is on disk, so the notify-once checks below see the current memory.
@@ -231,11 +377,64 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
     await save({ lastMeasuredAt: now.toISOString() });
   }
 
+  // A rejection already seen (this run, or an earlier one whose window has not reset) blocks the account even
+  // when the raw reading still shows headroom. The history keeps the raw sample; the decision and the heal see
+  // the hold. Otherwise a stale 9% sends the slot back onto the account Claude Code just refused.
+  const measuredSamples = readings.filter((reading) => reading.measured).map((reading) => reading.sample);
+  const rejection = nextObservedRejections({
+    previous: state.observedRejections,
+    now,
+    limitAccountId: context.limitHit === true ? (context.limitAccountId ?? activeId) : null,
+    limitResetsAt: context.limitResetsAt ?? null,
+    limitWindow: context.limitWindow ?? null,
+    thresholdPercent: config.thresholdPercent,
+    samples: measuredSamples,
+  });
+  if (context.apply) await save({ observedRejections: [...rejection.holds] });
+  for (const entry of rejection.added) {
+    log(
+      `Remembering the usage limit of ${entry.accountId} (${entry.window}) until ${entry.until}: a later reading that still shows headroom will not put this account back in the slot.`,
+    );
+  }
+  const decisionUsage = applyObservedRejections(
+    new Map(measuredSamples.map((sample) => [sample.accountId, sample])),
+    rejection.holds,
+    now,
+  );
+
+  // A stale vault copy of an account whose own folder is logged in and measured with headroom is refreshed from the
+  // folder before deciding, but only when the active account is close to its exit (or cannot be measured): then the
+  // account is a real destination and the swap would otherwise drop it. A held rejection is already blocked above,
+  // so it is not healed back into a destination.
+  let healFailures: readonly HealFailure[] = [];
+  if (context.apply) {
+    const usageNow = decisionUsage;
+    const activeSample = activeId === null ? undefined : usageNow.get(activeId);
+    const activeWorstNow =
+      activeSample === undefined ||
+      readings.find((reading) => reading.accountId === activeId)?.measured !== true
+        ? null
+        : (worstUsage(activeSample, now)?.percent ?? null);
+    const candidates = healIsNeeded(activeWorstNow, config)
+      ? healCandidates(snapshot.views, usageNow, snapshot.liveHashes, config, now)
+      : [];
+    if (candidates.length > 0) {
+      const outcome = await healCopies(context, candidates, events, now);
+      healFailures = outcome.failed;
+      if (outcome.healed.length > 0) snapshot = await new AccountSource(paths).load();
+    }
+  }
+
+  // The active account counts as unmeasured when this run got no reading for it; the counter is what lets a
+  // measurement that keeps failing stop freezing the swap (see `unmeasuredExit`).
+  const activeReading = readings.find((reading) => reading.accountId === activeId);
+  const activeUnmeasured = activeId !== null && activeReading?.measured !== true;
+  const unmeasuredRounds = activeUnmeasured ? state.unmeasuredRounds + 1 : 0;
   const decision = decideUnattended({
     config,
     views: snapshot.views,
     activeAccountId: snapshot.state.activeAccountId,
-    usage: new Map(readings.map((reading) => [reading.accountId, reading.sample])),
+    usage: decisionUsage,
     policy,
     reservations: await new ReservationStore(paths.reservationsFile, clock).list(),
     now,
@@ -248,7 +447,9 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
     burnProfiles: await history.loadProfiles(),
     harvest: state.harvest,
     limitHit: context.limitHit === true,
+    unmeasuredRounds,
   });
+  if (context.apply && unmeasuredRounds !== state.unmeasuredRounds) await save({ unmeasuredRounds });
   if (context.apply) {
     try {
       await history.record(
@@ -283,20 +484,32 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
     }
   }
   log(`${decision.action}: ${decision.message}`);
+  if (context.apply)
+    await alarmIfStuck(
+      context,
+      snapshot.views,
+      decision,
+      unmeasuredRounds,
+      activeReading?.failures ?? [],
+      state,
+      save,
+      freeButDropped(snapshot.views, decision, readings, config, now, healFailures),
+    );
 
   const notifier =
     context.notifier ??
     createNotifier({
       runner: context.commands,
-      customCommand: config.notify?.command ?? null,
+      settings: resolveNotifySettings(config.notify),
+      ...(context.os === undefined ? {} : { os: context.os }),
       writeTerminal: context.writeTerminal ?? null,
       log,
       ...(context.resolveExecutable === undefined ? {} : { resolveExecutable: context.resolveExecutable }),
     });
   /** Sends the notification. `true` = handled (delivered or shown by the fallback): the situation is not retried. */
-  const notify = async (text: string): Promise<boolean> => {
+  const notify = async (text: string, kind: NotifyKind = NotifyKind.Refusal): Promise<boolean> => {
     try {
-      const channel = await notifier.send(text);
+      const channel = await notifier.send(text, kind);
       const action = channel === NotifyChannel.Fallback ? NOTIFY_FALLBACK : NOTIFY_SENT;
       await events.append(notifyEvent(config, clock.now(), decision, action, text, origin, channel));
       return true;
@@ -349,7 +562,49 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
     }
   };
 
+  if (context.apply) await announceIdentityIssues({ views: snapshot.views, state, send: notify, save });
+
+  /**
+   * Every account was spent and one has headroom again: ONE alarm (the assistant's session, else a report to the owner)
+   * with the sessions that stopped on the limit, their last action and the command to resume each. Nothing is woken
+   * here: that is the assistant's decision. Remembered (`exhaustedSince` cleared) only once it went out.
+   */
+  const announceRecovery = async (swappedTo: string | null): Promise<void> => {
+    if (!context.apply || state.exhaustedSince === null || activeId === null) return;
+    const since = Date.parse(state.exhaustedSince) - RECOVERY_LOOKBACK_MS;
+    const stalled = (await new StalledSessionStore(paths.stalledSessionsFile, clock).list()).filter(
+      (session) => session.wokenAt === null && Date.parse(session.at) >= since,
+    );
+    const channel = await raiseAlarm({
+      runner: context.commands,
+      ...(context.resolveExecutable === undefined ? {} : { resolveExecutable: context.resolveExecutable }),
+      sessionId: config.alarmSessionId,
+      route: alarmRouteOf(config.notify, context.os),
+      text: recoveredAlarmText(
+        snapshot.views,
+        activeId,
+        swappedTo,
+        await describeStalledSessions(stalled, clock.now()),
+        config.wake.mode === "resume",
+      ),
+    });
+    log(
+      channel === null
+        ? "Recovery alarm: could not be delivered; trying again."
+        : `Recovery alarm sent (${channel}).`,
+    );
+    if (channel === null) return;
+    // The alarm already told about these sessions: the generic wake must not tell about them a second time.
+    if (config.wake.mode !== "resume")
+      await new StalledSessionStore(paths.stalledSessionsFile, clock).markWoken(
+        stalled.map((session) => session.sessionId),
+      );
+    await save({ exhaustedSince: null });
+  };
+
   if (decision.action === UnattendedAction.Wait) {
+    if (context.apply && state.exhaustedSince === null)
+      await save({ exhaustedSince: clock.now().toISOString() });
     if (!context.apply) return { decision, outcome: null, journalId: null, notified: null };
     await save({ harvest: nextHarvestState(state.harvest, decision, null, activeId), refusal: null });
     if (state.noCandidateKey === decision.situationKey) {
@@ -366,6 +621,16 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
   if (!swapping || decision.to === null || !context.apply) {
     if (context.apply && !swapping) {
       await save({ harvest: nextHarvestState(state.harvest, decision, null, activeId), refusal: null });
+      const noGain =
+        decision.action === UnattendedAction.Keep &&
+        decision.reason === UnattendedReason.NoLighterAccount &&
+        decision.situationKey !== null;
+      if (noGain && state.noGainKey !== decision.situationKey) {
+        const notified = await notify(noGainText(snapshot.views, decision, config.minDestinationGainPercent));
+        if (notified) await save({ noGainKey: decision.situationKey });
+      } else if (!noGain && state.noGainKey !== null) {
+        await save({ noGainKey: null });
+      }
       if (
         decision.action === UnattendedAction.Keep &&
         (decision.reason === UnattendedReason.ActiveWithinLimit ||
@@ -379,6 +644,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
         decision.action === UnattendedAction.Keep &&
         decision.reason === UnattendedReason.ActiveWithinLimit
       ) {
+        await announceRecovery(null);
         if (activeId !== null) await wakeSessions(WakeTrigger.Recovered, activeId, true);
       }
     }
@@ -458,9 +724,14 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
   const { report } = delivery;
 
   if (report.outcome === SwapOutcome.Committed) {
+    const allSpent = decision.reason === UnattendedReason.ExitAllSpent;
     await save({
       lastSwapAt: clock.now().toISOString(),
-      noCandidateKey: null,
+      // Moving to the account that returns first is the same "all spent" situation: it is not announced a second time.
+      noCandidateKey: allSpent
+        ? `${[...decision.waitingAccountIds].sort().join(",")}|${decision.comebackAt?.toISOString() ?? "?"}`
+        : null,
+      ...(allSpent && state.exhaustedSince === null ? { exhaustedSince: clock.now().toISOString() } : {}),
       failureKey: null,
       harvest: nextHarvestState(state.harvest, decision, report.outcome, decision.to),
       refusal: null,
@@ -470,9 +741,11 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
       delivery.elapsedMs >= config.swapSlowNotifySeconds * MS_PER_SECOND &&
       delivery.attempts > 1;
     const notified = await notify(
-      swapDoneText(snapshot.views, decision) +
+      swapDoneText(snapshot.views, decision, context.timeZone) +
         (slow ? slowSwapSuffix(delivery.elapsedMs, delivery.attempts) : ""),
+      NotifyKind.Swap,
     );
+    if (!allSpent) await announceRecovery(decision.to);
     await wakeSessions(WakeTrigger.Swap, decision.to, false);
     return { decision, outcome: report.outcome, journalId: report.journalId, notified };
   }
@@ -624,4 +897,194 @@ function notifyEvent(
     message,
     ...(channel === undefined ? {} : { channel }),
   };
+}
+
+/**
+ * Wakes the owner (and an agent session, when `alarmSessionId` is set) when the automatic swap cannot protect the
+ * active account: its measurement keeps failing, or it is past the threshold and no swap is happening. Sent once per
+ * situation (`alarmKey`); a calm run clears the key so the next trouble alarms again.
+ */
+async function alarmIfStuck(
+  context: UnattendedContext,
+  views: Parameters<typeof unmeasuredAlarmText>[0]["views"],
+  decision: UnattendedDecision,
+  unmeasuredRounds: number,
+  activeFailures: readonly string[],
+  state: AutoState,
+  save: (patch: Partial<AutoState>) => Promise<void>,
+  dropped: readonly DroppedFree[] = [],
+): Promise<void> {
+  const { config } = context;
+  const activeId = decision.from;
+  const swapping = decision.action === UnattendedAction.Swap && decision.to !== null;
+  let key: string | null = null;
+  let text = "";
+  if (activeId !== null && unmeasuredRounds >= config.unmeasuredSwapRounds) {
+    // The same error is told once; a different one (another message, another account) is told again.
+    key = `${UNMEASURED_KEY_PREFIX}${activeId}:${activeFailures.join("|")}`;
+    text = unmeasuredAlarmText({
+      views,
+      activeId,
+      rounds: unmeasuredRounds,
+      failures: activeFailures,
+      decision,
+      timeZone: context.timeZone,
+      ...(context.platform === undefined ? {} : { platform: context.platform }),
+    });
+  } else if (
+    activeId !== null &&
+    !swapping &&
+    decision.action !== UnattendedAction.Wait &&
+    !isDeliberateKeep(decision) &&
+    decision.fromWorst !== null &&
+    decision.fromWorst.percent >= config.thresholdPercent
+  ) {
+    // `wait` (no account has headroom) already has its own notification and nothing an agent could do about it; a
+    // deliberate keep (near reset, reserved, minimum interval, minimum gain) is the rule working, not a failure.
+    key = `over-threshold:${activeId}${dropped.length === 0 ? "" : `:dropped:${dropped.map((entry) => entry.accountId).join(",")}`}`;
+    text =
+      overThresholdAlarmText(views, activeId, decision.fromWorst.percent, config.thresholdPercent) +
+      droppedFreeText(views, dropped);
+  }
+  if (key === null) {
+    if (state.alarmKey !== null) {
+      // It works again: say so once, so nobody keeps working against an alarm that is over.
+      if (state.alarmKey.startsWith(UNMEASURED_KEY_PREFIX) && activeId !== null) {
+        await raiseAlarm({
+          runner: context.commands,
+          ...(context.resolveExecutable === undefined
+            ? {}
+            : { resolveExecutable: context.resolveExecutable }),
+          sessionId: null,
+          route: alarmRouteOf(context.config.notify, context.os),
+          text: measurementRecoveredText(views, activeId),
+        });
+      }
+      await save({ alarmKey: null });
+    }
+    return;
+  }
+  if (state.alarmKey === key) return;
+  const channel = await raiseAlarm({
+    runner: context.commands,
+    ...(context.resolveExecutable === undefined ? {} : { resolveExecutable: context.resolveExecutable }),
+    sessionId: config.alarmSessionId,
+    route: alarmRouteOf(context.config.notify, context.os),
+    text,
+  });
+  context.log(
+    channel === null
+      ? "Alarm: could not be delivered; trying again on the next run."
+      : `Alarm sent (${channel}).`,
+  );
+  // Remembered only after it went out: an alarm that failed is retried next run.
+  if (channel !== null) await save({ alarmKey: key });
+}
+
+/** An account that is free (both windows measured, headroom) but was dropped for a reason that can be fixed. */
+export interface DroppedFree {
+  readonly accountId: string;
+  readonly headroom: number;
+  /** `heal-failed` = the automatic refresh of the vault copy was tried and failed; otherwise the stable rejection code. */
+  readonly reason: string;
+}
+
+interface HealFailure {
+  readonly accountId: string;
+}
+
+const RECOVERABLE: readonly string[] = [RejectionCode.VaultObsolete, RejectionCode.NotInVault];
+
+/** Free accounts the decision dropped for a recoverable reason, so the alarm can say who and what to do. */
+function freeButDropped(
+  views: readonly AccountView[],
+  decision: UnattendedDecision,
+  readings: readonly { accountId: string; sample: UsageSample; measured: boolean }[],
+  config: AutoConfig,
+  now: Date,
+  failures: readonly HealFailure[],
+): DroppedFree[] {
+  const failed = new Set(failures.map((entry) => entry.accountId));
+  return decision.rejected.flatMap((entry): DroppedFree[] => {
+    if (!RECOVERABLE.includes(entry.reason)) return [];
+    const reading = readings.find((candidate) => candidate.accountId === entry.accountId);
+    if (reading === undefined || !reading.measured || !bothWindowsMeasured(reading.sample)) return [];
+    const headroom = headroomPercent(reading.sample, now);
+    if (
+      headroom === null ||
+      headroom < Math.min(config.minCandidateSlackPercent, config.emergencySlackPercent)
+    )
+      return [];
+    if (!views.some((view) => view.account.id === entry.accountId)) return [];
+    return [
+      {
+        accountId: entry.accountId,
+        headroom,
+        reason: failed.has(entry.accountId) ? "heal-failed" : entry.reason,
+      },
+    ];
+  });
+}
+
+function droppedFreeText(views: readonly AccountView[], dropped: readonly DroppedFree[]): string {
+  if (dropped.length === 0) return "";
+  const lines = dropped.map((entry) => {
+    const view = views.find((candidate) => candidate.account.id === entry.accountId);
+    const folder = view?.account.configDir ?? null;
+    const fix =
+      folder === null
+        ? `cca vault login ${entry.accountId} --replace (needs you)`
+        : `cca vault import ${entry.accountId} --from ${folder} --allow-shared-owner --live, or cca vault login ${entry.accountId} --replace for an independent token (needs you)`;
+    return `${labelOf(views, entry.accountId)} has ${Math.round(entry.headroom)}% real headroom measured but was left out (${entry.reason === "heal-failed" ? "the automatic refresh of its vault copy failed" : rejectionPhrase(entry.reason, "UTC")}); fix: ${fix}.`;
+  });
+  return ` A FREE account was not used: ${lines.join(" ")} Swap to it by hand with cca_swap once the copy is fresh.`;
+}
+
+/** Refreshes the stale vault copies from the account folders; a failure is remembered for the alarm, never thrown. */
+async function healCopies(
+  context: UnattendedContext,
+  candidates: readonly HealCandidate[],
+  events: EventLog,
+  now: Date,
+): Promise<{ readonly healed: readonly string[]; readonly failed: readonly HealFailure[] }> {
+  const healed: string[] = [];
+  const failed: HealFailure[] = [];
+  for (const candidate of candidates) {
+    try {
+      await context.swapper.vault.import(
+        candidate.accountId,
+        folderSource(candidate.configDir),
+        candidate.label,
+        {
+          allowSharedOwner: true,
+        },
+      );
+      healed.push(candidate.accountId);
+      context.log(
+        `Healed the vault copy of ${candidate.accountId} from its own folder (${Math.round(candidate.headroom)}% headroom measured).`,
+      );
+      await events.append({
+        version: 1,
+        at: now.toISOString(),
+        type: EventType.AutoDecision,
+        action: "heal",
+        reason: "vault-copy-healed",
+        from: null,
+        to: candidate.accountId,
+        folder: "",
+        thresholdPercent: context.config.thresholdPercent,
+        fiveHourPercent: null,
+        blocked: false,
+        applied: true,
+        message: `the stale vault copy of ${candidate.accountId} was refreshed from its own folder`,
+        worstPercent: null,
+        unattended: true,
+        origin: originOfRun(context),
+      });
+    } catch {
+      failed.push({ accountId: candidate.accountId });
+      context.log(`Could not heal the vault copy of ${candidate.accountId} from its folder.`);
+    }
+  }
+  return { healed, failed };
 }

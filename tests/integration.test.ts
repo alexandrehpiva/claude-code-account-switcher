@@ -219,6 +219,7 @@ describe("cca choose and cca run --auto with the vault", () => {
     const runner = new FakeRunner(0);
     let stderr = "";
     const deps: LauncherCliDeps = {
+      platform: "macos",
       directory: new IntegratedAccountDirectory(source),
       chooser: new RegistryAccountChooser(service, false),
       runner,

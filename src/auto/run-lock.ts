@@ -47,7 +47,7 @@ export interface RunLockOptions {
   readonly unreadableGraceMs?: number;
 }
 
-const realSleep: Sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+export const realSleep: Sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const DEFAULT_POLL_MS = 250;
 
 /**

@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import type { AccountRecord, ClockPort, UsageSample } from "../core/types.js";
 import { isNotFound } from "../registry/atomic-file.js";
 import { type UsageSource, UsageSourceError } from "./usage-source.js";
@@ -11,6 +11,8 @@ export interface RateLimitSourceOptions {
   /** Input file/capture for the account (headers or events); null = nothing for this account. */
   readonly fileFor: (account: AccountRecord) => string | null;
   readonly clock: ClockPort;
+  /** A capture older than this (by file time) is ignored: the router rewrites it on every answered request. */
+  readonly maxAgeMs?: number;
 }
 
 interface Window {
@@ -38,6 +40,10 @@ export class RateLimitSource implements UsageSource {
     if (file === null) return null;
     let text: string;
     try {
+      if (this.options.maxAgeMs !== undefined) {
+        const age = this.options.clock.now().getTime() - (await stat(file)).mtimeMs;
+        if (age > this.options.maxAgeMs) return null;
+      }
       text = await readFile(file, "utf8");
     } catch (error) {
       if (isNotFound(error)) return null;

@@ -32,6 +32,12 @@ export class FakeCommands implements CommandRunner {
   /** `wa status --json` answer. */
   waStatus = '{"state":"connected"}';
   failLaunchctl = false;
+  /** `systemctl --user` does not answer (no systemd user manager, as on WSL without systemd). */
+  failSystemctl = false;
+  /** One `systemctl --user` verb (for example `enable`) is refused while the manager answers. */
+  failSystemctlVerb: string | null = null;
+  /** What `loginctl show-user ... --property=Linger --value` answers. */
+  linger = "yes";
   /** A custom notification program (`my-notifier`) fails. */
   failCustom = false;
 
@@ -46,6 +52,9 @@ export class FakeCommands implements CommandRunner {
     if (command === WA_PATH && this.failWa) throw new CommandError("failed", "");
     if (command === "my-notifier" && this.failCustom) throw new CommandError("failed", "");
     if (command === "launchctl" && this.failLaunchctl) throw new CommandError("failed", "");
+    if (command === "systemctl" && this.failSystemctl) throw new CommandError("failed", "");
+    if (command === "systemctl" && args[1] === this.failSystemctlVerb) throw new CommandError("failed", "");
+    if (command === "loginctl") return `${this.linger}\n`;
     return "";
   }
 
@@ -109,18 +118,19 @@ export async function seedUsage(
   lab: Lab,
   id: string,
   five: number,
-  week?: number,
+  week: number | null = 0,
   resetEpoch = 1798588800,
+  weekResetEpoch = 1798588800,
 ): Promise<void> {
   await mkdir(join(lab.paths.home, "meter-input"), { recursive: true });
   const lines = [
     `anthropic-ratelimit-unified-5h-utilization: ${(five / 100).toFixed(2)}`,
     `anthropic-ratelimit-unified-5h-reset: ${resetEpoch}`,
   ];
-  if (week !== undefined) {
+  if (week !== null) {
     lines.push(
       `anthropic-ratelimit-unified-7d-utilization: ${(week / 100).toFixed(2)}`,
-      "anthropic-ratelimit-unified-7d-reset: 1798588800",
+      `anthropic-ratelimit-unified-7d-reset: ${weekResetEpoch}`,
     );
   }
   await writeFile(join(lab.paths.home, "meter-input", `${id}.txt`), `${lines.join("\n")}\n`);
@@ -145,6 +155,7 @@ export async function runCommand(
   const result: Run = { out: [], err: [], exitCode: 0 };
   const program = new Command("cca").exitOverride();
   registerAutoCommands(program, {
+    platform: "macos",
     env: { CCA_HOME: lab.paths.home, CCA_USER_HOME: lab.paths.userHome, CCA_KEYCHAIN_BACKEND: "file" },
     io: { out: (text) => result.out.push(text), err: (text) => result.err.push(text) },
     setExitCode: (code) => {
@@ -157,6 +168,10 @@ export async function runCommand(
     commandRunner: commands,
     resolveExecutable: async (name) => (name === "wa" ? WA_PATH : null),
     writeTerminal: null,
+    // A wait only moves the fake clock: the scheduled burst and the swap retries must not really sleep.
+    sleep: async (ms) => {
+      lab.clock.advance(ms);
+    },
     ...deps,
   });
   await program.parseAsync(argv, { from: "user" });
@@ -168,6 +183,13 @@ export const UNATTENDED = ["--recent-window-ms", "0", "--apply", "--unattended"]
 export async function enable(lab: Lab, commands: FakeCommands, extra: string[] = []): Promise<void> {
   const run = await runCca(lab, commands, ["enable", "--authorized-by", "test", ...extra]);
   expect(run.exitCode).toBe(0);
+}
+
+/** Enable and turn off the move to the first account to return, for scenarios that expect to wait. */
+export async function enableWaiting(lab: Lab, commands: FakeCommands): Promise<void> {
+  await enable(lab, commands);
+  const config = JSON.parse(await readFile(lab.paths.autoConfigFile, "utf8"));
+  await writeFile(lab.paths.autoConfigFile, JSON.stringify({ ...config, moveToFirstReturn: false }));
 }
 
 export async function readEvents(lab: Lab): Promise<Record<string, unknown>[]> {

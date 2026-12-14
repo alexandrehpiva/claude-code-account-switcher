@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { AccountId } from "../core/types.js";
 import { readJsonIfExists, withFileLock, writeJsonAtomic } from "../registry/atomic-file.js";
 import { SwapOutcome } from "../swap/constants.js";
+import { ObservedWindow } from "./observed-rejection.js";
 import { type HarvestState, type UnattendedDecision, UnattendedReason } from "./unattended-decision.js";
 
 const autoStateSchema = z.strictObject({
@@ -10,6 +11,8 @@ const autoStateSchema = z.strictObject({
   lastSwapAt: z.iso.datetime({ offset: true }).nullable(),
   /** "No candidate" situation already notified (set of accounts + comeback time). */
   noCandidateKey: z.string().nullable(),
+  /** Candidates lighter than the active account, but by less than the minimum gain, already notified (situation key). */
+  noGainKey: z.string().nullable().default(null),
   /** Swap failure already notified (from -> to). */
   failureKey: z.string().nullable(),
   /** Harvest in progress: harvested account, origin account and reset of the harvested week. An old file means none. */
@@ -34,8 +37,29 @@ const autoStateSchema = z.strictObject({
   nextCheckAt: z.iso.datetime({ offset: true }).nullable().default(null),
   /** When the last scheduled tick started, measured or not (a heartbeat: a silent monitor leaves a gap here). */
   lastTickAt: z.iso.datetime({ offset: true }).nullable().default(null),
+  /** When the accounts other than the active one were last measured for real; they are measured less often. */
+  othersMeasuredAt: z.iso.datetime({ offset: true }).nullable().default(null),
+  /** Since when every account has been spent (all at the limit or blocked); null = not in that situation. Cleared when one returns. */
+  exhaustedSince: z.iso.datetime({ offset: true }).nullable().default(null),
+  /** Newest limit record seen in the session transcripts; only newer ones count as a new signal. */
+  lastLimitScanAt: z.iso.datetime({ offset: true }).nullable().default(null),
   /** When usage was last really measured (not read from the cache). */
   lastMeasuredAt: z.iso.datetime({ offset: true }).nullable().default(null),
+  /** Consecutive runs in which the active account could not be measured. */
+  unmeasuredRounds: z.number().int().min(0).default(0),
+  /** Alarm already sent for this situation (kind + account), so it is sent once until the situation changes. */
+  alarmKey: z.string().nullable().default(null),
+  /** Identity problems already told to the owner (see `identityAlertKey`); null = none told. */
+  identityAlertKey: z.string().nullable().default(null),
+  /** The guard's heartbeat went stale: since when it is suspected, and whether the owner was already told. null = guard fine. */
+  guardAlert: z
+    .strictObject({
+      heartbeatAt: z.string().min(1),
+      suspectSince: z.iso.datetime({ offset: true }),
+      alerted: z.boolean(),
+    })
+    .nullable()
+    .default(null),
   /** The last `auto.decision` event written (action, reason, time): a repeated `keep` is not written again for a while. */
   lastDecisionEvent: z
     .strictObject({
@@ -45,6 +69,20 @@ const autoStateSchema = z.strictObject({
     })
     .nullable()
     .default(null),
+  /**
+   * Usage limits already observed, kept until that window resets. A later `/usage` that still shows headroom
+   * does not make the account a destination again. An old file means none.
+   */
+  observedRejections: z
+    .array(
+      z.strictObject({
+        accountId: z.string().min(1),
+        at: z.iso.datetime({ offset: true }),
+        until: z.iso.datetime({ offset: true }),
+        window: z.enum([ObservedWindow.FiveHour, ObservedWindow.Week]),
+      }),
+    )
+    .default([]),
 });
 export type AutoState = z.infer<typeof autoStateSchema>;
 /** What can be saved: the newer fields are optional (default to null), as in the older file. */
@@ -56,12 +94,21 @@ export function emptyAutoState(): AutoState {
     lastSwapAt: null,
     noCandidateKey: null,
     failureKey: null,
+    noGainKey: null,
     harvest: null,
     refusal: null,
     nextCheckAt: null,
     lastTickAt: null,
     lastMeasuredAt: null,
+    othersMeasuredAt: null,
+    exhaustedSince: null,
+    lastLimitScanAt: null,
+    unmeasuredRounds: 0,
+    alarmKey: null,
+    identityAlertKey: null,
+    guardAlert: null,
     lastDecisionEvent: null,
+    observedRejections: [],
   };
 }
 

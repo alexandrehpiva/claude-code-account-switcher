@@ -12,6 +12,8 @@ export interface RouterDecisionEvent {
   readonly path: string;
   /** HTTP status returned to the client, when already known. */
   readonly status?: number;
+  /** Short note without secrets (account id, journal id, wait in ms). */
+  readonly detail?: string;
 }
 
 /** `router.log`: JSONL, append-only, 0600. A write failure never takes a request down. */

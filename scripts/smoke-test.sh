@@ -13,7 +13,9 @@
 # before and after, and it never runs install-schedule (only their --help, through the command tree). The router
 # section starts `cca router serve` on a free loopback port against a local fake Anthropic (a node script) and runs
 # `cca router install` / `uninstall` against the temp settings.json only; `launchctl` on the isolated PATH is a
-# shim that records its arguments and does nothing, so the real launchd is never touched.
+# shim that records its arguments and does nothing, so the real launchd is never touched. On Linux the same holds for
+# `systemctl` and `loginctl` (shims on the isolated PATH), so the real systemd user manager is never reached and the
+# router checks look at the unit file in the temp home instead of the launchd plist.
 #
 # Accounts are fictitious (work-a, work-b, personal). Registering a real account needs a browser login, so the
 # script writes the file-keychain items and ~/.claude.json files that a login would have produced and then uses the
@@ -84,6 +86,7 @@ snapshot_real() {
     echo "(no ~/.claude-accounts)"
   fi
   ls -1 "$REAL_HOME/Library/LaunchAgents" 2>/dev/null | grep -i 'claude-accounts' || echo "(no cca launch agents)"
+  ls -1 "$REAL_HOME/.config/systemd/user" 2>/dev/null | grep -i '^cca-' || echo "(no cca systemd units)"
 }
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -107,6 +110,23 @@ echo "$*" >>"${SMOKE_LAUNCHCTL_LOG:-/dev/null}"
 exit 0
 SHIM
 chmod +x "$TMP/bin/launchctl"
+cat >"$TMP/bin/systemctl" <<'SHIM'
+#!/bin/sh
+# systemctl shim for the smoke test (Linux): records the arguments and does nothing, so every call "works".
+echo "$*" >>"${SMOKE_LAUNCHCTL_LOG:-/dev/null}"
+exit 0
+SHIM
+cat >"$TMP/bin/loginctl" <<'SHIM'
+#!/bin/sh
+# loginctl shim for the smoke test (Linux): lingering is "on", so no warning is printed.
+echo yes
+SHIM
+chmod +x "$TMP/bin/systemctl" "$TMP/bin/loginctl"
+if [[ "$(uname)" == "Darwin" ]]; then
+  SCHEDULER_SHIM="launchctl"
+else
+  SCHEDULER_SHIM="systemctl"
+fi
 SAFE_PATH="$TMP/bin:/usr/bin:/bin"
 
 H=""
@@ -213,7 +233,7 @@ count_events() { # count_events <reason>
 log "0. Preflight"
 inside_tmp "$OUT" || echo "  (outputs go to $OUT, outside the temp folder)"
 check "the temp folder is not under the real home state" bash -c "[[ '$TMP' != '$REAL_HOME/.claude'* ]]"
-check "launchctl on the isolated PATH is the recording shim, not the real one" bash -c "[[ \"\$(PATH='$SAFE_PATH' command -v launchctl)\" == '$TMP/bin/launchctl' ]]"
+check "$SCHEDULER_SHIM on the isolated PATH is the recording shim, not the real one" bash -c "[[ \"\$(PATH='$SAFE_PATH' command -v $SCHEDULER_SHIM)\" == '$TMP/bin/$SCHEDULER_SHIM' ]]"
 check "no real wa or claude on the isolated PATH" bash -c "! PATH='$SAFE_PATH' command -v wa && [[ \"\$(PATH='$SAFE_PATH' command -v claude)\" == '$TMP/bin/claude' ]]"
 echo "  temp folder: $TMP (HOME and CCA_HOME of every run live inside it; CCA_KEYCHAIN_BACKEND=file)"
 snapshot_real | sort >"$TMP/real-before.txt"
@@ -484,14 +504,26 @@ cca router status >"$OUT/router-status-installed.txt" || true
 check "install points the temp settings.json at the router with the first-party flag, keeping the rest" node -e '
 const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
 process.exit(s.env.ANTHROPIC_BASE_URL==="http://127.0.0.1:"+process.argv[2]&&s.env._CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL==="1"&&s.env.FOO==="bar"&&Array.isArray(s.hooks.Stop)?0:1)' "$H/user-home/.claude/settings.json" "$ROUTER_PORT"
+if [[ "$SCHEDULER_SHIM" == "launchctl" ]]; then
 check "install wrote the launchd plist inside the temp home" test -f "$H/user-home/Library/LaunchAgents/com.claude-accounts.router.plist"
 check "the plist carries no upstream override and no token" bash -c "! grep -qE 'CCA_ROUTER_UPSTREAM_URL|FICT-|sk-ant' '$H/user-home/Library/LaunchAgents/com.claude-accounts.router.plist'"
 check "launchctl was only ever the shim (bootstrap recorded)" grep -q 'bootstrap' "$SMOKE_LAUNCHCTL_LOG"
 check "router status reports installed and scheduled" bash -c "grep -q 'Installed in settings.json: yes' '$OUT/router-status-installed.txt' && grep -q 'launchd schedule: installed' '$OUT/router-status-installed.txt'"
+else
+ROUTER_UNIT="$H/user-home/.config/systemd/user/cca-router.service"
+check "install wrote the systemd user unit inside the temp home" test -f "$ROUTER_UNIT"
+check "the unit restarts the router and carries no upstream override and no token" bash -c "grep -q 'Restart=always' '$ROUTER_UNIT' && ! grep -qE 'CCA_ROUTER_UPSTREAM_URL|FICT-|sk-ant' '$ROUTER_UNIT'"
+check "systemctl was only ever the shim (enable recorded)" grep -q 'enable cca-router.service' "$SMOKE_LAUNCHCTL_LOG"
+check "router status reports installed and scheduled" bash -c "grep -q 'Installed in settings.json: yes' '$OUT/router-status-installed.txt' && grep -q 'systemd schedule: installed' '$OUT/router-status-installed.txt'"
+fi
 cca router uninstall >"$OUT/router-uninstall.txt" 2>&1
 check "uninstall gives the temp settings.json back (same content as before the install)" node -e '
 const fs=require("fs");const same=JSON.stringify(JSON.parse(fs.readFileSync(process.argv[1],"utf8")))===JSON.stringify(JSON.parse(fs.readFileSync(process.argv[2],"utf8")));process.exit(same?0:1)' "$OUT/router-settings-original.json" "$H/user-home/.claude/settings.json"
+if [[ "$SCHEDULER_SHIM" == "launchctl" ]]; then
 check "uninstall removed the plist and recorded a bootout" bash -c "[[ ! -e '$H/user-home/Library/LaunchAgents/com.claude-accounts.router.plist' ]] && grep -q bootout '$SMOKE_LAUNCHCTL_LOG'"
+else
+check "uninstall removed the unit and recorded a disable" bash -c "[[ ! -e '$ROUTER_UNIT' ]] && grep -q 'disable --now cca-router.service' '$SMOKE_LAUNCHCTL_LOG'"
+fi
 REAL_SETTINGS_AFTER="$( (shasum -a 256 "$REAL_SETTINGS" 2>/dev/null || echo none) | cut -d' ' -f1)"
 check "the real ~/.claude/settings.json is untouched" test "$REAL_SETTINGS_BEFORE" = "$REAL_SETTINGS_AFTER"
 

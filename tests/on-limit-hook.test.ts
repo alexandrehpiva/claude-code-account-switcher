@@ -3,17 +3,19 @@ import { existsSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-const ZSH = "/bin/zsh";
+/** The hook is POSIX sh: it must behave the same under every shell that can stand in for /bin/sh. */
+const SHELLS = ["/bin/sh", "/bin/dash", "/bin/bash"].filter((candidate) => existsSync(candidate));
+let shell = "/bin/sh";
 const HOOK = join(import.meta.dirname, "..", "scripts", "on-limit-hook.sh");
-const hasZsh = existsSync(ZSH);
 
 const temporaryDirs: string[] = [];
 afterEach(async () => {
   while (temporaryDirs.length > 0) {
     const dir = temporaryDirs.pop();
-    if (dir !== undefined) await rm(dir, { recursive: true, force: true });
+    // The hook leaves detached children that may still be writing here, so the removal is retried.
+    if (dir !== undefined) await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });
 
@@ -54,7 +56,7 @@ function fire(
   event = '{"event":"StopFailure"}',
 ): Promise<number> {
   return new Promise((resolve, reject) => {
-    const child = spawn(ZSH, [join(root, "scripts", "on-limit-hook.sh")], {
+    const child = spawn(shell, [join(root, "scripts", "on-limit-hook.sh")], {
       env: { PATH: process.env.PATH ?? "", CCA_HOME: home, CCA_NODE: process.execPath, ...extraEnv },
       stdio: ["pipe", "ignore", "ignore"],
     });
@@ -74,7 +76,11 @@ async function launchedCount(file: string, expected: number): Promise<number> {
   return (await readFile(file, "utf8").catch(() => "")).split("\n").filter((line) => line !== "").length;
 }
 
-describe.skipIf(!hasZsh)("limit hook: one run per burst of failures", () => {
+describe.each(SHELLS)("limit hook under %s: one run per burst of failures", (shellPath) => {
+  beforeEach(() => {
+    shell = shellPath;
+  });
+
   it("given nine sessions failing at once, when the hook fires nine times, then one run is started with --limit-hit and every hook exits 0", async () => {
     // Given
     const { root, home, launches } = await project();
@@ -125,7 +131,7 @@ async function recordedLines(file: string, expected: number): Promise<{ argv: st
 function fireTimed(root: string, home: string, extraEnv: Record<string, string>): Promise<number> {
   const startedAt = Date.now();
   return new Promise((resolve, reject) => {
-    const child = spawn(ZSH, [join(root, "scripts", "on-limit-hook.sh")], {
+    const child = spawn(shell, [join(root, "scripts", "on-limit-hook.sh")], {
       env: { PATH: process.env.PATH ?? "", CCA_HOME: home, CCA_NODE: process.execPath, ...extraEnv },
       stdio: ["pipe", "pipe", "pipe"],
     });
@@ -135,7 +141,11 @@ function fireTimed(root: string, home: string, extraEnv: Record<string, string>)
   });
 }
 
-describe.skipIf(!hasZsh)("limit hook: it hands the event to cca wake record", () => {
+describe.each(SHELLS)("limit hook under %s: it hands the event to cca wake record", (shellPath) => {
+  beforeEach(() => {
+    shell = shellPath;
+  });
+
   it("given a StopFailure event, when the hook fires, then wake record gets the JSON on stdin and the pid of the hook's parent", async () => {
     // Given
     const { root, home, records } = await project();

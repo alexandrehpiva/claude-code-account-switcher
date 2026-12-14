@@ -50,12 +50,20 @@ export function blockState(sample: UsageSample, now: Date): BlockState {
   return { blocked: false, until: null };
 }
 
-/** Headroom = 100 minus the usage of the tightest window. null when no window was measured. */
+/** Were both the 5 h and the weekly window measured? An account whose week is unknown cannot count as free. */
+export function bothWindowsMeasured(sample: UsageSample): boolean {
+  return sample.fiveHourPercent !== null && sample.weeklyPercent !== null;
+}
+
+/**
+ * Headroom = 100 minus the usage of the tightest window (the larger of the 5 h and the weekly one). null when a
+ * window was not measured: a missing week must not read as free headroom.
+ */
 export function headroomPercent(sample: UsageSample, now: Date): number | null {
-  const five = effectivePercent(sample.fiveHourPercent, sample.fiveHourResetsAt, now);
-  const week = effectivePercent(sample.weeklyPercent, sample.weeklyResetsAt, now);
-  const worst = Math.max(five ?? -1, week ?? -1);
-  return worst < 0 ? null : Math.max(0, FULL_PERCENT - worst);
+  if (!bothWindowsMeasured(sample)) return null;
+  const five = effectivePercent(sample.fiveHourPercent, sample.fiveHourResetsAt, now) ?? 0;
+  const week = effectivePercent(sample.weeklyPercent, sample.weeklyResetsAt, now) ?? 0;
+  return Math.max(0, FULL_PERCENT - Math.max(five, week));
 }
 
 /** Nearest future reset among the windows. */

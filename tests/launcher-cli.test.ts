@@ -46,6 +46,7 @@ function harness(overrides: Partial<LauncherCliDeps> & { answer?: boolean } = {}
     run: async () => {},
   };
   const deps: LauncherCliDeps = {
+    platform: "macos",
     directory: new MapDirectory([ACCOUNT_B, ACCOUNT_DEFAULT_SLOT]),
     chooser: new FakeChooser(choiceOf("work-b")),
     runner: state.runner,
