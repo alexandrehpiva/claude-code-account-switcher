@@ -66,7 +66,12 @@ export async function runCli(
     await program.parseAsync([...argv]);
   } catch (error) {
     if (error instanceof CommanderError) {
-      if (HELP_AND_VERSION_CODES.includes(error.code)) return;
+      if (HELP_AND_VERSION_CODES.includes(error.code)) {
+        // `--help` and `--version` end with 0. A command that needs a subcommand and got none (`cca`, `cca account`)
+        // shows its help and ends with 1, as it always did.
+        if (error.exitCode !== 0) sink.setExitCode(error.exitCode);
+        return;
+      }
       if (wantsStructuredOutput(argv.slice(2))) {
         reportFailure(sink, new AppError(ErrorCode.InvalidInput, error.message), error.exitCode || 1);
       } else {
