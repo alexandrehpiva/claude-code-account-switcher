@@ -7,6 +7,7 @@ import { registerMcpCommands } from "./mcp-commands.js";
 import { registerRegistryCommands } from "./registry-commands.js";
 import { registerRouterCommands } from "./router-commands.js";
 import { registerSwapCommands } from "./swap-commands.js";
+import { registerUpdateCommands } from "./update-commands.js";
 import { registerWakeCommands } from "./wake-commands.js";
 
 const program = new Command("cca").description(
@@ -20,4 +21,5 @@ registerGuardCommands(program);
 registerRouterCommands(program);
 registerWakeCommands(program);
 registerMcpCommands(program);
+registerUpdateCommands(program);
 await program.parseAsync(process.argv);
