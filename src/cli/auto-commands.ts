@@ -5,6 +5,9 @@ import { type Command, Option } from "commander";
 import {
   type AutoConfig,
   AutoConfigStore,
+  BURN_EXPIRING_ENV,
+  burnExpiringFromEnv,
+  DEFAULT_BURN_EXPIRING,
   DEFAULT_CEILING_PERCENT,
   DEFAULT_CHECK_MAX_SECONDS,
   DEFAULT_CHECK_MIN_SECONDS,
@@ -36,6 +39,7 @@ import {
   WAKE_MODES,
   type WakeMode,
   wakeConfigSchema,
+  withEnvOverrides,
 } from "../auto/auto-config.js";
 import { AutoStateStore } from "../auto/auto-state.js";
 import { type CommandRunner, realCommandRunner } from "../auto/command-runner.js";
@@ -582,6 +586,9 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
 
   const commands = deps.commandRunner ?? realCommandRunner;
   const resolveExecutable = deps.resolveExecutable ?? executableFinder(searchPathOf(deps.env));
+  /** The environment as a plain map: `CcaEnv` lists only the paths variables, and cca also reads CCA_AUTO_BURN_EXPIRING. */
+  const env = (): Readonly<Record<string, string | undefined>> =>
+    (deps.env ?? process.env) as Readonly<Record<string, string | undefined>>;
   const configStore = (): AutoConfigStore => new AutoConfigStore(runtime.context().paths.autoConfigFile);
 
   /**
@@ -649,7 +656,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
     const forced = options.fresh === true || options.limitHit === true;
     const due = {
       paths,
-      config: config ?? defaultAutoConfig(),
+      config: withEnvOverrides(config ?? defaultAutoConfig(), env()),
       clock,
       meterRunner: deps.meterRunner ?? realProcessRunner,
       claudeCommand: deps.claudeCommand ?? "claude",
@@ -706,7 +713,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
     }
     const result = await runUnattendedCycle({
       paths,
-      config: config ?? defaultAutoConfig(),
+      config: due.config,
       swapper,
       clock,
       meterRunner: deps.meterRunner ?? realProcessRunner,
@@ -810,7 +817,9 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       "--threshold <percent>",
       "threshold of the worst window (5 h or week) for leaving the active account",
     )
-    .option("--authorized-by <text>", "who authorized it and where (a record)");
+    .option("--authorized-by <text>", "who authorized it and where (a record)")
+    .option("--burn-expiring", BURN_EXPIRING_HELP)
+    .option("--no-burn-expiring", "turn the burn-expiring behaviour off (see --burn-expiring)");
   const smartSwapOptions = SMART_SWAP_PARAMETERS.map((parameter) => ({
     parameter,
     option: new Option(parameter.flag, parameter.description),
@@ -824,81 +833,89 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
     )
     .option("--wake-prompt <text>", "message sent to a resumed session (wake mode resume)")
     .option("--wake-max-sessions <n>", "sessions handled by one wake run");
-  enable.action(async (options: { threshold?: string; authorizedBy?: string } & Record<string, unknown>) => {
-    const store = configStore();
-    let current: AutoConfig;
-    try {
-      current = (await store.load()) ?? defaultAutoConfig();
-    } catch (error) {
-      io.err(error instanceof UserFacingError ? error.message : "could not read auto.json");
-      setExitCode(2);
-      return;
-    }
-    let thresholdPercent = current.thresholdPercent;
-    if (options.threshold !== undefined) {
-      thresholdPercent = Number(options.threshold);
-      if (!Number.isFinite(thresholdPercent) || thresholdPercent <= 0 || thresholdPercent > MAX_PERCENT) {
-        io.err("the threshold must be a percentage between 1 and 100");
+  enable.action(
+    async (
+      options: { threshold?: string; authorizedBy?: string; burnExpiring?: boolean } & Record<
+        string,
+        unknown
+      >,
+    ) => {
+      const store = configStore();
+      let current: AutoConfig;
+      try {
+        current = (await store.load()) ?? defaultAutoConfig();
+      } catch (error) {
+        io.err(error instanceof UserFacingError ? error.message : "could not read auto.json");
         setExitCode(2);
         return;
       }
-    }
-    const smart: Partial<Record<SmartSwapParameter["key"], number>> = {};
-    for (const { parameter, option } of smartSwapOptions) {
-      const given = options[option.attributeName()];
-      if (typeof given !== "string") continue;
-      const value = Number(given);
-      const flagName = parameter.flag.split(" ")[0] ?? parameter.flag;
-      const aboveMax = parameter.max !== null && value > parameter.max;
-      if (given.trim() === "" || !Number.isFinite(value) || value < parameter.min || aboveMax) {
+      let thresholdPercent = current.thresholdPercent;
+      if (options.threshold !== undefined) {
+        thresholdPercent = Number(options.threshold);
+        if (!Number.isFinite(thresholdPercent) || thresholdPercent <= 0 || thresholdPercent > MAX_PERCENT) {
+          io.err("the threshold must be a percentage between 1 and 100");
+          setExitCode(2);
+          return;
+        }
+      }
+      const smart: Partial<Record<SmartSwapParameter["key"], number>> = {};
+      for (const { parameter, option } of smartSwapOptions) {
+        const given = options[option.attributeName()];
+        if (typeof given !== "string") continue;
+        const value = Number(given);
+        const flagName = parameter.flag.split(" ")[0] ?? parameter.flag;
+        const aboveMax = parameter.max !== null && value > parameter.max;
+        if (given.trim() === "" || !Number.isFinite(value) || value < parameter.min || aboveMax) {
+          io.err(
+            parameter.max === null
+              ? `${flagName} must be a number greater than or equal to ${parameter.min}`
+              : `${flagName} must be a number between ${parameter.min} and ${parameter.max}`,
+          );
+          setExitCode(2);
+          return;
+        }
+        smart[parameter.key] = value;
+      }
+      const wake = { ...current.wake };
+      if (typeof options.wakeMode === "string") wake.mode = options.wakeMode as WakeMode;
+      if (typeof options.wakePrompt === "string") wake.prompt = options.wakePrompt;
+      if (typeof options.wakeMaxSessions === "string") wake.maxSessions = Number(options.wakeMaxSessions);
+      const wakeCheck = wakeConfigSchema.safeParse(wake);
+      if (!wakeCheck.success) {
         io.err(
-          parameter.max === null
-            ? `${flagName} must be a number greater than or equal to ${parameter.min}`
-            : `${flagName} must be a number between ${parameter.min} and ${parameter.max}`,
+          "the wake options are invalid: --wake-prompt needs 1 to 500 characters and --wake-max-sessions a whole number from 1 to 50",
         );
         setExitCode(2);
         return;
       }
-      smart[parameter.key] = value;
-    }
-    const wake = { ...current.wake };
-    if (typeof options.wakeMode === "string") wake.mode = options.wakeMode as WakeMode;
-    if (typeof options.wakePrompt === "string") wake.prompt = options.wakePrompt;
-    if (typeof options.wakeMaxSessions === "string") wake.maxSessions = Number(options.wakeMaxSessions);
-    const wakeCheck = wakeConfigSchema.safeParse(wake);
-    if (!wakeCheck.success) {
-      io.err(
-        "the wake options are invalid: --wake-prompt needs 1 to 500 characters and --wake-max-sessions a whole number from 1 to 50",
-      );
-      setExitCode(2);
-      return;
-    }
-    const merged = { ...current, ...smart };
-    if (merged.checkMinSeconds > merged.checkMaxSeconds) {
-      io.err("--check-min-seconds must not be greater than --check-max-seconds");
-      setExitCode(2);
-      return;
-    }
-    if (merged.swapRetryInitialMs > merged.swapRetryMaxMs) {
-      io.err("--swap-retry-initial-ms must not be greater than --swap-retry-max-ms");
-      setExitCode(2);
-      return;
-    }
-    const next: AutoConfig = {
-      ...current,
-      ...smart,
-      wake: wakeCheck.data,
-      enabled: true,
-      unattended: true,
-      authorizedBy: options.authorizedBy ?? current.authorizedBy ?? "the user, via cca auto enable",
-      authorizedAt: clock.now().toISOString(),
-      thresholdPercent,
-    };
-    await store.save(next);
-    io.out("Auto-swap turned ON. To turn it off: cca auto disable.");
-    io.out(describeConfig(next));
-    io.out("Still to do: schedule it with cca auto install-schedule");
-  });
+      const merged = { ...current, ...smart };
+      if (merged.checkMinSeconds > merged.checkMaxSeconds) {
+        io.err("--check-min-seconds must not be greater than --check-max-seconds");
+        setExitCode(2);
+        return;
+      }
+      if (merged.swapRetryInitialMs > merged.swapRetryMaxMs) {
+        io.err("--swap-retry-initial-ms must not be greater than --swap-retry-max-ms");
+        setExitCode(2);
+        return;
+      }
+      const next: AutoConfig = {
+        ...current,
+        ...smart,
+        wake: wakeCheck.data,
+        enabled: true,
+        unattended: true,
+        authorizedBy: options.authorizedBy ?? current.authorizedBy ?? "the user, via cca auto enable",
+        authorizedAt: clock.now().toISOString(),
+        thresholdPercent,
+        burnExpiring: options.burnExpiring ?? current.burnExpiring,
+      };
+      await store.save(next);
+      io.out("Auto-swap turned ON. To turn it off: cca auto disable.");
+      io.out(describeConfig(next, env()));
+      io.out("Still to do: schedule it with cca auto install-schedule");
+    },
+  );
 
   auto
     .command("disable")
@@ -963,17 +980,27 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
 
   auto
     .command("config")
-    .description("Shows the authorization and the auto-swap parameters.")
+    .description(
+      "Shows the authorization and the auto-swap parameters. --burn-expiring / --no-burn-expiring changes only that setting (it never authorizes auto-swap).",
+    )
     .option("--json", "stable JSON output")
-    .action(async (options: { json?: boolean }) => {
+    .option("--burn-expiring", BURN_EXPIRING_HELP)
+    .option("--no-burn-expiring", "turn the burn-expiring behaviour off (see --burn-expiring)")
+    .action(async (options: { json?: boolean; burnExpiring?: boolean }) => {
       try {
-        const current = await configStore().load();
+        const store = configStore();
+        let current = await store.load();
+        if (options.burnExpiring !== undefined) {
+          // Only this setting: enabled/unattended/authorizedBy stay as they are (a fresh file stays unauthorized).
+          current = { ...(current ?? defaultAutoConfig()), burnExpiring: options.burnExpiring };
+          await store.save(current);
+        }
         if (options.json === true) {
           io.out(JSON.stringify(current ?? defaultAutoConfig(), null, JSON_INDENT));
         } else if (current === null) {
           io.out("Auto-swap is off (there is no auto.json). To turn it on: cca auto enable.");
         } else {
-          io.out(describeConfig(current));
+          io.out(describeConfig(current, env()));
         }
       } catch (error) {
         io.err(error instanceof UserFacingError ? error.message : "could not read auto.json");
@@ -997,7 +1024,10 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       try {
         if (options.scenario !== undefined) {
           const timeZone = deps.timeZone ?? DEFAULT_TIME_ZONE;
-          const scenario = await simulateScenario({ paths: resolvePaths(deps.env), clock }, options.scenario);
+          const scenario = await simulateScenario(
+            { paths: resolvePaths(deps.env), clock, env: env() },
+            options.scenario,
+          );
           if (options.json === true) io.out(JSON.stringify(scenario, null, JSON_INDENT));
           else for (const line of formatScenario(scenario, timeZone)) io.out(line);
           return;
@@ -1009,6 +1039,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
           clock,
           commands,
           timeZone,
+          env: env(),
         });
         if (options.json === true) {
           io.out(JSON.stringify(simulationJson(simulation), null, JSON_INDENT));
@@ -1023,15 +1054,16 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
 
   function scheduleContext(): ScheduleContext {
     const { paths } = runtime.context();
-    const env = deps.env ?? process.env;
+    const scheduleEnv = env();
     const extraEnv: Record<string, string> = {};
     for (const key of [
       "CCA_HOME",
       "CCA_USER_HOME",
       "CCA_KEYCHAIN_BACKEND",
       "CCA_LAB_KEYCHAIN_DIR",
+      BURN_EXPIRING_ENV,
     ] as const) {
-      const value = env[key];
+      const value = scheduleEnv[key];
       if (value !== undefined) extraEnv[key] = value;
     }
     const uid = deps.uid ?? process.getuid?.();
@@ -1175,7 +1207,8 @@ function limitHitAnswer(
   return { body: { ...common, action: "keep", message: decision.message }, exitCode: 0 };
 }
 
-function describeConfig(config: AutoConfig): string {
+function describeConfig(config: AutoConfig, env: Readonly<Record<string, string | undefined>> = {}): string {
+  const forced = burnExpiringFromEnv(env);
   const lines = [
     `On: ${config.enabled && config.unattended ? "yes" : "no"} (enabled=${config.enabled}, unattended=${config.unattended})`,
     `Authorized by: ${config.authorizedBy ?? "-"}${config.authorizedAt === null ? "" : ` at ${config.authorizedAt}`}`,
@@ -1197,6 +1230,7 @@ function describeConfig(config: AutoConfig): string {
     `Swap delivery: an urgent swap retries for up to ${config.swapPersistMinutes} min (default ${DEFAULT_SWAP_PERSIST_MINUTES}; 0 = few attempts only), waiting ${config.swapRetryInitialMs}-${config.swapRetryMaxMs} ms between attempts, with a ${config.urgentRecentWriteMs} ms recent-write window (default ${DEFAULT_URGENT_RECENT_WRITE_MS}); a run that loses the single-flight lock waits up to ${config.runLockWaitSeconds} s; the notification mentions a swap that needed ${config.swapSlowNotifySeconds} s or more`,
     `Unknown load: when the active account shows no load and sessions are open, a destination is judged at its own recent burn, then the active account's, then a floor of ${config.unknownLoadPercentPerMinute} points per minute (default ${DEFAULT_UNKNOWN_LOAD_PERCENT_PER_MINUTE}; 0 = no floor)`,
     `Waking stopped sessions: mode ${config.wake.mode} (default ${DEFAULT_WAKE_MODE}; off, notify or resume), prompt "${config.wake.prompt}" for resumed sessions, up to ${config.wake.maxSessions} sessions per run (default ${DEFAULT_WAKE_MAX_SESSIONS}); see cca wake list`,
+    burnLine(config, forced),
     `Harvest: another account's week resetting within ${config.harvestWeekHours} h (default ${DEFAULT_HARVEST_WEEK_HOURS}) with at least ${config.harvestMinSlackPercent}% leftover (default ${DEFAULT_HARVEST_MIN_SLACK_PERCENT}%)`,
   ];
   return lines.join("\n");
@@ -1243,4 +1277,13 @@ export function stableNodePath(execPath: string): string {
     }
   }
   return execPath;
+}
+
+const BURN_EXPIRING_HELP =
+  "burn an account whose week is about to reset down to the last token (ignores the threshold and the minimum interval for it; on by default)";
+
+function burnLine(config: AutoConfig, forced: boolean | null): string {
+  const base = `Burn expiring: ${config.burnExpiring ? "on" : "off"} (default ${DEFAULT_BURN_EXPIRING ? "on" : "off"}; ${config.burnExpiring ? "an account whose week resets" : "it would be used when an account's week resets"} within ${config.harvestWeekHours} h is used up to its limit, then another account takes over and it comes back when its 5 h window reopens; turn it off with --no-burn-expiring)`;
+  if (forced === null || forced === config.burnExpiring) return base;
+  return `Burn expiring: ${forced ? "on" : "off"} (${BURN_EXPIRING_ENV}=${forced ? "1" : "0"} overrides the file, which says ${config.burnExpiring ? "on" : "off"})`;
 }

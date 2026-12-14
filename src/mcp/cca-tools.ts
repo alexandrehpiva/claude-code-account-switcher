@@ -1,11 +1,18 @@
 import type { AutoConfig } from "../auto/auto-config.js";
-import { type AutoConfigStore, defaultAutoConfig } from "../auto/auto-config.js";
+import {
+  type AutoConfigStore,
+  BURN_EXPIRING_ENV,
+  burnExpiringFromEnv,
+  defaultAutoConfig,
+  withEnvOverrides,
+} from "../auto/auto-config.js";
 import { labelOf } from "../auto/messages.js";
 import { Origin } from "../core/origin.js";
 import type { CcaPaths } from "../core/paths.js";
 import type { ClockPort, UsageSample } from "../core/types.js";
 import { readHealth } from "../guard/watchdog.js";
 import { AccountSource } from "../integration/account-source.js";
+import { EventLog, EventType } from "../integration/events.js";
 import { type AccountView, type IdentityIssue, isAnthropicMeasurable } from "../integration/slot-model.js";
 import { createDefaultMeter } from "../meter/default-meter.js";
 import { blockState, bothWindowsMeasured, headroomPercent } from "../meter/usage-math.js";
@@ -40,6 +47,8 @@ export interface CcaToolsDeps {
   readonly notifier: Notifier;
   /** Tests only: replaces the wait between attempts. */
   readonly sleep?: (ms: number) => Promise<void>;
+  /** Environment overrides of auto.json (CCA_AUTO_BURN_EXPIRING); absent = none. */
+  readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
 interface AccountReport {
@@ -109,7 +118,7 @@ function ineligibility(
 /** The tools an agent uses to read the accounts and swap the slot without the interactive confirmation. */
 export function createCcaTools(deps: CcaToolsDeps): ToolDefinition[] {
   async function assess(): Promise<Assessment> {
-    const config = (await deps.configStore.load()) ?? defaultAutoConfig();
+    const config = withEnvOverrides((await deps.configStore.load()) ?? defaultAutoConfig(), deps.env ?? {});
     const snapshot = await new AccountSource(deps.paths).load();
     const blocked = new Set(
       snapshot.views.filter((view) => !view.runnableNow).map((view) => view.account.id),
@@ -376,6 +385,78 @@ export function createCcaTools(deps: CcaToolsDeps): ToolDefinition[] {
     },
   };
 
+  /** The settings an agent may read and change: non-destructive ones, each a boolean. Nothing that authorizes or swaps. */
+  const SETTINGS = ["burnExpiring"] as const;
+
+  const setting: ToolDefinition = {
+    name: "cca_setting",
+    description:
+      "Reads or changes an auto-swap setting. Only burnExpiring (true = the account whose week is about to reset is used up to its limit, ignoring the threshold; on by default). Omit value to read; to change it, pass value and requestedBy (the change is journaled and the owner is told). It never authorizes auto-swap and cannot change any other setting.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        setting: { type: "string", enum: [...SETTINGS], description: "The setting to read or change." },
+        value: { type: "boolean", description: "The new value. Omit to just read." },
+        requestedBy,
+      },
+      required: ["setting"],
+      additionalProperties: false,
+    },
+    async run(args): Promise<ToolResult> {
+      if (args.setting !== "burnExpiring") {
+        return {
+          text: `Unknown setting. The settings an agent may use: ${SETTINGS.join(", ")}.`,
+          isError: true,
+        };
+      }
+      const stored = (await deps.configStore.load()) ?? defaultAutoConfig();
+      const reply = (value: boolean): ToolResult => {
+        const forced = burnExpiringFromEnv(deps.env ?? {});
+        return {
+          text: asText({
+            setting: "burnExpiring",
+            value,
+            effective: forced ?? value,
+            ...(forced !== null && forced !== value ? { overriddenBy: BURN_EXPIRING_ENV } : {}),
+          }),
+        };
+      };
+      if (args.value === undefined) return reply(stored.burnExpiring);
+      if (typeof args.value !== "boolean") return { text: "value must be true or false.", isError: true };
+      const requester = requesterOf(args);
+      if (requester === null)
+        return { text: "requestedBy is required to change a setting: say who is asking.", isError: true };
+      // Only this field: enabled, unattended and authorizedBy stay exactly as they were.
+      await deps.configStore.save({ ...stored, burnExpiring: args.value });
+      const message = `Setting burnExpiring changed to ${args.value} by an agent (${requester}).`;
+      try {
+        await new EventLog(deps.paths.eventsFile).append({
+          version: 1,
+          at: deps.clock.now().toISOString(),
+          type: EventType.ConfigChange,
+          action: "set",
+          reason: `burnExpiring=${args.value}`,
+          from: null,
+          to: null,
+          folder: "",
+          thresholdPercent: stored.thresholdPercent,
+          fiveHourPercent: null,
+          blocked: false,
+          applied: true,
+          message,
+          unattended: false,
+          origin: Origin.Agent,
+        });
+      } catch {
+        // The journal is a record: the change stands even if it could not be written.
+      }
+      await tell(
+        `${message} To undo: ask cca_setting with value ${!args.value}, or cca auto config --${args.value ? "no-" : ""}burn-expiring in the terminal.`,
+      );
+      return reply(args.value);
+    },
+  };
+
   async function finish(
     report: SwapReport,
     requester: string,
@@ -413,5 +494,5 @@ export function createCcaTools(deps: CcaToolsDeps): ToolDefinition[] {
     };
   }
 
-  return [status, recommend, swap, undo];
+  return [status, recommend, swap, undo, setting];
 }

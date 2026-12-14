@@ -255,6 +255,7 @@ describe("mcp: protocol", () => {
       "cca_recommend",
       "cca_swap",
       "cca_undo",
+      "cca_setting",
     ]);
     expect(JSON.parse(answers[2].result.content[0].text).activeAccountId).toBe("a");
     expect(answers[3].error.code).toBe(-32601);
