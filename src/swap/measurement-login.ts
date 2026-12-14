@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import type { CcaPaths } from "../core/paths.js";
 import type { AccountId, KeychainPort } from "../core/types.js";
@@ -72,9 +72,16 @@ export class MeasurementLogin {
     }
   }
 
-  /** Deletes a measurement folder cca made and the Keychain item Claude Code named after it. Anything else is left alone. */
+  /**
+   * Deletes a measurement folder cca made and the Keychain item Claude Code named after it. Anything else is left
+   * alone, and so is a symbolic link (the folder itself or the measurement folder above it): following one would
+   * delete, or look up the Keychain item of, something that is not cca's.
+   */
   async discard(folder: string): Promise<boolean> {
     if (!this.isOwned(folder)) return false;
+    const root = await lstat(join(this.deps.paths.home, MEASURE_FOLDER)).catch(() => null);
+    const info = await lstat(folder).catch(() => null);
+    if (root?.isSymbolicLink() === true || info?.isSymbolicLink() === true) return false;
     try {
       const resolved = await realpath(folder).catch(() => resolve(folder));
       for (const candidate of new Set([folder, resolve(folder), resolved])) {

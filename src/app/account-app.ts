@@ -7,6 +7,7 @@ import { looksLikeClaudeCredential } from "../swap/envelope.js";
 import { SwapRefusedError } from "../swap/errors.js";
 import { accountHashOf } from "../swap/identity.js";
 import { MeasurementLogin } from "../swap/measurement-login.js";
+import { sweepStaleLogins } from "../swap/stale-logins.js";
 import { assertValidAccountId } from "../swap/vault.js";
 import { emailProblem, VaultLogin } from "../swap/vault-login.js";
 import { recordAppAction } from "./audit.js";
@@ -33,6 +34,8 @@ export interface AccountAppDeps {
   readonly spawner: LoginSpawner;
   readonly loginTimeoutMs: number;
   readonly loginPollMs: number | undefined;
+  /** Aborted when `cca` is told to stop: the login in progress is stopped and its folders deleted. */
+  readonly abort?: AbortSignal;
 }
 
 function checkId(id: string): void {
@@ -150,6 +153,17 @@ export async function runAccountAdd(
   }
   const label = requestedLabel ?? existing?.label ?? input.id;
 
+  // What an earlier login that was cut short (a killed cca) may have left behind.
+  await sweepStaleLogins({
+    paths,
+    keychain,
+    keychainAccount,
+    registeredFolders: registry.accounts.flatMap((account) =>
+      account.configDir === null ? [] : [account.configDir],
+    ),
+    now: deps.runtime.app.clock.now(),
+  }).catch(() => 0);
+
   const confirmation = await app.confirm({
     action: input.replace ? ConfirmAction.AccountReplace : ConfirmAction.AccountAdd,
     summary: input.replace
@@ -157,6 +171,12 @@ export async function runAccountAdd(
       : `Add the account "${label}" (${input.id}): you will sign in twice in the browser, once to store it and once to measure its usage.`,
   });
 
+  const stopped = (): void => {
+    if (deps.abort?.aborted === true) {
+      throw new AppError(ErrorCode.LoginCancelled, "The sign-in was cancelled. Nothing was stored.");
+    }
+  };
+  stopped();
   app.emit("started", {
     id: input.id,
     label,
@@ -175,6 +195,7 @@ export async function runAccountAdd(
       purpose,
       timeoutMs: loginTimeout,
       ...(deps.loginPollMs === undefined ? {} : { pollMs: deps.loginPollMs }),
+      ...(deps.abort === undefined ? {} : { abort: deps.abort }),
     });
   const common = {
     paths,
@@ -217,6 +238,7 @@ export async function runAccountAdd(
       );
     }
 
+    stopped();
     stage = "measurement-login";
     app.emit("measurement-login", { state: "started" });
     const second = await measurement("measurement")
@@ -233,6 +255,7 @@ export async function runAccountAdd(
       );
     }
 
+    stopped();
     stage = "store";
     const payload = await storeAccount(deps, {
       input,

@@ -1,7 +1,9 @@
-import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { EventEmitter } from "node:events";
+import { mkdir, readdir, readFile, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Command } from "commander";
 import { afterEach, describe, expect, it } from "vitest";
+import { createNodeLoginSpawner } from "../src/app/login-driver.js";
 import { type AppCliDeps, registerAppCommands } from "../src/cli/app-commands.js";
 import type { FileKeychain } from "../src/keychain/file-keychain.js";
 import { RegistryStore } from "../src/registry/store.js";
@@ -901,4 +903,207 @@ describe("review fixes: lost registrations, swap lock, reserved names", () => {
     expect(driver.error()).toBeUndefined();
     expect(driver.result()).toMatchObject({ id: "work-b", replaced: true });
   });
+});
+
+describe("review fixes: stopping cca during a sign-in", () => {
+  const alive = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const until = async (condition: () => Promise<boolean> | boolean, ms = 5000): Promise<void> => {
+    const deadline = Date.now() + ms;
+    while (!(await condition())) {
+      if (Date.now() > deadline) throw new Error("the condition did not become true in time");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  };
+
+  async function fakeClaude(lab: Lab, ignoreTerm: boolean): Promise<{ script: string; pidFile: string }> {
+    const dir = join(lab.root, "fake-bin");
+    await mkdir(dir, { recursive: true });
+    const script = join(dir, "claude");
+    const pidFile = join(dir, "pid");
+    await writeFile(
+      script,
+      [
+        "#!/bin/sh",
+        ignoreTerm ? "trap '' TERM" : "",
+        'echo $$ > "$PID_FILE"',
+        "echo 'Open https://login.example.invalid/authorize'",
+        "sleep 60 &",
+        'echo $! > "$PID_FILE.child"',
+        "wait",
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    return { script, pidFile };
+  }
+
+  it.each([
+    ["a process that stops on SIGTERM", false],
+    ["a process that ignores SIGTERM", true],
+  ])(
+    "given %s, when cca receives SIGTERM during the sign-in, then the whole group is dead, the folder is gone, nothing is stored and the exit code is 143",
+    async (_name, ignoreTerm) => {
+      // Given
+      const lab = await newLab();
+      const { script, pidFile } = await fakeClaude(lab, ignoreTerm);
+      const signals = new EventEmitter();
+      const exits: number[] = [];
+      const driver = new AppDriver();
+      const finished = run(lab, ADD("work-b"), driver, {
+        loginSpawner: createNodeLoginSpawner({ killGraceMs: 300 }),
+        claudeCommand: script,
+        baseEnv: { PATH: "/usr/bin:/bin", PID_FILE: pidFile },
+        signalSource: signals,
+        exitProcess: (code) => exits.push(code),
+        terminationGraceMs: 10_000,
+        loginTimeoutMs: 60_000,
+      });
+      await until(
+        async () =>
+          driver.events().includes("browser-url") &&
+          (await readFile(`${pidFile}.child`, "utf8").then(Boolean, () => false)),
+      );
+      const leader = Number((await readFile(pidFile, "utf8")).trim());
+      const helper = Number((await readFile(`${pidFile}.child`, "utf8")).trim());
+      expect(alive(leader) && alive(helper)).toBe(true);
+      // When
+      signals.emit("SIGTERM");
+      await finished;
+      // Then
+      expect(exits).toEqual([143]);
+      await until(() => !alive(leader) && !alive(helper));
+      expect(driver.error()?.code).toBe("login-cancelled");
+      expect(await loginFolders(lab)).toEqual([]);
+      expect(await measureFolders(lab)).toEqual([]);
+      expect(await registryIds(lab)).toEqual([]);
+      expect(await vaultIds(lab)).toEqual(["a"]);
+      expect(signals.listenerCount("SIGTERM")).toBe(0);
+    },
+    20_000,
+  );
+
+  it.each(["SIGINT", "SIGHUP"])(
+    "given %s, when it arrives during the sign-in, then it is handled the same way",
+    async (signal) => {
+      // Given
+      const lab = await newLab();
+      const { script, pidFile } = await fakeClaude(lab, false);
+      const signals = new EventEmitter();
+      const exits: number[] = [];
+      const driver = new AppDriver();
+      const finished = run(lab, ADD("work-b"), driver, {
+        loginSpawner: createNodeLoginSpawner({ killGraceMs: 300 }),
+        claudeCommand: script,
+        baseEnv: { PATH: "/usr/bin:/bin", PID_FILE: pidFile },
+        signalSource: signals,
+        exitProcess: (code) => exits.push(code),
+        loginTimeoutMs: 60_000,
+      });
+      await until(() => driver.events().includes("browser-url"));
+      // When
+      signals.emit(signal);
+      await finished;
+      // Then
+      expect(exits).toEqual([signal === "SIGINT" ? 130 : 129]);
+      expect(await loginFolders(lab)).toEqual([]);
+    },
+    20_000,
+  );
+
+  it("given a signal while the owner has not answered yet, when the grace period ends, then the process ends anyway", async () => {
+    // Given
+    const lab = await newLab();
+    const signals = new EventEmitter();
+    const exits: number[] = [];
+    const driver = new AppDriver(() => null);
+    const finished = run(lab, ADD("work-b"), driver, {
+      signalSource: signals,
+      exitProcess: (code) => exits.push(code),
+      terminationGraceMs: 50,
+      appConfirmTimeoutMs: 300,
+    });
+    await until(() => driver.events().includes("confirm-required"));
+    // When
+    signals.emit("SIGTERM");
+    await until(() => exits.length > 0);
+    await finished;
+    // Then
+    expect(exits[0]).toBe(143);
+  });
+
+  it("given leftovers of a killed cca, when the next account add starts, then old unregistered login and measurement folders are swept and the others are kept", async () => {
+    // Given
+    const lab = await newLab();
+    const old = new Date(lab.clock.now().getTime() - 2 * 60 * 60 * 1000);
+    const make = async (path: string, age: Date | null): Promise<string> => {
+      await mkdir(path, { recursive: true });
+      await writeFile(join(path, "leftover.txt"), "x");
+      if (age !== null) await utimes(path, age, age);
+      return path;
+    };
+    const staleLogin = await make(join(lab.paths.home, "login-stale"), old);
+    const staleMeasure = await make(join(lab.paths.home, "measure", "ghost-abc"), old);
+    const freshLogin = await make(join(lab.paths.home, "login-fresh"), new Date(lab.clock.now().getTime()));
+    const inUse = await make(join(lab.paths.home, "measure", "mine-xyz"), old);
+    const outsider = await make(join(lab.root, "somewhere-else"), old);
+    await symlink(outsider, join(lab.paths.home, "login-link"));
+    await new RegistryStore(lab.paths.registryFile).update(() => [
+      {
+        id: "mine-measure",
+        label: "Mine",
+        configDir: inUse,
+        accountHash: null,
+        orgName: null,
+        orgType: null,
+        plan: null,
+        emailMasked: null,
+        hasExtraUsage: null,
+        class: "work",
+        vaulted: false,
+      },
+    ]);
+    const { spawner } = fakeLogin(lab, sameAccountTwice(account(lab, "b")));
+    // When
+    await run(lab, ADD("work-b"), new AppDriver(), { loginSpawner: spawner });
+    // Then
+    await expect(stat(staleLogin)).rejects.toThrow();
+    await expect(stat(staleMeasure)).rejects.toThrow();
+    expect((await stat(freshLogin)).isDirectory()).toBe(true);
+    expect((await stat(inUse)).isDirectory()).toBe(true);
+    expect((await stat(join(outsider, "leftover.txt"))).isFile()).toBe(true);
+  });
+
+  it("given a measurement login folder that is a symbolic link, when its account is removed, then the target and its Keychain item are left alone", async () => {
+    // Given
+    const lab = await labWithBNoFolder();
+    const victim = join(lab.root, "not-cca");
+    await mkdir(victim, { recursive: true });
+    await writeFile(join(victim, "keep.txt"), "x");
+    await mkdir(join(lab.paths.home, "measure"), { recursive: true });
+    const link = join(lab.paths.home, "measure", "work-b-link");
+    await symlink(victim, link);
+    await new RegistryStore(lab.paths.registryFile).update((accounts) =>
+      accounts.map((a) => (a.id === "work-b-measure" ? { ...a, configDir: link } : a)),
+    );
+    const driver = new AppDriver();
+    // When
+    await run(lab, ["account", "remove", "work-b", "--events", "jsonl"], driver);
+    // Then
+    expect(driver.result()).toMatchObject({ removed: { measurementFolder: false } });
+    expect((await stat(join(victim, "keep.txt"))).isFile()).toBe(true);
+  });
+
+  async function labWithBNoFolder(): Promise<Lab> {
+    const lab = await newLab();
+    const { spawner } = fakeLogin(lab, sameAccountTwice(account(lab, "b")));
+    await run(lab, ADD("work-b"), new AppDriver(), { loginSpawner: spawner });
+    return lab;
+  }
 });

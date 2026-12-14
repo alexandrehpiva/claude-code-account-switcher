@@ -43,38 +43,69 @@ const MAX_PENDING_TEXT = 8192;
 const TRAILING_PUNCTUATION = ".,;:)]}>'\"";
 const LEADING_PUNCTUATION = "([{<'\"";
 
-/** The real spawner: a pipe for each of the three standard streams (the process has no terminal). */
-export const nodeLoginSpawner: LoginSpawner = (request) => {
-  const listeners: ((text: string) => void)[] = [];
-  const child = spawn(request.command, [...request.args], {
-    cwd: request.cwd,
-    env: { ...request.env },
-    stdio: ["pipe", "pipe", "pipe"],
-  });
-  for (const stream of [child.stdout, child.stderr]) {
-    stream.setEncoding("utf8");
-    stream.on("data", (chunk: string) => {
-      for (const listener of listeners) listener(chunk);
+/** How long a login process gets to stop after SIGTERM before the whole group is killed. */
+export const DEFAULT_KILL_GRACE_MS = 3000;
+
+/**
+ * The real spawner: a pipe for each of the three standard streams (the process has no terminal). The process leads
+ * a process group of its own, so that stopping it stops everything it started (a browser helper, a shell), and a
+ * process that ignores SIGTERM is killed after `killGraceMs`. Without this, a login whose `cca` was stopped would be
+ * left running, holding its folder.
+ */
+export function createNodeLoginSpawner(options: { killGraceMs?: number } = {}): LoginSpawner {
+  const grace = options.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
+  return (request) => {
+    const listeners: ((text: string) => void)[] = [];
+    const child = spawn(request.command, [...request.args], {
+      cwd: request.cwd,
+      env: { ...request.env },
+      stdio: ["pipe", "pipe", "pipe"],
+      detached: true,
     });
-  }
-  child.stdin.on("error", () => undefined);
-  const exit = new Promise<number>((resolveExit) => {
-    child.on("error", () => resolveExit(START_FAILED));
-    child.on("close", (code) => resolveExit(code ?? 1));
-  });
-  return {
-    onOutput: (listener) => {
-      listeners.push(listener);
-    },
-    writeLine: (text) => {
-      child.stdin.write(`${text}\n`);
-    },
-    kill: () => {
-      child.kill("SIGTERM");
-    },
-    exit,
+    for (const stream of [child.stdout, child.stderr]) {
+      stream.setEncoding("utf8");
+      stream.on("data", (chunk: string) => {
+        for (const listener of listeners) listener(chunk);
+      });
+    }
+    child.stdin.on("error", () => undefined);
+    let escalation: NodeJS.Timeout | null = null;
+    const exit = new Promise<number>((resolveExit) => {
+      child.on("error", () => resolveExit(START_FAILED));
+      child.on("close", (code) => {
+        if (escalation !== null) clearTimeout(escalation);
+        resolveExit(code ?? 1);
+      });
+    });
+    const signalGroup = (signal: NodeJS.Signals): void => {
+      try {
+        if (child.pid !== undefined) process.kill(-child.pid, signal);
+      } catch {
+        try {
+          child.kill(signal);
+        } catch {
+          // Already gone.
+        }
+      }
+    };
+    return {
+      onOutput: (listener) => {
+        listeners.push(listener);
+      },
+      writeLine: (text) => {
+        child.stdin.write(`${text}\n`);
+      },
+      kill: () => {
+        signalGroup("SIGTERM");
+        escalation ??= setTimeout(() => signalGroup("SIGKILL"), grace);
+        escalation.unref();
+      },
+      exit,
+    };
   };
-};
+}
+
+export const nodeLoginSpawner: LoginSpawner = createNodeLoginSpawner();
 
 function isWhitespace(char: string): boolean {
   return char === " " || char === "\n" || char === "\r" || char === "\t";
@@ -136,6 +167,8 @@ export interface AppLoginRunnerOptions {
   readonly timeoutMs: number;
   /** How often the app's messages are looked at while the process runs. */
   readonly pollMs?: number;
+  /** Aborted when `cca` is told to stop (SIGTERM, SIGINT, SIGHUP): the login is stopped and cleaned up. */
+  readonly abort?: AbortSignal;
 }
 
 const DEFAULT_POLL_MS = 200;
@@ -162,6 +195,10 @@ export class AppLoginRunner implements LoginProcessRunner {
   async run(request: LoginRequest): Promise<number> {
     const { spawner, lines, emit, purpose, timeoutMs } = this.options;
     const poll = this.options.pollMs ?? DEFAULT_POLL_MS;
+    const aborted = (): boolean => this.options.abort?.aborted === true;
+    if (aborted()) {
+      throw new AppError(ErrorCode.LoginCancelled, "The sign-in was cancelled. Nothing was stored.");
+    }
     const child = spawner(request);
     const seen = new Set<string>();
     let pending = "";
@@ -199,6 +236,11 @@ export class AppLoginRunner implements LoginProcessRunner {
     }, timeoutMs);
     try {
       while (exitCode === null) {
+        if (aborted()) {
+          cancelled = true;
+          child.kill();
+          break;
+        }
         const received = await lines.next(poll);
         if (received.kind === "closed") {
           cancelled = true;

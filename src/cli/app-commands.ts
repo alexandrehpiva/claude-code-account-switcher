@@ -13,6 +13,7 @@ import { type LoginSpawner, nodeLoginSpawner } from "../app/login-driver.js";
 import { OUTPUT_VERSION, PROTOCOL_VERSION, supportedFeatures } from "../app/protocol.js";
 import { EVENTS_FORMAT, runAppCommand } from "../app/session.js";
 import { readSettings, setSetting, settingsSchema } from "../app/settings.js";
+import { type SignalSource, withTermination } from "../app/termination.js";
 import { ErrorCode } from "../core/error-codes.js";
 import { packageVersion } from "../core/version.js";
 import { PolicyStore } from "../policy/policy-store.js";
@@ -28,6 +29,10 @@ export interface AppCliDeps extends SwapCliDeps {
   readonly loginSpawner?: LoginSpawner;
   /** Tests only: how long one sign-in may take (ms). */
   readonly loginTimeoutMs?: number;
+  /** Tests only: where the stop signals come from (default: the process), how the process ends, and the grace period. */
+  readonly signalSource?: SignalSource;
+  readonly exitProcess?: (code: number) => void;
+  readonly terminationGraceMs?: number;
   /** Tests only: how often the app's messages are looked at during a sign-in (ms). */
   readonly loginPollMs?: number;
 }
@@ -114,19 +119,28 @@ export function registerAppCommands(program: Command, deps: AppCliDeps = {}): vo
         sso?: boolean;
       },
     ) => {
-      await runAppCommand(
-        runtime.app,
-        options,
-        (app) =>
-          runAccountAdd(accountDeps(), app, {
-            id,
-            accountClass: options.class,
-            label: options.label,
-            replace: options.replace === true,
-            email: options.email,
-            sso: options.sso === true,
-          }),
-        (payload) => [`account ${payload.id} added`],
+      // A stop signal (SIGTERM, SIGINT, SIGHUP) stops the browser sign-in, deletes its folders and then ends the process.
+      await withTermination(
+        {
+          ...(deps.signalSource === undefined ? {} : { source: deps.signalSource }),
+          ...(deps.exitProcess === undefined ? {} : { exit: deps.exitProcess }),
+          ...(deps.terminationGraceMs === undefined ? {} : { graceMs: deps.terminationGraceMs }),
+        },
+        (abort) =>
+          runAppCommand(
+            runtime.app,
+            options,
+            (app) =>
+              runAccountAdd({ ...accountDeps(), abort }, app, {
+                id,
+                accountClass: options.class,
+                label: options.label,
+                replace: options.replace === true,
+                email: options.email,
+                sso: options.sso === true,
+              }),
+            (payload) => [`account ${payload.id} added`],
+          ),
       );
     },
   );
