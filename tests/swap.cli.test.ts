@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Command } from "commander";
 import { afterEach, describe, expect, it } from "vitest";
@@ -81,6 +81,19 @@ describe("cca swap on the Linux credentials-file backend", () => {
     expect(sandboxed.exitCode).toBe(0);
     expect(real.exitCode).toBe(2);
     expect(real.err.join("\n")).toContain("--live");
+
+    // And another spelling of the real home (a link to it, a trailing slash) is still the real home
+    const link = join(lab.root, "home-link");
+    await symlink(lab.paths.userHome, link);
+    for (const spelling of [link, `${lab.paths.userHome}/`]) {
+      const again = new Capture();
+      await run(
+        ["vault", "import", "c", "--from", "slot"],
+        { env: { ...env, CCA_USER_HOME: spelling }, platform: "linux", realHome: lab.paths.userHome },
+        again,
+      );
+      expect(again.exitCode).toBe(2);
+    }
   });
 });
 
@@ -131,6 +144,7 @@ describe("real slot protection", () => {
   const realEnv = (lab: Lab) => ({ CCA_HOME: lab.paths.home, CCA_USER_HOME: lab.paths.userHome });
   const guardDeps = (lab: Lab, extra: SwapCliDeps = {}): SwapCliDeps => ({
     env: realEnv(lab), // no CCA_KEYCHAIN_BACKEND=file: the backend is the real Keychain
+    platform: "macos" as const,
     createSwapper: (config) => new HotSwapper({ ...config, keychain: untouchable }),
     ...extra,
   });

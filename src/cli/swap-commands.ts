@@ -1,5 +1,6 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
+import { resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import type { Command } from "commander";
 import { autoConfigSchema } from "../auto/auto-config.js";
@@ -101,6 +102,21 @@ function urgentWindowFromConfig(file: string): number | undefined {
   }
 }
 
+/**
+ * Whether two paths name the same folder, through symbolic links and trailing slashes. It decides that a temporary
+ * home is not the real one, so a different spelling of the real home must not pass for a sandbox.
+ */
+function isSameFolder(left: string, right: string): boolean {
+  const canonical = (path: string): string => {
+    try {
+      return realpathSync(path);
+    } catch {
+      return resolve(path);
+    }
+  };
+  return canonical(left) === canonical(right);
+}
+
 export function createSwapRuntime(deps: SwapCliDeps = {}): SwapRuntime {
   const io = deps.io ?? defaultIo;
   const setExitCode =
@@ -114,7 +130,8 @@ export function createSwapRuntime(deps: SwapCliDeps = {}): SwapRuntime {
     const selection = createKeychain(deps.env, deps.platform ?? platformOf());
     // The macOS Keychain is global, so it is always the real account. Every file backend lives under the user home:
     // the real account only when that home is the real one.
-    const touchesReal = selection.backend === "keychain" || paths.userHome === (deps.realHome ?? homedir());
+    const touchesReal =
+      selection.backend === "keychain" || isSameFolder(paths.userHome, deps.realHome ?? homedir());
     const keychainAccount = deps.keychainAccount ?? userInfo().username;
     const urgentWindowMs = urgentWindowFromConfig(paths.autoConfigFile);
     const config = {
