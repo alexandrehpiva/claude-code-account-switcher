@@ -29,6 +29,8 @@ export const DEFAULT_CONFIRM_TIMEOUT_SECONDS = 120;
 export const MIN_CONFIRM_TIMEOUT_SECONDS = 5;
 export const MAX_CONFIRM_TIMEOUT_SECONDS = 600;
 const NONCE_BYTES = 16;
+/** Longest summary shown to the owner. Large enough that nothing the owner is asked to allow is cut off. */
+export const MAX_SUMMARY_LENGTH = 2000;
 const MS_PER_SECOND = 1000;
 
 export interface ConfirmationRequest {
@@ -99,12 +101,16 @@ export class AppConfirmer {
     const { stream, lines, clock, timeoutMs } = this.deps;
     const nonce = (this.deps.random ?? randomBytes)(NONCE_BYTES).toString("base64url");
     const expiresAt = new Date(clock.now().getTime() + timeoutMs);
+    // Whatever the app wrote before this question cannot be an answer to it. Give the reader one turn to move what is
+    // already in the pipe into its queue, then throw the queue away. (The nonce is what makes an old line useless;
+    // this keeps it from also being read as a refusal.)
+    await new Promise<void>((resolve) => setImmediate(resolve));
     lines.drain();
     stream.emit("confirm-required", {
       nonce,
       method: ConfirmMethod.Button,
       action: request.action,
-      summary: plainText(request.summary),
+      summary: plainText(request.summary, MAX_SUMMARY_LENGTH),
       expiresAt: expiresAt.toISOString(),
       timeoutSeconds: Math.round(timeoutMs / MS_PER_SECOND),
     });

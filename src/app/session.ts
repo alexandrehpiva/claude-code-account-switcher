@@ -93,6 +93,9 @@ export async function runAppCommand<T extends JsonObject>(
       throw new AppError(ErrorCode.InvalidInput, `--events accepts only "${EVENTS_FORMAT}".`);
     }
     const timeoutMs = timeoutOf(runtime, options);
+    // The reader exists from the first moment, so what the app wrote before the question is already in its queue
+    // when the confirmation throws it away (see `AppConfirmer.confirm`).
+    if (appMode) lines();
     let confirmer: AppConfirmer | null = null;
     const app: AppSession = {
       structured,

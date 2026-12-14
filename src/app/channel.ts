@@ -77,12 +77,27 @@ export class EventStream {
   }
 }
 
-/** Text safe to show in a window: no control characters, no longer than `max`. Anything else is the caller's to trust. */
+/**
+ * Characters that are not shown or that change how text is shown: the C0 and C1 controls, the line and paragraph
+ * separators, zero width characters, the byte order mark and the bidirectional formatting characters (they can make a
+ * sentence read differently from how it is written).
+ */
+function isHidden(code: number): boolean {
+  return (
+    code < 32 ||
+    (code >= 127 && code <= 159) ||
+    (code >= 0x200b && code <= 0x200f) ||
+    (code >= 0x2028 && code <= 0x202e) ||
+    (code >= 0x2060 && code <= 0x206f) ||
+    code === 0xfeff
+  );
+}
+
+/** Text safe to show in a window: nothing invisible or direction-changing, no longer than `max`. Anything else is the caller's to trust. */
 export function plainText(value: string, max = 200): string {
   let text = "";
   for (const char of value) {
-    const code = char.codePointAt(0) ?? 0;
-    if (code >= 32 && code !== 127) text += char;
+    if (!isHidden(char.codePointAt(0) ?? 0)) text += char;
   }
   const trimmed = text.trim();
   return trimmed.length > max ? `${trimmed.slice(0, max - 1)}…` : trimmed;
