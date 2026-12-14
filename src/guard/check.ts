@@ -1,10 +1,11 @@
+import { Platform, type PlatformName } from "../core/platform.js";
 import type { ClockPort } from "../core/types.js";
 import type { ClaudeBinary } from "./binaries.js";
 import {
   CheckFailure,
   GuardEventType,
   MAX_DIAGNOSTIC_CHARS,
-  STATIC_MARKS,
+  marksFor,
   type StaticMark,
 } from "./constants.js";
 import type { GuardService } from "./guard-service.js";
@@ -49,6 +50,8 @@ export interface CheckDeps {
   readonly log: (line: string) => void;
   /** true = the pause notification promises self-heal. */
   readonly willHeal: boolean;
+  /** Selects the marks that apply (the Keychain ones are macOS only). Default: macOS. */
+  readonly platform?: PlatformName;
 }
 
 export interface CheckOptions {
@@ -66,7 +69,7 @@ async function verify(
 ): Promise<{ failure: CheckFailure | null; diagnostic: string | null }> {
   let scan: ScanResult;
   try {
-    scan = await deps.scan(binary.path, STATIC_MARKS);
+    scan = await deps.scan(binary.path, marksFor(deps.platform ?? Platform.Macos));
   } catch {
     return { failure: CheckFailure.Unreadable, diagnostic: "could not read the binary" };
   }

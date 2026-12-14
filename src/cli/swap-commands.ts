@@ -4,6 +4,7 @@ import { createInterface } from "node:readline/promises";
 import type { Command } from "commander";
 import { autoConfigSchema } from "../auto/auto-config.js";
 import { type CcaEnv, resolvePaths } from "../core/paths.js";
+import { type PlatformName, platformOf } from "../core/platform.js";
 import { type ClockPort, systemClock } from "../core/types.js";
 import { createKeychain } from "../keychain/factory.js";
 import { NodeProcessRunner } from "../launcher/node-process-runner.js";
@@ -26,6 +27,8 @@ export interface SwapCliIo {
 
 export interface SwapCliDeps {
   readonly env?: CcaEnv;
+  /** Default: the platform this process runs on. Picks the login store and the scheduler (tests inject either). */
+  readonly platform?: PlatformName;
   readonly io?: SwapCliIo;
   readonly clock?: ClockPort;
   /** Interactive question to the user. Defaults to readline on the terminal. */
@@ -108,8 +111,8 @@ export function createSwapRuntime(deps: SwapCliDeps = {}): SwapRuntime {
 
   function context(recentWriteWindowMs?: number) {
     const paths = resolvePaths(deps.env);
-    const selection = createKeychain(deps.env);
-    const touchesReal = selection.backend === "keychain" || paths.userHome === (deps.realHome ?? homedir());
+    const selection = createKeychain(deps.env, deps.platform ?? platformOf());
+    const touchesReal = selection.backend !== "file" || paths.userHome === (deps.realHome ?? homedir());
     const keychainAccount = deps.keychainAccount ?? userInfo().username;
     const urgentWindowMs = urgentWindowFromConfig(paths.autoConfigFile);
     const config = {
@@ -176,7 +179,7 @@ export function createSwapRuntime(deps: SwapCliDeps = {}): SwapRuntime {
 }
 
 /**
- * Hot swap commands. On the real Keychain, or with CCA_USER_HOME equal to the real home, any command that reads
+ * Hot swap commands. On the real login store (the Keychain on macOS, the credentials files on Linux), or with CCA_USER_HOME equal to the real home, any command that reads
  * or writes a secret requires `--live` and interactive confirmation from you. In a lab setup (`file` backend and
  * a temporary home) it runs without `--live`.
  */
@@ -277,7 +280,10 @@ export function registerSwapCommands(program: Command, deps: SwapCliDeps = {}): 
     .option("--replace", "redoes the login of an account that is already in the vault")
     .option("--email <email>", "pre-fills the e-mail on the login page")
     .option("--sso", "log in with SSO")
-    .option("--live", "confirms this is the real Keychain, with you present")
+    .option(
+      "--live",
+      "confirms this is the real login store (Keychain or credentials file), with you present",
+    )
     .action(
       async (
         id: string,

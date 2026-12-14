@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import type { Command } from "commander";
 import { resolvePaths } from "../core/paths.js";
+import { type PlatformName, platformOf } from "../core/platform.js";
 import { systemClock } from "../core/types.js";
 import { AccountSource } from "../integration/account-source.js";
 import {
@@ -44,6 +45,8 @@ export interface LauncherCliDeps {
   readonly confirm: ConfirmPrompt;
   readonly baseEnv: BaseEnv;
   readonly userHome: string;
+  /** Default: the platform this process runs on. */
+  readonly platform?: PlatformName;
   readonly cwd: string;
   /** true when there is an interactive terminal to confirm a write. */
   readonly interactive: boolean;
@@ -91,6 +94,7 @@ export function createDefaultLauncherDeps(): LauncherCliDeps {
     // Deliberate exception to the rule "only paths.ts reads process.env": the child must inherit the user's environment.
     baseEnv: process.env,
     userHome: paths.userHome,
+    platform: platformOf(),
     cwd: process.cwd(),
     interactive: process.stdin.isTTY === true && process.stderr.isTTY === true,
     stdout: (text) => {
@@ -165,6 +169,7 @@ export function registerLauncherCommands(
             runner: deps.runner,
             baseEnv: deps.baseEnv,
             userHome: deps.userHome,
+            ...(deps.platform === undefined ? {} : { platform: deps.platform }),
           },
           { accountId: options.account, auto: options.auto, folder, urgency: options.urgency, command },
         );
@@ -185,7 +190,7 @@ export function registerLauncherCommands(
     .action(
       guard(async (accountId: string) => {
         const account = await getAccountOrFail(deps.directory, accountId);
-        const environment = buildAccountEnvironment(account, {}, deps.userHome);
+        const environment = buildAccountEnvironment(account, {}, deps.userHome, deps.platform);
         for (const warning of environment.warnings) deps.stderr(`Warning: ${warning}\n`);
         deps.stdout(renderShellEnv(environment.configDir));
       }),
@@ -212,8 +217,9 @@ export function registerLauncherCommands(
         const snippet: VscodeSnippet = buildVscodeSnippet(
           resolveConfigDir(account, deps.userHome),
           options.via,
+          deps.platform,
         );
-        const notes: readonly string[] = vscodeNotes(options.via);
+        const notes: readonly string[] = vscodeNotes(options.via, deps.platform);
         const target = folderSettingsPath(folder);
         if (options.write !== true) {
           deps.stderr(`Snippet for ${target} (nothing was written; use --write to write it):\n`);

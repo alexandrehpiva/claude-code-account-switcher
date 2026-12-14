@@ -71,6 +71,8 @@ import {
 } from "../auto/unattended-run.js";
 import { Origin, originOfRun } from "../core/origin.js";
 import { resolvePaths, searchPathOf } from "../core/paths.js";
+import { inspectHint, Platform, platformOf, ScheduledJob } from "../core/platform.js";
+import { installedMarkerFile } from "../core/schedule-files.js";
 import { systemClock } from "../core/types.js";
 import { checkGuardHeartbeat } from "../guard/watchdog.js";
 import { AccountSource } from "../integration/account-source.js";
@@ -109,7 +111,7 @@ export interface AutoCliDeps extends SwapCliDeps {
   readonly meterRunner?: ProcessRunner;
   readonly timeZone?: string;
   readonly cwd?: string;
-  /** External programs (`ps`, `lsof`, `launchctl`, notification). Default: the real ones; tests inject a fake. */
+  /** External programs (`ps`, `lsof`, `launchctl` or `systemctl`, notification). Default: the real ones; tests inject a fake. */
   readonly commandRunner?: CommandRunner;
   /** Tests only: replaces the sending of the auto-swap notification. */
   readonly notifier?: Notifier;
@@ -119,7 +121,7 @@ export interface AutoCliDeps extends SwapCliDeps {
   readonly writeTerminal?: ((text: string) => void) | null;
   /** Tests only: wait between attempts of a swap refused because of a recent write. Default: real `setTimeout`. */
   readonly sleep?: Sleep;
-  /** Path of the schedule's `.plist`. Default: `~/Library/LaunchAgents/com.claude-accounts.auto.plist`. */
+  /** macOS: path of the schedule's `.plist`. Default: `~/Library/LaunchAgents/com.claude-accounts.auto.plist`. */
   readonly launchAgentFile?: string;
   /** `dist/cli/main.js` script written into the schedule. */
   readonly mainScript?: string;
@@ -432,6 +434,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
   const runtime = createSwapRuntime(deps);
   const { io, setExitCode } = runtime;
   const clock = deps.clock ?? systemClock;
+  const platform = deps.platform ?? platformOf();
 
   const auto = program
     .command("auto")
@@ -468,7 +471,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
     )
     .option(
       "--scheduled",
-      "run of the launchd schedule: exits at once until the adaptive check interval is due",
+      "run of the schedule (launchd or systemd): exits at once until the adaptive check interval is due",
     )
     .option("--json", "stable JSON output")
     .action(async (options: AutoOptions) => {
@@ -668,7 +671,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
             runner: commands,
             resolveExecutable,
             sessionId: due.config.alarmSessionId,
-            text: `ALARM cca: ${gapLine(gap)} The active account may have reached its limit meanwhile; check cca_status and the job (launchctl print gui/$(id -u)/com.claude-accounts.auto).`,
+            text: `ALARM cca: ${gapLine(gap)} The active account may have reached its limit meanwhile; check cca_status and the job (${inspectHint(platform, ScheduledJob.Auto)}).`,
           });
         }
       } catch {
@@ -687,7 +690,8 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
             resolveExecutable,
             config: due.config,
             uid,
-            guardPlistExists: await fileExistsAt(paths.guardLaunchAgentFile),
+            platform,
+            guardPlistExists: await fileExistsAt(installedMarkerFile(paths, platform, ScheduledJob.Guard)),
             log: stamp,
           });
         }
@@ -713,6 +717,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       claudeCommand: deps.claudeCommand ?? "claude",
       timeZone: deps.timeZone ?? DEFAULT_TIME_ZONE,
       commands,
+      platform,
       resolveExecutable,
       writeTerminal: deps.writeTerminal === undefined ? stderrTerminalWriter() : deps.writeTerminal,
       ...(deps.notifier === undefined ? {} : { notifier: deps.notifier }),
@@ -1009,6 +1014,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
           clock,
           commands,
           timeZone,
+          platform,
         });
         if (options.json === true) {
           io.out(JSON.stringify(simulationJson(simulation), null, JSON_INDENT));
@@ -1035,16 +1041,20 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       if (value !== undefined) extraEnv[key] = value;
     }
     const uid = deps.uid ?? process.getuid?.();
-    if (uid === undefined) throw new UserFacingError("could not determine your uid for launchctl");
+    if (uid === undefined && platform === Platform.Macos) {
+      throw new UserFacingError("could not determine your uid for launchctl");
+    }
     return {
       commands,
+      platform,
+      unitDir: paths.systemdUserDir,
       plistFile: deps.launchAgentFile ?? paths.launchAgentFile,
       nodePath: deps.nodePath ?? stableNodePath(process.execPath),
       mainScript:
         deps.mainScript ??
         resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "dist", "cli", "main.js"),
       logFile: paths.autoLogFile,
-      uid,
+      uid: uid ?? 0,
       extraEnv,
       resolveExecutable,
       fileExists: deps.fileExists ?? fileExistsAt,
@@ -1054,11 +1064,11 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
   auto
     .command("install-schedule")
     .description(
-      "Schedules auto-swap in launchd (a run every --every seconds; each one measures only when the adaptive check interval is due) and loads the schedule.",
+      "Schedules auto-swap (a launchd agent on macOS, a systemd user timer on Linux and WSL2): a run every --every seconds; each one measures only when the adaptive check interval is due.",
     )
     .option(
       "--every <seconds>",
-      "launchd tick between runs; the shortest possible check interval",
+      "scheduler tick between runs; the shortest possible check interval",
       String(DEFAULT_INTERVAL_SECONDS),
     )
     .action(async (options: { every: string }) => {
@@ -1091,7 +1101,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
 
   auto
     .command("uninstall-schedule")
-    .description("Unloads and removes the auto-swap schedule.")
+    .description("Stops and removes the auto-swap schedule (launchd agent or systemd timer).")
     .action(async () => {
       try {
         const result = await uninstallSchedule(scheduleContext());

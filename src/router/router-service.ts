@@ -2,7 +2,17 @@ import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { CommandRunner } from "../auto/command-runner.js";
 import { BASE_PATH_DIRS, escapeXml } from "../auto/schedule.js";
+import {
+  assertSystemdUser,
+  buildServiceUnit,
+  installUnits,
+  removeUnits,
+  systemctl,
+  systemdJobUnits,
+} from "../auto/systemd.js";
 import type { CcaPaths } from "../core/paths.js";
+import { Platform, type PlatformName, ScheduledJob } from "../core/platform.js";
+import { installedMarkerFile } from "../core/schedule-files.js";
 import { UserFacingError } from "../registry/user-error.js";
 import { ROUTER_LAUNCH_AGENT_LABEL } from "./constants.js";
 import { RouterConfigStore } from "./router-config.js";
@@ -68,6 +78,8 @@ export interface RouterServiceDeps {
   /** `dist/cli/main.js`. */
   readonly mainScript: string;
   readonly uid: number;
+  /** Default: macOS (launchd). On Linux the router is a systemd user service with `Restart=always`. */
+  readonly platform?: PlatformName;
   readonly extraEnv: Readonly<Record<string, string>>;
   readonly fileExists: (file: string) => Promise<boolean>;
   readonly sleep: (ms: number) => Promise<void>;
@@ -75,12 +87,16 @@ export interface RouterServiceDeps {
   readonly nowMs: () => number;
 }
 
-/** Installs, starts, stops and checks the router through launchd. Never touches `settings.json` (that is `RouterSettings`). */
+/** Installs, starts, stops and checks the router through launchd (macOS) or a systemd user service (Linux). Never touches `settings.json` (that is `RouterSettings`). */
 export class RouterService {
   readonly config: RouterConfigStore;
 
   constructor(private readonly deps: RouterServiceDeps) {
     this.config = new RouterConfigStore(deps.paths.routerConfigFile);
+  }
+
+  private get linux(): boolean {
+    return this.deps.platform === Platform.Linux;
   }
 
   private get domain(): string {
@@ -96,7 +112,9 @@ export class RouterService {
   }
 
   async isScheduled(): Promise<boolean> {
-    return this.deps.fileExists(this.deps.paths.routerLaunchAgentFile);
+    return this.deps.fileExists(
+      installedMarkerFile(this.deps.paths, this.deps.platform ?? Platform.Macos, ScheduledJob.Router),
+    );
   }
 
   /** Writes the plist and loads it into launchd (reloads when it was already loaded). */
@@ -109,6 +127,7 @@ export class RouterService {
     }
     const config = await this.config.load();
     const pathDirs = [...new Set([dirname(this.deps.nodePath), ...BASE_PATH_DIRS])];
+    if (this.linux) return this.installUnit(config.port, pathDirs);
     const plist = buildRouterPlist({
       nodePath: this.deps.nodePath,
       mainScript: this.deps.mainScript,
@@ -134,6 +153,35 @@ export class RouterService {
     ];
   }
 
+  /** Linux: writes `cca-router.service` (always restarted by systemd) and starts it. */
+  private async installUnit(port: number, pathDirs: readonly string[]): Promise<string[]> {
+    const { paths } = this.deps;
+    await mkdir(dirname(paths.routerLaunchdLogFile), { recursive: true, mode: PRIVATE_DIR_MODE });
+    const unit = systemdJobUnits[ScheduledJob.Router].service;
+    const outcome = await installUnits(this.deps.commands, paths.systemdUserDir, {
+      files: [
+        {
+          name: unit,
+          text: buildServiceUnit({
+            description: "Claude Code Account Switcher: local router",
+            execArgs: [this.deps.nodePath, this.deps.mainScript, "router", "serve"],
+            logFile: paths.routerLaunchdLogFile,
+            pathDirs,
+            extraEnv: this.deps.extraEnv,
+            kind: "simple",
+          }),
+        },
+      ],
+      enable: [unit],
+      start: [unit],
+    });
+    if (!outcome.ok) throw new RouterServiceError(outcome.failure ?? "systemctl refused to start the router");
+    return [
+      `Router scheduled (${unit}): it starts with your user services and systemd restarts it if it dies.`,
+      `Port ${port}. Decision log at ${paths.routerLogFile}.`,
+    ];
+  }
+
   /** Waits for the router to answer (up to 10 s). Throws with a clear text when it does not come up. */
   async waitUntilUp(): Promise<void> {
     const startedAt = this.deps.nowMs();
@@ -149,6 +197,18 @@ export class RouterService {
   /** Unloads the service and deletes the plist. */
   async uninstall(): Promise<string[]> {
     const { paths } = this.deps;
+    if (this.linux) {
+      const unit = systemdJobUnits[ScheduledJob.Router].service;
+      const outcome = await removeUnits(this.deps.commands, paths.systemdUserDir, [unit]);
+      return [
+        `Removed ${unit} from ${paths.systemdUserDir}.`,
+        outcome.unloaded
+          ? "Router stopped."
+          : outcome.available
+            ? `systemd did not have the router enabled. Check with: systemctl --user status ${unit}`
+            : "systemd is not running here, so there was nothing to stop; only the unit file was removed.",
+      ];
+    }
     let unloaded = true;
     try {
       await this.deps.commands.run("launchctl", ["bootout", this.target]);
@@ -170,6 +230,15 @@ export class RouterService {
   /** Starts the service: restarts what is already scheduled, or schedules it the first time. */
   async start(): Promise<string[]> {
     if (!(await this.isScheduled())) return this.install();
+    if (this.linux) {
+      try {
+        await assertSystemdUser(this.deps.commands);
+        await systemctl(this.deps.commands, ["restart", systemdJobUnits[ScheduledJob.Router].service]);
+        return ["Router restarted by systemd."];
+      } catch {
+        return this.install();
+      }
+    }
     try {
       await this.deps.commands.run("launchctl", ["kickstart", "-k", this.target]);
       return ["Router restarted by launchd."];
@@ -180,6 +249,17 @@ export class RouterService {
 
   /** Stops the service now. The schedule stays and it comes back at the next login. */
   async stop(): Promise<string[]> {
+    if (this.linux) {
+      try {
+        await systemctl(this.deps.commands, ["stop", systemdJobUnits[ScheduledJob.Router].service]);
+      } catch {
+        return ["systemd did not have the router running; nothing to stop."];
+      }
+      return [
+        "Router stopped. The unit stays enabled and it starts again with your next user session.",
+        "Warning: while it is stopped, every Claude Code session pointed at it fails to connect. To leave for good: cca router uninstall.",
+      ];
+    }
     try {
       await this.deps.commands.run("launchctl", ["bootout", this.target]);
     } catch {

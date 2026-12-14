@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { access } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Platform, type PlatformName } from "../core/platform.js";
 import type { ClaudeBinary } from "./binaries.js";
 import { MAX_DIAGNOSTIC_CHARS } from "./constants.js";
 import {
@@ -31,11 +32,26 @@ export interface LabRunner {
   run(binary: ClaudeBinary): Promise<LabResult>;
 }
 
-export const LAB_SCRIPTS: readonly { readonly file: string; readonly verdict: string }[] = [
+export interface LabScript {
+  readonly file: string;
+  readonly verdict: string;
+  /** The lab only makes sense on these platforms. Absent = all of them. */
+  readonly platforms?: readonly PlatformName[];
+}
+
+export const LAB_SCRIPTS: readonly LabScript[] = [
   { file: "lab-auth-status.js", verdict: LAB_AUTH_VERDICT_OK },
   { file: "lab-live-process.js", verdict: LAB_LIVE_VERDICT_OK },
-  { file: "lab-keychain-name.js", verdict: LAB_KEYCHAIN_NAME_VERDICT_OK },
+  // The Keychain item name only exists on macOS: on Linux the login is a file, which the other two labs exercise.
+  { file: "lab-keychain-name.js", verdict: LAB_KEYCHAIN_NAME_VERDICT_OK, platforms: [Platform.Macos] },
 ];
+
+/** The labs that apply on a platform. */
+export function labScriptsFor(platform: PlatformName): readonly LabScript[] {
+  return LAB_SCRIPTS.filter(
+    (script) => script.platforms === undefined || script.platforms.includes(platform),
+  );
+}
 
 export function tailOf(output: string): string {
   const lines = output.split("\n").filter((line) => line.trim() !== "");
@@ -52,6 +68,8 @@ export interface ScriptLabRunnerConfig {
   /** Only what the lab needs; the binary under test comes in through `CCA_LAB_CLAUDE_BIN`. */
   readonly baseEnv: Readonly<Record<string, string | undefined>>;
   readonly timeoutMs?: number;
+  /** Default: macOS. */
+  readonly platform?: PlatformName;
 }
 
 /** Runs the compiled lab scripts (`dist/guard/lab/*.js`) with plain node, so it works from an installed package. All three in parallel (own folders and ports). */
@@ -63,8 +81,9 @@ export class ScriptLabRunner implements LabRunner {
   }
 
   async run(binary: ClaudeBinary): Promise<LabResult> {
+    const scripts = labScriptsFor(this.config.platform ?? Platform.Macos);
     const missing: string[] = [];
-    for (const script of LAB_SCRIPTS) {
+    for (const script of scripts) {
       try {
         await access(join(this.labDir, script.file));
       } catch {
@@ -84,7 +103,7 @@ export class ScriptLabRunner implements LabRunner {
       };
     }
     const steps = await Promise.all(
-      LAB_SCRIPTS.map((script) => this.runScript(script.file, script.verdict, binary)),
+      scripts.map((script) => this.runScript(script.file, script.verdict, binary)),
     );
     return { ok: steps.every((step) => step.ok), steps };
   }

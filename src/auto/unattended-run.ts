@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { Origin, type OriginName, originOfRun } from "../core/origin.js";
 import type { CcaPaths } from "../core/paths.js";
+import type { PlatformName } from "../core/platform.js";
 import type { ClockPort, UsageSample } from "../core/types.js";
 import { GuardService } from "../guard/guard-service.js";
 import { pausedBySentinelText } from "../guard/messages.js";
@@ -107,6 +108,8 @@ export interface UnattendedContext {
   readonly config: AutoConfig;
   readonly swapper: HotSwapper;
   readonly clock: ClockPort;
+  /** Default: macOS. Picks how open sessions are found and how the alarm tells the user to restart the jobs. */
+  readonly platform?: PlatformName;
   readonly meterRunner: ProcessRunner;
   readonly claudeCommand: string;
   readonly timeZone: string;
@@ -355,7 +358,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
   } else {
     readings = await meter.measure(measurable, { live: true, fresh: forced, identity });
   }
-  const open = await discoverOpenFolders(context.commands);
+  const open = await discoverOpenFolders(context.commands, context.platform);
   const { policy } = await new PolicyStore(paths.policyFile).load();
   // Applies the patch to the latest file (another run may have written it since this one started) and follows
   // what is on disk, so the notify-once checks below see the current memory.
@@ -917,6 +920,7 @@ async function alarmIfStuck(
       failures: activeFailures,
       decision,
       timeZone: context.timeZone,
+      ...(context.platform === undefined ? {} : { platform: context.platform }),
     });
   } else if (
     activeId !== null &&

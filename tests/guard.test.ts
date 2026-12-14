@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Command } from "commander";
 import { afterEach, describe, expect, it } from "vitest";
@@ -31,6 +31,8 @@ class FakeCommands implements CommandRunner {
   readonly calls: Call[] = [];
   pathVersionOutput = `${PATH_VERSION} (Claude Code)`;
   failGit = false;
+  /** `systemctl --user` does not answer (WSL without systemd). */
+  failSystemctl = false;
   /** The notify call of `wa` fails (status keeps answering). */
   failNotify = false;
   /** `wa status --json` answer. */
@@ -42,6 +44,7 @@ class FakeCommands implements CommandRunner {
     this.calls.push({ command, args, input });
     if (command === PATH_CLAUDE) return this.pathVersionOutput;
     if (command === "git" && this.failGit) throw new CommandError("failed", "");
+    if (command === "systemctl" && this.failSystemctl) throw new CommandError("failed", "");
     if (command === WA_PATH && args[0] === "--version") return "wa 1.0.0";
     if (command === WA_PATH && args[0] === "status") return this.waStatus;
     if (command === WA_PATH && args[0] === "notify" && args[1] === "--help")
@@ -177,6 +180,7 @@ async function runGuard(env: Env, args: string[], extra: Partial<GuardCliDeps> =
   const result: Run = { out: [], err: [], exitCode: 0 };
   const program = new Command("cca").exitOverride();
   registerGuardCommands(program, {
+    platform: "macos",
     env: {
       CCA_HOME: env.lab.paths.home,
       CCA_USER_HOME: env.lab.paths.userHome,
@@ -694,6 +698,113 @@ describe("guard: launchd scheduling (fakes)", () => {
       "bootstrap",
       "bootout",
     ]);
+  });
+});
+
+describe("guard: Linux and WSL2 (systemd user units and no Keychain)", () => {
+  const MACOS_ONLY_MARKS = STATIC_MARKS.filter((mark) => mark.platforms !== undefined).map((mark) => mark.id);
+
+  it("given install-schedule on Linux, when it runs, then it writes the service, the timer and a path unit that watches the binary and both VS Code folders, and enables them", async () => {
+    // Given
+    const env = await setupEnv();
+    // When
+    const run = await runGuard(env, ["install-schedule"], { platform: "linux", extensionsDir: undefined });
+    // Then
+    expect(run.exitCode).toBe(0);
+    const unitDir = env.lab.paths.systemdUserDir;
+    const service = await readFile(join(unitDir, "cca-guard.service"), "utf8");
+    expect(service).toContain('ExecStart="/fake/bin/node" "');
+    expect(service).toContain('"guard" "check"');
+    expect(service).toContain(`StandardOutput=append:${env.lab.paths.guardLogFile}`);
+    const timer = await readFile(join(unitDir, "cca-guard.timer"), "utf8");
+    expect(timer).toContain("OnUnitActiveSec=300s");
+    const pathUnit = await readFile(join(unitDir, "cca-guard.path"), "utf8");
+    expect(pathUnit).toContain(`PathChanged=${join(env.lab.root, "path-bin", PATH_VERSION)}`);
+    expect(pathUnit).toContain(`PathChanged=${join(env.lab.paths.userHome, ".vscode-server", "extensions")}`);
+    expect(pathUnit).toContain(`PathChanged=${join(env.lab.paths.userHome, ".vscode", "extensions")}`);
+    const verbs = env.commands.of("systemctl").map((call) => call.args.join(" "));
+    expect(verbs[0]).toBe("--user show-environment");
+    expect(verbs).toContain("--user enable cca-guard.timer cca-guard.path");
+    expect(env.commands.of("launchctl")).toEqual([]);
+  });
+
+  it("given no systemd user manager, when installing on Linux, then it exits 1 with the WSL fix and writes nothing", async () => {
+    // Given
+    const env = await setupEnv();
+    env.commands.failSystemctl = true;
+    // When
+    const run = await runGuard(env, ["install-schedule"], { platform: "linux", extensionsDir: undefined });
+    // Then
+    expect(run.exitCode).toBe(1);
+    expect(run.err.join("\n")).toContain("systemd=true");
+    expect(run.err.join("\n")).toContain("wsl --shutdown");
+    await expect(readdir(env.lab.paths.systemdUserDir)).rejects.toThrow();
+  });
+
+  it("given an installed guard, when uninstalling on Linux, then the three units are disabled and removed", async () => {
+    // Given
+    const env = await setupEnv();
+    await runGuard(env, ["install-schedule"], { platform: "linux", extensionsDir: undefined });
+    // When
+    const run = await runGuard(env, ["uninstall-schedule"], { platform: "linux", extensionsDir: undefined });
+    // Then
+    expect(run.exitCode).toBe(0);
+    expect(await readdir(env.lab.paths.systemdUserDir)).toEqual([]);
+    const verbs = env.commands.of("systemctl").map((call) => call.args.join(" "));
+    expect(verbs).toContain("--user disable --now cca-guard.path");
+    expect(verbs).toContain("--user disable --now cca-guard.timer");
+  });
+
+  it("given a Claude binary in the VS Code server folder, when checking on Linux, then it is found and verified, and a binary without the macOS Keychain marks still passes", async () => {
+    // Given
+    const env = await setupEnv({ extension: false });
+    const serverBinary = join(
+      env.lab.paths.userHome,
+      ".vscode-server",
+      "extensions",
+      `anthropic.claude-code-${EXT_VERSION}-linux-x64`,
+      "resources",
+      "native-binary",
+      "claude",
+    );
+    await env.writeBinary(serverBinary, MACOS_ONLY_MARKS);
+    // When
+    const run = await runGuard(env, ["check"], { platform: "linux", extensionsDir: undefined });
+    // Then
+    expect(run.exitCode).toBe(0);
+    expect(env.fakeLab.seen).toContain(EXT_VERSION);
+    expect(env.scanned).toContain(serverBinary);
+  });
+
+  it("given the same binary without the Keychain marks, when checking on macOS, then the guard pauses (the marks still apply there)", async () => {
+    // Given
+    const env = await setupEnv({ extension: false });
+    await env.writeBinary(join(env.lab.root, "path-bin", PATH_VERSION), MACOS_ONLY_MARKS);
+    // When
+    const run = await runGuard(env, ["check"]);
+    // Then
+    expect(run.exitCode).not.toBe(0);
+    expect((await readState(env)).paused).not.toBeNull();
+  });
+
+  it("given guard status on Linux, when it prints, then it says which checks are skipped and why; on macOS there is no such line", async () => {
+    // Given
+    const env = await setupEnv({ extension: false });
+    // When
+    const linux = await runGuard(env, ["status"], { platform: "linux", extensionsDir: undefined });
+    const linuxJson = await runGuard(env, ["status", "--json"], {
+      platform: "linux",
+      extensionsDir: undefined,
+    });
+    const macos = await runGuard(env, ["status"]);
+    // Then
+    const text = linux.out.join("\n");
+    expect(text).toContain("Platform: Linux. Skipped here");
+    expect(text).toContain("macOS Keychain");
+    for (const id of MACOS_ONLY_MARKS) expect(text).toContain(id);
+    expect(text).toContain("lab-keychain-name");
+    expect(JSON.parse(linuxJson.out.join("\n"))).toMatchObject({ platform: "linux" });
+    expect(macos.out.join("\n")).not.toContain("Platform: Linux");
   });
 });
 

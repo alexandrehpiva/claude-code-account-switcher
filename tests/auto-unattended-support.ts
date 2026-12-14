@@ -32,6 +32,10 @@ export class FakeCommands implements CommandRunner {
   /** `wa status --json` answer. */
   waStatus = '{"state":"connected"}';
   failLaunchctl = false;
+  /** `systemctl --user` does not answer (no systemd user manager, as on WSL without systemd). */
+  failSystemctl = false;
+  /** What `loginctl show-user ... --property=Linger --value` answers. */
+  linger = "yes";
   /** A custom notification program (`my-notifier`) fails. */
   failCustom = false;
 
@@ -46,6 +50,8 @@ export class FakeCommands implements CommandRunner {
     if (command === WA_PATH && this.failWa) throw new CommandError("failed", "");
     if (command === "my-notifier" && this.failCustom) throw new CommandError("failed", "");
     if (command === "launchctl" && this.failLaunchctl) throw new CommandError("failed", "");
+    if (command === "systemctl" && this.failSystemctl) throw new CommandError("failed", "");
+    if (command === "loginctl") return `${this.linger}\n`;
     return "";
   }
 
@@ -145,6 +151,7 @@ export async function runCommand(
   const result: Run = { out: [], err: [], exitCode: 0 };
   const program = new Command("cca").exitOverride();
   registerAutoCommands(program, {
+    platform: "macos",
     env: { CCA_HOME: lab.paths.home, CCA_USER_HOME: lab.paths.userHome, CCA_KEYCHAIN_BACKEND: "file" },
     io: { out: (text) => result.out.push(text), err: (text) => result.err.push(text) },
     setExitCode: (code) => {
