@@ -15,6 +15,7 @@ import { RouterService } from "../router/router-service.js";
 import { RouterSettings } from "../router/router-settings.js";
 import { createRouterServer, type RouterServerOverrides, resolveUpstreamUrl } from "../router/serve.js";
 import { stableNodePath } from "./auto-commands.js";
+import { scheduledEnv } from "./scheduled-env.js";
 
 const JSON_INDENT = 2;
 
@@ -65,16 +66,7 @@ export function registerRouterCommands(program: Command, deps: RouterCliDeps = {
     if (uid === undefined && platform === Platform.Macos) {
       throw new UserFacingError("I could not find your uid for launchctl.");
     }
-    const extraEnv: Record<string, string> = {};
-    for (const key of [
-      "CCA_HOME",
-      "CCA_USER_HOME",
-      "CCA_KEYCHAIN_BACKEND",
-      "CCA_LAB_KEYCHAIN_DIR",
-    ] as const) {
-      const value = env[key];
-      if (value !== undefined) extraEnv[key] = value;
-    }
+    const extraEnv = scheduledEnv(env);
     return new RouterService({
       paths: paths(),
       commands,

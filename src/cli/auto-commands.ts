@@ -105,6 +105,7 @@ import { UserFacingError } from "../registry/user-error.js";
 import { SwapOutcome } from "../swap/constants.js";
 import type { WakeLauncher } from "../wake/detached-launcher.js";
 import { recordClientSession } from "../wake/record.js";
+import { scheduledEnv } from "./scheduled-env.js";
 import { createSwapRuntime, type LiveFlags, type SwapCliDeps } from "./swap-commands.js";
 
 const JSON_INDENT = 2;
@@ -1067,18 +1068,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
 
   function scheduleContext(): ScheduleContext {
     const { paths } = runtime.context();
-    const scheduleEnv = env();
-    const extraEnv: Record<string, string> = {};
-    for (const key of [
-      "CCA_HOME",
-      "CCA_USER_HOME",
-      "CCA_KEYCHAIN_BACKEND",
-      "CCA_LAB_KEYCHAIN_DIR",
-      BURN_EXPIRING_ENV,
-    ] as const) {
-      const value = scheduleEnv[key];
-      if (value !== undefined) extraEnv[key] = value;
-    }
+    const extraEnv = scheduledEnv(env());
     const uid = deps.uid ?? process.getuid?.();
     if (uid === undefined && platform === Platform.Macos) {
       throw new UserFacingError("could not determine your uid for launchctl");

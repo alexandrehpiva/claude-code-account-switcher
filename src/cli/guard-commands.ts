@@ -36,6 +36,7 @@ import { checkRouter } from "../router/router-check.js";
 import { fetchRouterHealth, type RouterProbe } from "../router/router-probe.js";
 import { stableNodePath } from "./auto-commands.js";
 import { createDefaultLauncherDeps } from "./launcher-commands.js";
+import { scheduledEnv } from "./scheduled-env.js";
 import { createSwapRuntime, type SwapCliDeps } from "./swap-commands.js";
 
 const JSON_INDENT = 2;
@@ -450,16 +451,7 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
 
   async function scheduleContext(): Promise<GuardScheduleContext> {
     const { paths } = runtime.context();
-    const extraEnv: Record<string, string> = {};
-    for (const key of [
-      "CCA_HOME",
-      "CCA_USER_HOME",
-      "CCA_KEYCHAIN_BACKEND",
-      "CCA_LAB_KEYCHAIN_DIR",
-    ] as const) {
-      const value = env[key];
-      if (value !== undefined) extraEnv[key] = value;
-    }
+    const extraEnv = scheduledEnv(env);
     const uid = deps.uid ?? process.getuid?.();
     if (uid === undefined && platform === Platform.Macos) {
       throw new UserFacingError("could not determine your uid for launchctl");

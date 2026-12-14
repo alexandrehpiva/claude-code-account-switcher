@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { AutoConfig } from "../auto/auto-config.js";
-import { AutoConfigStore, defaultAutoConfig } from "../auto/auto-config.js";
+import { AutoConfigStore, defaultAutoConfig, withEnvOverrides } from "../auto/auto-config.js";
 import type { CommandRunner } from "../auto/command-runner.js";
 import { discoverOpenFolders } from "../auto/open-folders.js";
 import {
@@ -58,6 +58,8 @@ export interface ClaudeCapacityDeps {
   readonly commands: CommandRunner;
   /** Default: macOS. */
   readonly platform?: PlatformName;
+  /** Environment overrides of auto.json (CCA_AUTO_BURN_EXPIRING); absent = none. */
+  readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
 const UNDECIDED: CapacityVerdict = {
@@ -109,7 +111,7 @@ export class ClaudeCapacityJudge implements ClaudeCapacity {
       if (overlay !== null) usage.set(activeId, overlay);
     }
 
-    const config = await loadAutoConfig(paths);
+    const config = withEnvOverrides(await loadAutoConfig(paths), this.deps.env ?? {});
     const open = await discoverOpenFolders(commands, this.deps.platform);
     const { policy } = await new PolicyStore(paths.policyFile).load();
     const decision = decideUnattended({

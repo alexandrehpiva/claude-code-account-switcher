@@ -95,7 +95,13 @@ function buildGate(
 ): InterceptorWiring | undefined {
   const env = overrides.env ?? (process.env as CcaEnv);
   const platform = overrides.platform ?? platformOf();
-  const capacity = new ClaudeCapacityJudge({ paths, clock, commands, platform });
+  const capacity = new ClaudeCapacityJudge({
+    paths,
+    clock,
+    commands,
+    platform,
+    env: variablesOf(env),
+  });
   const credentials = new KeychainCredentialBook({
     paths,
     keychain: createKeychain(env, platform).keychain,
@@ -151,11 +157,17 @@ export function createRouterServer(paths: CcaPaths, overrides: RouterServerOverr
       clock,
       commands,
       platform: overrides.platform ?? platformOf(),
+      env: variablesOf(overrides.env ?? (process.env as CcaEnv)),
     }),
     log,
     state: new RouterStateFile(paths.routerStateFile),
     ...(gate === undefined ? {} : { interceptor: gate }),
   });
+}
+
+/** `CcaEnv` lists only the path variables; the judge also reads CCA_AUTO_BURN_EXPIRING. */
+function variablesOf(env: CcaEnv): Readonly<Record<string, string | undefined>> {
+  return env as Readonly<Record<string, string | undefined>>;
 }
 
 function osOptionOf<T>(os: T | undefined): { os?: T } {
