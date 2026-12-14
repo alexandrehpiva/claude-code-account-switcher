@@ -58,6 +58,10 @@ const SWAP_REFUSAL_CODES: Readonly<Record<SwapRefusalCodeName, ErrorCodeName>> =
   [SwapRefusalCode.LockBusy]: ErrorCode.Locked,
   [SwapRefusalCode.IncoherentSlot]: ErrorCode.IncoherentSlot,
   [SwapRefusalCode.NoLogin]: ErrorCode.NoLogin,
+  [SwapRefusalCode.AccountExists]: ErrorCode.AccountExists,
+  [SwapRefusalCode.SameRealAccount]: ErrorCode.SameRealAccount,
+  [SwapRefusalCode.IdentityMismatch]: ErrorCode.IdentityMismatch,
+  [SwapRefusalCode.ActiveAccount]: ErrorCode.ActiveAccount,
 };
 
 /** Turns anything that was thrown into a code and a message that is safe to show. Unknown errors never leak text. */

@@ -59,7 +59,11 @@ export class AppDriver {
   readonly lines: AppLine[] = [];
   exitCode = 0;
 
-  constructor(private readonly reply: AppReply = approve) {}
+  constructor(
+    private readonly reply: AppReply = approve,
+    /** Reacts to any other line `cca` prints (for example answers a `code-required`); may write to `input`. */
+    private readonly onEvent: (line: AppLine, input: PassThrough) => void = () => undefined,
+  ) {}
 
   readonly io = {
     out: (text: string): void => {
@@ -72,6 +76,7 @@ export class AppDriver {
       }
       if (parsed === null) return;
       this.lines.push(parsed);
+      this.onEvent(parsed, this.input);
       if (parsed.event === "confirm-required") {
         void Promise.resolve(this.reply(parsed)).then((line) => {
           if (line !== null) this.input.write(`${line}\n`);

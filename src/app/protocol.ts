@@ -17,6 +17,10 @@ export const AppFeature = {
   SwapJson: "swap-json",
   /** The app mode (`--events jsonl`): confirmation by the app's window, bound to a nonce. */
   AppConfirm: "app-confirm",
+  /** `cca account add --events jsonl`: two browser sign-ins (stored login and measurement login) with events. */
+  AccountEvents: "account-events",
+  /** `cca account rename`, `set-class` and `remove`, plus `add --replace`. */
+  AccountManage: "account-manage",
 } as const;
 export type AppFeatureName = (typeof AppFeature)[keyof typeof AppFeature];
 
@@ -26,6 +30,12 @@ export const FEATURE_COMMANDS: Readonly<Record<AppFeatureName, readonly (readonl
   [AppFeature.ErrorJson]: [["status"], ["accounts", "list"], ["policy", "check"]],
   [AppFeature.SwapJson]: [["swap"]],
   [AppFeature.AppConfirm]: [["swap"]],
+  [AppFeature.AccountEvents]: [["account", "add"]],
+  [AppFeature.AccountManage]: [
+    ["account", "rename"],
+    ["account", "set-class"],
+    ["account", "remove"],
+  ],
 };
 
 export function supportedFeatures(): readonly AppFeatureName[] {

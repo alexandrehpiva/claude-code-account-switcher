@@ -27,7 +27,7 @@ async function sourceFiles(folder: string): Promise<string[]> {
 }
 
 /** The commands that offer the app mode. A new one is a decision: it must be added here on purpose. */
-const APP_MODE_COMMANDS = ["swap"];
+const APP_MODE_COMMANDS = ["swap", "account add", "account rename", "account set-class", "account remove"];
 
 describe("the app mode is offered only where it was decided", () => {
   it("given the real command tree, when listing the commands with --events, then they are exactly the decided ones and never mcp, hooks, schedulers or limit-hit", () => {
