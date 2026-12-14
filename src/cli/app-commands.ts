@@ -7,10 +7,16 @@ import {
   runAccountRename,
   runAccountSetClass,
 } from "../app/account-app.js";
+import { recordAppAction } from "../app/audit.js";
+import { AppError } from "../app/errors.js";
 import { type LoginSpawner, nodeLoginSpawner } from "../app/login-driver.js";
 import { OUTPUT_VERSION, PROTOCOL_VERSION, supportedFeatures } from "../app/protocol.js";
 import { EVENTS_FORMAT, runAppCommand } from "../app/session.js";
+import { readSettings, setSetting, settingsSchema } from "../app/settings.js";
+import { ErrorCode } from "../core/error-codes.js";
 import { packageVersion } from "../core/version.js";
+import { PolicyStore } from "../policy/policy-store.js";
+import { policySchema } from "../policy/schema.js";
 import { createSwapRuntime, type LiveFlags, type SwapCliDeps } from "./swap-commands.js";
 
 const JSON_INDENT = 2;
@@ -164,4 +170,103 @@ export function registerAppCommands(program: Command, deps: AppCliDeps = {}): vo
       (payload) => [`account ${payload.id} removed`],
     );
   });
+
+  const settings = program
+    .command("settings")
+    .description("Reads and changes the settings of auto-swap, wake and notifications, for apps.");
+  settings
+    .command("schema")
+    .description(
+      "Lists every setting: type, limits, default and whether changing it needs the owner's confirmation.",
+    )
+    .option("--json", "stable JSON output")
+    .action(async (options: AppFlags) => {
+      await runAppCommand(
+        runtime.app,
+        options,
+        async () => settingsSchema(),
+        (payload) => payload.settings.map((entry) => String(entry.key)),
+      );
+    });
+  settings
+    .command("get [key]")
+    .description("Shows the value of one setting, or of all of them, with the default of each (read-only).")
+    .option("--json", "stable JSON output")
+    .action(async (key: string | undefined, options: AppFlags) => {
+      await runAppCommand(
+        runtime.app,
+        options,
+        () =>
+          readSettings(
+            runtime.context().paths,
+            (deps.env ?? process.env) as Readonly<Record<string, string | undefined>>,
+            key,
+          ),
+        (payload) => payload.settings.map((entry) => `${entry.key}=${String(entry.value)}`),
+      );
+    });
+  withAppOptions(
+    settings
+      .command("set <key> <value>")
+      .description(
+        "Changes one setting after validating it. A setting that gives cca power to act on its own (autoSwap=true, wake.mode=resume, wake.prompt) needs --events jsonl: the owner confirms in the app.",
+      ),
+  ).action(async (key: string, value: string, options: AppFlags) => {
+    await runAppCommand(
+      runtime.app,
+      options,
+      (app) => setSetting({ paths: runtime.context().paths, clock: runtime.app.clock }, app, key, value),
+      (payload) => [`${payload.key}=${String(payload.value)}`],
+    );
+  });
+
+  const policy = program.commands.find((command) => command.name() === "policy");
+  policy
+    ?.command("set")
+    .description(
+      "Replaces policy.json with the policy given as JSON (validated first; nothing is written if it is not valid).",
+    )
+    .requiredOption("--policy <json>", "the whole policy, as JSON")
+    .option("--json", "print one JSON object; a failure is an error envelope")
+    .addOption(eventsOption())
+    .action(async (options: AppFlags & { policy: string }) => {
+      await runAppCommand(
+        runtime.app,
+        options,
+        async (app) => {
+          const { paths } = runtime.context();
+          let raw: unknown;
+          try {
+            raw = JSON.parse(options.policy);
+          } catch {
+            throw new AppError(ErrorCode.InvalidValue, "--policy is not valid JSON.");
+          }
+          if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
+            const { isProposal: _ignored, ...rest } = raw as Record<string, unknown>;
+            raw = rest;
+          }
+          const checked = policySchema.safeParse(raw);
+          if (!checked.success) {
+            const where = checked.error.issues
+              .slice(0, 3)
+              .map((issue) => issue.path.join(".") || "(root)")
+              .join(", ");
+            throw new AppError(
+              ErrorCode.InvalidValue,
+              `the policy has an unexpected format (fields: ${where}).`,
+            );
+          }
+          await new PolicyStore(paths.policyFile).init(checked.data, true);
+          if (app.appMode) {
+            await recordAppAction(paths, runtime.app.clock, {
+              action: "policy-set",
+              reason: "policy replaced",
+              message: "Folder policy replaced from the app",
+            });
+          }
+          return { version: OUTPUT_VERSION, ok: true, folderRules: checked.data.folderRules.length };
+        },
+        () => ["policy saved"],
+      );
+    });
 }

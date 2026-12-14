@@ -27,7 +27,17 @@ async function sourceFiles(folder: string): Promise<string[]> {
 }
 
 /** The commands that offer the app mode. A new one is a decision: it must be added here on purpose. */
-const APP_MODE_COMMANDS = ["swap", "account add", "account rename", "account set-class", "account remove"];
+const APP_MODE_COMMANDS = [
+  "swap",
+  "account add",
+  "account rename",
+  "account set-class",
+  "account remove",
+  "settings set",
+  "auto enable",
+  "auto disable",
+  "policy set",
+];
 
 describe("the app mode is offered only where it was decided", () => {
   it("given the real command tree, when listing the commands with --events, then they are exactly the decided ones and never mcp, hooks, schedulers or limit-hit", () => {
@@ -41,7 +51,10 @@ describe("the app mode is offered only where it was decided", () => {
     // Then
     expect(withEvents).toEqual([...APP_MODE_COMMANDS].sort());
     expect(withEvents).not.toContain("mcp");
-    expect(withEvents.some((path) => path.startsWith("auto") || path.startsWith("limit-hit"))).toBe(false);
+    expect(withEvents.some((path) => path.startsWith("limit-hit") || path.startsWith("guard"))).toBe(false);
+    expect(
+      withEvents.some((path) => path.startsWith("auto") && !["auto enable", "auto disable"].includes(path)),
+    ).toBe(false);
   });
 
   it("given the MCP server and its tools, when read, then they never import the confirmation, the app session or the app origin", async () => {

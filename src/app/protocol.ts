@@ -21,6 +21,8 @@ export const AppFeature = {
   AccountEvents: "account-events",
   /** `cca account rename`, `set-class` and `remove`, plus `add --replace`. */
   AccountManage: "account-manage",
+  /** `cca settings get|set|schema`, `auto enable|disable --json`, `policy set`. */
+  SettingsJson: "settings-json",
 } as const;
 export type AppFeatureName = (typeof AppFeature)[keyof typeof AppFeature];
 
@@ -35,6 +37,14 @@ export const FEATURE_COMMANDS: Readonly<Record<AppFeatureName, readonly (readonl
     ["account", "rename"],
     ["account", "set-class"],
     ["account", "remove"],
+  ],
+  [AppFeature.SettingsJson]: [
+    ["settings", "get"],
+    ["settings", "set"],
+    ["settings", "schema"],
+    ["auto", "enable"],
+    ["auto", "disable"],
+    ["policy", "set"],
   ],
 };
 
