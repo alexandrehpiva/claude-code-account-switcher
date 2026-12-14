@@ -10,6 +10,7 @@ import {
   WorstWindow,
 } from "../auto/unattended-decision.js";
 import type { CcaPaths } from "../core/paths.js";
+import type { PlatformName } from "../core/platform.js";
 import type { AccountId, ClockPort, UsageSample } from "../core/types.js";
 import { AccountSource } from "../integration/account-source.js";
 import { UsageCache } from "../meter/usage-cache.js";
@@ -55,6 +56,8 @@ export interface ClaudeCapacityDeps {
   readonly clock: ClockPort;
   /** `ps`/`lsof` for the folders of open sessions (the folder policy applies to the candidate). */
   readonly commands: CommandRunner;
+  /** Default: macOS. */
+  readonly platform?: PlatformName;
 }
 
 const UNDECIDED: CapacityVerdict = {
@@ -107,7 +110,7 @@ export class ClaudeCapacityJudge implements ClaudeCapacity {
     }
 
     const config = await loadAutoConfig(paths);
-    const open = await discoverOpenFolders(commands);
+    const open = await discoverOpenFolders(commands, this.deps.platform);
     const { policy } = await new PolicyStore(paths.policyFile).load();
     const decision = decideUnattended({
       config,

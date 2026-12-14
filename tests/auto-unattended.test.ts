@@ -727,6 +727,142 @@ describe("launchd schedule (all with fakes)", () => {
   });
 });
 
+describe("systemd user schedule on Linux (all with fakes)", () => {
+  const linuxDeps = (): Partial<AutoCliDeps> => ({
+    platform: "linux",
+    mainScript: "/repo/dist/cli/main.js",
+    nodePath: "/opt/node/bin/node",
+    resolveExecutable: async (name) => (name === "claude" ? "/opt/claude/bin/claude" : null),
+    fileExists: async () => true,
+  });
+
+  it("given install-schedule on Linux, when it runs, then it writes the service and the timer with node, main.js, interval, log and PATH, and enables the timer", async () => {
+    // Given
+    const lab = await setup([{ id: "a", cls: "work" }]);
+    const commands = new FakeCommands();
+    await enable(lab, commands);
+    // When
+    const run = await runCca(lab, commands, ["install-schedule", "--every", "300"], linuxDeps());
+    // Then
+    expect(run.exitCode).toBe(0);
+    const service = await readFile(join(lab.paths.systemdUserDir, "cca-auto.service"), "utf8");
+    expect(service).toContain(
+      'ExecStart="/opt/node/bin/node" "/repo/dist/cli/main.js" "auto" "--apply" "--unattended" "--scheduled"',
+    );
+    expect(service).toContain(`StandardOutput=append:${lab.paths.autoLogFile}`);
+    expect(service).toMatch(/Environment="PATH=[^"]*\/opt\/claude\/bin/u);
+    expect(service).toContain(`Environment="CCA_HOME=${lab.paths.home}"`);
+    const timer = await readFile(join(lab.paths.systemdUserDir, "cca-auto.timer"), "utf8");
+    expect(timer).toContain("OnUnitActiveSec=300s");
+    const verbs = commands.calls.filter((call) => call.command === "systemctl").map((c) => c.args.join(" "));
+    expect(verbs).toEqual([
+      "--user show-environment",
+      "--user daemon-reload",
+      "--user enable cca-auto.timer",
+      "--user restart cca-auto.timer",
+    ]);
+    expect(commands.calls.filter((call) => call.command === "launchctl")).toEqual([]);
+    expect(run.out.join("\n")).toContain("cca-auto.timer");
+  });
+
+  it("given lingering is off, when it schedules on Linux, then it warns how to turn it on", async () => {
+    // Given
+    const lab = await setup([{ id: "a", cls: "work" }]);
+    const commands = new FakeCommands();
+    commands.linger = "no";
+    await enable(lab, commands);
+    // When
+    const run = await runCca(lab, commands, ["install-schedule"], linuxDeps());
+    // Then
+    expect(run.exitCode).toBe(0);
+    expect(run.out.join("\n")).toContain("loginctl enable-linger");
+  });
+
+  it("given no systemd user manager, when it schedules on Linux, then it exits 1 with the exact fix and writes nothing", async () => {
+    // Given
+    const lab = await setup([{ id: "a", cls: "work" }]);
+    const commands = new FakeCommands();
+    commands.failSystemctl = true;
+    // When
+    const run = await runCca(lab, commands, ["install-schedule"], linuxDeps());
+    // Then
+    expect(run.exitCode).toBe(1);
+    const text = run.err.join("\n");
+    expect(text).toContain("/etc/wsl.conf");
+    expect(text).toContain("systemd=true");
+    expect(text).toContain("wsl --shutdown");
+    await expect(stat(lab.paths.systemdUserDir)).rejects.toThrow();
+  });
+
+  it("given systemctl refuses to enable, when it schedules on Linux, then it exits 1 and says how to enable by hand", async () => {
+    // Given
+    const lab = await setup([{ id: "a", cls: "work" }]);
+    const commands = new FakeCommands();
+    commands.failSystemctlVerb = "enable";
+    // When
+    const run = await runCca(lab, commands, ["install-schedule"], linuxDeps());
+    // Then
+    expect(run.exitCode).toBe(1);
+    expect(run.err.join("\n")).toContain("systemctl --user enable --now cca-auto.timer");
+  });
+
+  it("given systemd refuses to stop the timer, when uninstalling on Linux, then it says how to check", async () => {
+    // Given
+    const lab = await setup([{ id: "a", cls: "work" }]);
+    const commands = new FakeCommands();
+    await runCca(lab, commands, ["install-schedule"], linuxDeps());
+    commands.failSystemctlVerb = "disable";
+    // When
+    const run = await runCca(lab, commands, ["uninstall-schedule"], linuxDeps());
+    // Then
+    expect(run.exitCode).toBe(0);
+    expect(run.out.join("\n")).toContain("systemctl --user status cca-auto.timer");
+  });
+
+  it("given a missing dist/cli/main.js, when it schedules on Linux, then it refuses before touching systemctl", async () => {
+    // Given
+    const lab = await setup([{ id: "a", cls: "work" }]);
+    const commands = new FakeCommands();
+    // When
+    const run = await runCca(lab, commands, ["install-schedule"], {
+      ...linuxDeps(),
+      fileExists: async () => false,
+    });
+    // Then
+    expect(run.exitCode).toBe(1);
+    expect(commands.calls.filter((call) => call.command === "systemctl")).toEqual([]);
+  });
+
+  it("given an installed schedule, when uninstalling on Linux, then the timer and the service are disabled and removed", async () => {
+    // Given
+    const lab = await setup([{ id: "a", cls: "work" }]);
+    const commands = new FakeCommands();
+    await runCca(lab, commands, ["install-schedule"], linuxDeps());
+    // When
+    const run = await runCca(lab, commands, ["uninstall-schedule"], linuxDeps());
+    // Then
+    expect(run.exitCode).toBe(0);
+    await expect(stat(join(lab.paths.systemdUserDir, "cca-auto.timer"))).rejects.toThrow();
+    await expect(stat(join(lab.paths.systemdUserDir, "cca-auto.service"))).rejects.toThrow();
+    const verbs = commands.calls.filter((call) => call.command === "systemctl").map((c) => c.args.join(" "));
+    expect(verbs).toContain("--user disable --now cca-auto.timer");
+  });
+
+  it("given no systemd, when uninstalling on Linux, then only the files go and it still succeeds", async () => {
+    // Given
+    const lab = await setup([{ id: "a", cls: "work" }]);
+    const commands = new FakeCommands();
+    await runCca(lab, commands, ["install-schedule"], linuxDeps());
+    commands.failSystemctl = true;
+    // When
+    const run = await runCca(lab, commands, ["uninstall-schedule"], linuxDeps());
+    // Then
+    expect(run.exitCode).toBe(0);
+    await expect(stat(join(lab.paths.systemdUserDir, "cca-auto.timer"))).rejects.toThrow();
+    expect(run.out.join("\n")).toContain("systemd is not running");
+  });
+});
+
 describe("discovery of the claude session folders", () => {
   it("given ps and lsof, when it discovers, then it returns the folders of the claude processes without duplicates", async () => {
     // Given

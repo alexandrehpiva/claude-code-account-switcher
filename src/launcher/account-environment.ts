@@ -1,4 +1,5 @@
 import { isAbsolute, join, resolve } from "node:path";
+import { Platform, type PlatformName } from "../core/platform.js";
 import type { AccountRecord } from "../core/types.js";
 import { ACCOUNT_SCOPED_ENV_VARS, CONFIG_DIR_ENV } from "./constants.js";
 import { LauncherError } from "./errors.js";
@@ -29,12 +30,13 @@ export function resolveConfigDir(account: AccountRecord, userHome: string): stri
 
 /**
  * Builds the account environment. A default-slot account does NOT set CLAUDE_CONFIG_DIR: the `~/.claude` path set
- * explicitly uses a different Keychain item than the slot without the variable (derived from the code, not proven).
+ * explicitly uses a different Keychain item (macOS) or identity file (Linux) than the slot without the variable (derived from the code, not proven).
  */
 export function buildAccountEnvironment(
   account: AccountRecord,
   baseEnv: BaseEnv,
   userHome: string,
+  platform: PlatformName = Platform.Macos,
 ): AccountEnvironment {
   const configDir = resolveConfigDir(account, userHome);
   const env: Record<string, string> = {};
@@ -48,7 +50,9 @@ export function buildAccountEnvironment(
     env[CONFIG_DIR_ENV] = configDir;
     if (configDir === resolve(userHome, ".claude")) {
       warnings.push(
-        `Account "${account.id}" points to ~/.claude explicitly. That uses a different Keychain item than the default slot (derived from the code, not proven). For the default slot, register the account without a folder.`,
+        platform === Platform.Linux
+          ? `Account "${account.id}" points to ~/.claude explicitly. Claude Code then keeps its identity in ~/.claude/.claude.json, not in ~/.claude.json like the default slot (derived from the code, not proven). For the default slot, register the account without a folder.`
+          : `Account "${account.id}" points to ~/.claude explicitly. That uses a different Keychain item than the default slot (derived from the code, not proven). For the default slot, register the account without a folder.`,
       );
     }
   }

@@ -236,6 +236,7 @@ describe("cca vault: import, login and list (extra paths)", () => {
     // When
     await run(lab, ["vault", "login", "b"], capture, {
       env: { CCA_HOME: lab.paths.home, CCA_USER_HOME: lab.paths.userHome },
+      platform: "macos",
       createSwapper: (config) => new HotSwapper({ ...config, keychain: untouchable }),
       loginRunner: runner,
     });

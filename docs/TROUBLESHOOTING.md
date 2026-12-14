@@ -46,6 +46,16 @@ Logs and state are in `~/.claude-accounts` (or `CCA_HOME`): `auto.log`, `guard.l
 | Stopped sessions are not woken after a swap                                | `wake.mode` is `off`; the hook is an old copy that discards the event (no `stalled-sessions.json` appears); the session stopped on the account that is still active; or its process is still open, so it is only notified.                                                                                                                                    | `cca auto config` shows the mode. `cca wake list` shows what is on record and whether a wake would pick each session; `cca wake run --dry-run` shows what would happen, `--force` includes the active account. An open session needs you to send "continue" yourself. |
 | `auto.json` "is not valid JSON" or "has an unexpected format"              | The file was edited by hand with a mistake, or written by a different version. `cca` does not touch it.                                                                                                                                                                                                                                                       | Fix the fields it names, or delete the file and run `cca auto enable` again.                                                                                                                                                                                          |
 
+## Linux and WSL2
+
+**`install-schedule` or `router install` says systemd user services are not available.** Enable systemd in `/etc/wsl.conf`, run `wsl --shutdown` in Windows and reopen Ubuntu (steps in [WSL.md](WSL.md)). Check with `systemctl --user show-environment`.
+
+**The timers stop when I close the terminal.** Turn lingering on (`loginctl enable-linger "$USER"`). WSL2 also stops its virtual machine when nothing from Windows uses it; see [WSL.md](WSL.md).
+
+**A job is installed but does nothing.** `systemctl --user status cca-auto.timer cca-auto.service` and `journalctl --user -u cca-auto.service`; then read `~/.claude-accounts/auto.log`. If `node` moved, install again.
+
+**A swap is refused because the login file is a symbolic link.** `cca` does not write through links. Replace `~/.claude/.credentials.json` with a regular file.
+
 ## The launchd schedule
 
 | Symptom                                                                                  | Cause                                                                                                                                                                                 | Fix                                                                                                                                                                                                                               |

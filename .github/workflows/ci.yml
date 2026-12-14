@@ -45,7 +45,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
 
-  # The product runs on macOS, but hosted macOS runners can queue for a long time, so this job is informational
+  # The product runs on macOS and Linux, but hosted macOS runners can queue for a long time, so this job is informational
   # and never blocks a merge. The required test job runs on Linux (test-linux).
   test:
     name: test (macos-latest)
@@ -63,7 +63,8 @@ jobs:
       - name: Tests with coverage (thresholds enforced in vitest.config.ts)
         run: pnpm test:coverage
 
-  # Required test job. Tests use a file keychain backend and temporary folders, so they run the same on Linux.
+  # Required test job. Tests use fakes and temporary folders, and pass the platform explicitly, so both the macOS and
+  # the Linux paths run here.
   test-linux:
     name: test (ubuntu-latest)
     runs-on: ubuntu-latest
@@ -175,8 +176,8 @@ jobs:
           printf '%s\n\n%s\n' "$PR_TITLE" "$PR_BODY" | pnpm exec commitlint --config .github/commitlint.pr.config.js --verbose
 
   # Optional signals: build, pack and install the package in a temporary folder and exercise the installed CLI in
-  # isolation (see `pnpm smoke`). Neither job is a required check. The Linux job covers everything that does not need
-  # macOS tools; the macOS job can queue for a long time, so it never blocks a merge.
+  # isolation (see `pnpm smoke`). Neither job is a required check. The Linux job exercises the systemd and
+  # credentials-file paths with shims; the macOS job can queue for a long time, so it never blocks a merge.
   smoke-linux:
     name: smoke (ubuntu-latest)
     runs-on: ubuntu-latest

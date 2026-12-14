@@ -39,11 +39,30 @@ class Fake implements CommandRunner {
       if (!this.loaded) throw new CommandError("not loaded", "");
       return this.pid === null ? "state = not running\n" : `state = running\n\tpid = ${this.pid}\n`;
     }
+    if (command === "systemctl") return this.systemctl(args);
     if (command === "launchctl" && args[0] === "kickstart") {
       if (this.failKick) throw new CommandError("refused", "");
       await this.tickOnKick?.();
     }
     return "";
+  }
+  /** Fake `systemctl --user`: `loaded` = the auto timer is armed; a restart or start makes the job tick. */
+  private async systemctl(args: readonly string[]): Promise<string> {
+    const [, verb, unit] = args;
+    if (verb === "show" && unit === "cca-auto.service") {
+      return `LoadState=loaded\nMainPID=${this.pid ?? 0}\n`;
+    }
+    if (verb === "show" && unit === "cca-auto.timer") {
+      return `ActiveState=${this.loaded ? "active" : "inactive"}\n`;
+    }
+    if (args.includes("restart") || args.includes("start")) {
+      if (this.failKick) throw new CommandError("refused", "");
+      await this.tickOnKick?.();
+    }
+    return "";
+  }
+  get restarts(): string[] {
+    return this.calls.filter((c) => c.command === "systemctl").map((c) => c.args.join(" "));
   }
   get kicks(): string[] {
     return this.calls.filter((c) => c.args[0] === "kickstart").map((c) => c.args.join(" "));
@@ -250,6 +269,56 @@ describe("runWatchdog", () => {
     const second = await t.run();
     expect(second.alert).toBe("detected");
     expect(t.fake.alerts).toHaveLength(1);
+  });
+});
+
+describe("runWatchdog on Linux (systemd)", () => {
+  const linuxRun = (t: Awaited<ReturnType<typeof setup>>) =>
+    runWatchdog({
+      paths: t.paths,
+      clock: t.clock,
+      commands: t.fake,
+      resolveExecutable: async (name) => (name === "wa" ? WA : null),
+      config: t.config,
+      uid: 0,
+      platform: "linux",
+      plistExists: true,
+      sleep: async (ms) => {
+        t.clock.ms += ms;
+      },
+      log: () => undefined,
+    });
+
+  it("given a stopped job, when the watchdog runs, then it restarts the service through systemd without blocking, sees it tick and names the unit in the alert", async () => {
+    const t = await setup();
+    await t.ticked(3000);
+    t.fake.tickOnKick = async () => {
+      await t.autoStore.update({ lastTickAt: new Date(t.clock.ms).toISOString() });
+    };
+    const report = await linuxRun(t);
+    expect(report.verdict).toBe(WatchVerdict.Stopped);
+    expect(t.fake.restarts).toContain("--user --no-block restart cca-auto.service");
+    expect(t.fake.kicks).toEqual([]);
+    expect(report.back).toBe(true);
+    expect(t.fake.alerts[0]).toContain("cca-auto.timer");
+    expect(t.fake.alerts[0]).not.toContain("launchctl");
+  });
+
+  it("given a restart that fails, when it runs, then the alert gives the systemctl command", async () => {
+    const t = await setup();
+    t.fake.failKick = true;
+    await t.ticked(3000);
+    await linuxRun(t);
+    expect(t.fake.alerts[0]).toContain("systemctl --user restart cca-auto.service");
+  });
+
+  it("given a timer that is not armed, when it runs, then it enables the timer and starts the service", async () => {
+    const t = await setup();
+    t.fake.loaded = false;
+    const report = await linuxRun(t);
+    expect(report.verdict).toBe(WatchVerdict.Stopped);
+    expect(t.fake.restarts).toContain("--user enable --now cca-auto.timer");
+    expect(t.fake.restarts).toContain("--user --no-block start cca-auto.service");
   });
 });
 

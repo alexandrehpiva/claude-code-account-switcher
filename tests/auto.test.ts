@@ -346,6 +346,7 @@ async function runAuto(lab: Lab, args: string[], deps: Partial<AutoCliDeps> = {}
   const result: Run = { out: [], err: [], exitCode: 0 };
   const program = new Command("cca").exitOverride();
   registerAutoCommands(program, {
+    platform: "macos",
     env: { CCA_HOME: lab.paths.home, CCA_USER_HOME: lab.paths.userHome, CCA_KEYCHAIN_BACKEND: "file" },
     io: { out: (text) => result.out.push(text), err: (text) => result.err.push(text) },
     setExitCode: (code) => {

@@ -4,6 +4,7 @@ import type { Command } from "commander";
 import { type CommandRunner, realCommandRunner } from "../auto/command-runner.js";
 import { fileExistsAt } from "../auto/schedule.js";
 import { type CcaEnv, resolvePaths } from "../core/paths.js";
+import { Platform, type PlatformName, platformOf } from "../core/platform.js";
 import { type ClockPort, systemClock } from "../core/types.js";
 import { DEFAULT_TIME_ZONE, formatInstant } from "../meter/time.js";
 import { UserFacingError } from "../registry/user-error.js";
@@ -22,13 +23,15 @@ export interface RouterCliDeps {
   readonly io?: { out(text: string): void; err(text: string): void };
   readonly setExitCode?: (code: number) => void;
   readonly clock?: ClockPort;
-  /** External programs (`launchctl`, `ps`, `lsof`). Default: the real ones; tests inject a fake. */
+  /** External programs (`launchctl` or `systemctl`, `ps`, `lsof`). Default: the real ones; tests inject a fake. */
   readonly commands?: CommandRunner;
   readonly probe?: RouterProbe;
   readonly nodePath?: string;
   /** `dist/cli/main.js`, written into the plist. */
   readonly mainScript?: string;
   readonly uid?: number;
+  /** Default: the platform this process runs on. */
+  readonly platform?: PlatformName;
   readonly fileExists?: (file: string) => Promise<boolean>;
   readonly sleep?: (ms: number) => Promise<void>;
   readonly nowMs?: () => number;
@@ -55,10 +58,13 @@ export function registerRouterCommands(program: Command, deps: RouterCliDeps = {
   const commands = deps.commands ?? realCommandRunner;
   const timeZone = deps.timeZone ?? DEFAULT_TIME_ZONE;
   const paths = () => resolvePaths(env);
+  const platform = deps.platform ?? platformOf();
 
   function service(): RouterService {
     const uid = deps.uid ?? process.getuid?.();
-    if (uid === undefined) throw new UserFacingError("I could not find your uid for launchctl.");
+    if (uid === undefined && platform === Platform.Macos) {
+      throw new UserFacingError("I could not find your uid for launchctl.");
+    }
     const extraEnv: Record<string, string> = {};
     for (const key of [
       "CCA_HOME",
@@ -77,7 +83,8 @@ export function registerRouterCommands(program: Command, deps: RouterCliDeps = {
       mainScript:
         deps.mainScript ??
         resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "dist", "cli", "main.js"),
-      uid,
+      uid: uid ?? 0,
+      platform,
       extraEnv,
       fileExists: deps.fileExists ?? fileExistsAt,
       sleep: deps.sleep ?? ((ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms))),
@@ -151,7 +158,11 @@ export function registerRouterCommands(program: Command, deps: RouterCliDeps = {
             ? `Installed in settings.json: yes${settings.baseUrlInPlace ? "" : " (but the ANTHROPIC_BASE_URL there now points somewhere else)"}.`
             : "Installed in settings.json: no (new sessions still talk to Anthropic directly). Install with `cca router install`.",
         );
-        io.out(scheduled ? "launchd schedule: installed." : "launchd schedule: not installed.");
+        io.out(
+          scheduled
+            ? `${platform === Platform.Linux ? "systemd" : "launchd"} schedule: installed.`
+            : `${platform === Platform.Linux ? "systemd" : "launchd"} schedule: not installed.`,
+        );
         io.out(
           "Claude Code sessions opened before the install must be reopened once to start pointing at the router.",
         );
@@ -162,7 +173,7 @@ export function registerRouterCommands(program: Command, deps: RouterCliDeps = {
   router
     .command("install")
     .description(
-      "Installs the router in launchd, waits for it to answer and only then points new sessions at it (settings.json).",
+      "Installs the router as a background service (launchd on macOS, a systemd user service on Linux and WSL2), waits for it to answer and only then points new sessions at it (settings.json).",
     )
     .option("--port <port>", "local port of the router (default 20992)")
     .action((options: { port?: string }) =>
@@ -180,7 +191,7 @@ export function registerRouterCommands(program: Command, deps: RouterCliDeps = {
 
   router
     .command("uninstall")
-    .description("Restores settings.json and removes the router from launchd (the emergency exit).")
+    .description("Restores settings.json and removes the router service (the emergency exit).")
     .action(() =>
       run(async () => {
         const svc = service();
@@ -195,7 +206,7 @@ export function registerRouterCommands(program: Command, deps: RouterCliDeps = {
   router
     .command("start")
     .description(
-      "Starts the router through launchd (schedules it the first time) and waits for it to answer.",
+      "Starts the router through its service manager (schedules it the first time) and waits for it to answer.",
     )
     .action(() =>
       run(async () => {
@@ -208,7 +219,7 @@ export function registerRouterCommands(program: Command, deps: RouterCliDeps = {
 
   router
     .command("stop")
-    .description("Stops the router (the schedule stays and it comes back at the next login).")
+    .description("Stops the router (the schedule stays and it comes back with the next login session).")
     .action(() =>
       run(async () => {
         for (const line of await service().stop()) io.out(line);
@@ -218,7 +229,7 @@ export function registerRouterCommands(program: Command, deps: RouterCliDeps = {
   router
     .command("serve")
     .description(
-      "Runs the router in the foreground (this is what launchd executes; you do not need to call it).",
+      "Runs the router in the foreground (this is what the service manager executes; you do not need to call it).",
     )
     .action(() =>
       run(async () => {
@@ -234,6 +245,7 @@ export function registerRouterCommands(program: Command, deps: RouterCliDeps = {
             resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "dist", "cli", "main.js"),
           nodePath: deps.nodePath ?? stableNodePath(process.execPath),
           env,
+          platform,
           ...(deps.serveOverrides ?? {}),
         });
         let port: number;

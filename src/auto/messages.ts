@@ -1,3 +1,4 @@
+import { Platform, type PlatformName, restartHint, ScheduledJob } from "../core/platform.js";
 import type { AccountId } from "../core/types.js";
 import type { AccountView } from "../integration/slot-model.js";
 import { DEFAULT_TIME_ZONE, formatInstant } from "../meter/time.js";
@@ -105,6 +106,16 @@ export interface UnmeasuredAlarmInput {
   readonly failures: readonly string[];
   readonly decision: UnattendedDecision;
   readonly timeZone: string;
+  /** Default: macOS. Says how to restart the jobs on this platform. */
+  readonly platform?: PlatformName;
+}
+
+/** How the alarm tells an agent to restart the cca jobs. */
+function restartJobsText(platform: PlatformName): string {
+  const first = `\`${restartHint(platform, ScheduledJob.Auto)}\``;
+  return platform === Platform.Linux
+    ? `${first}, and the other cca-*.service units`
+    : `${first}, and the other com.claude-accounts.* jobs`;
 }
 
 /** Why each account that is not the active one cannot take the slot, one clause per account. */
@@ -134,8 +145,7 @@ export function unmeasuredAlarmText(input: UnmeasuredAlarmInput): string {
   const error =
     failures.length === 0 ? "no source returned a reading and none reported an error" : failures.join("; ");
   const head = `ALARM cca: the usage of the active Claude Code account (${active}) could not be measured in ${rounds} runs in a row. Error: ${error}.`;
-  const cause =
-    "What may have changed: the output format of `claude -p /usage` (the parser is src/meter/usage-parser.ts), the Claude Code version, or the Anthropic API behind it. Please check and fix this urgently: adjust the parser or the measurement, then restart the jobs (`launchctl kickstart -k gui/$(id -u)/com.claude-accounts.auto`, and the other com.claude-accounts.* jobs).";
+  const cause = `What may have changed: the output format of \`claude -p /usage\` (the parser is src/meter/usage-parser.ts), the Claude Code version, or the Anthropic API behind it. Please check and fix this urgently: adjust the parser or the measurement, then restart the jobs (${restartJobsText(input.platform ?? Platform.Macos)}).`;
   if (decision.action === UnattendedAction.Swap && decision.to !== null) {
     const to = labelOf(views, decision.to);
     const at =

@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { z } from "zod";
 import type { CcaPaths } from "../core/paths.js";
+import type { PlatformName } from "../core/platform.js";
 import type { AccountId, ClockPort, Reservation, UsageSample } from "../core/types.js";
 import { AccountSource } from "../integration/account-source.js";
 import type { AccountView } from "../integration/slot-model.js";
@@ -44,6 +45,8 @@ export interface SimulationContext {
   readonly timeZone: string;
   /** Environment overrides of auto.json (CCA_AUTO_BURN_EXPIRING); absent = none. */
   readonly env?: Readonly<Record<string, string | undefined>>;
+  /** Default: macOS. */
+  readonly platform?: PlatformName;
 }
 
 /** Age of an account's latest measurement (the one the decision used). */
@@ -113,7 +116,7 @@ export async function simulateUnattended(context: SimulationContext): Promise<Si
     state.observedRejections,
     now,
   );
-  const open = await discoverOpenFolders(commands);
+  const open = await discoverOpenFolders(commands, context.platform);
   const { policy } = await new PolicyStore(paths.policyFile).load();
   const decision = decideUnattended({
     config,
