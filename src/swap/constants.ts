@@ -48,8 +48,7 @@ export type VaultStateName = (typeof VaultState)[keyof typeof VaultState];
 export const SourceKind = { Slot: "slot", Folder: "folder", Login: "login" } as const;
 export type SourceKindName = (typeof SourceKind)[keyof typeof SourceKind];
 
-/** Claude Code's default slot item (no CLAUDE_CONFIG_DIR). */
-export const SLOT_SERVICE = "Claude Code-credentials";
+export { SLOT_SERVICE } from "../core/slot-service.js";
 export const VAULT_SERVICE_PREFIX = "claude-accounts.";
 export const BACKUP_SERVICE_PREFIX = "claude-accounts.backup.";
 

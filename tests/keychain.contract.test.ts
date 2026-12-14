@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { KeychainPort } from "../src/core/types.js";
+import { CredentialsFileKeychain } from "../src/keychain/credentials-file-keychain.js";
 import { FileKeychain } from "../src/keychain/file-keychain.js";
 import { SecurityCliKeychain } from "../src/keychain/security-cli-keychain.js";
 import { FakeSecurityRunner } from "./keychain-fake-security.js";
@@ -23,6 +24,21 @@ const backends: Backend[] = [
       return {
         keychain: new FileKeychain(directory),
         service: "cca-contract-test-file",
+        cleanup: () => rm(directory, { recursive: true, force: true }),
+      };
+    },
+  },
+  {
+    name: "CredentialsFileKeychain (Linux backend, vault service)",
+    create: async () => {
+      const directory = await mkdtemp(join(tmpdir(), "cca-keychain-"));
+      return {
+        keychain: new CredentialsFileKeychain({
+          slotService: "Claude Code-credentials",
+          slotFile: join(directory, "claude", ".credentials.json"),
+          vaultDir: join(directory, "vault"),
+        }),
+        service: "cca-contract-test-linux",
         cleanup: () => rm(directory, { recursive: true, force: true }),
       };
     },
