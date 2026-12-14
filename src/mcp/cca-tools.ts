@@ -1,16 +1,25 @@
 import type { AutoConfig } from "../auto/auto-config.js";
-import { type AutoConfigStore, defaultAutoConfig } from "../auto/auto-config.js";
+import {
+  type AutoConfigStore,
+  BURN_EXPIRING_ENV,
+  burnExpiringFromEnv,
+  defaultAutoConfig,
+  withEnvOverrides,
+} from "../auto/auto-config.js";
 import { labelOf } from "../auto/messages.js";
 import { Origin } from "../core/origin.js";
 import type { CcaPaths } from "../core/paths.js";
 import type { ClockPort, UsageSample } from "../core/types.js";
 import { readHealth } from "../guard/watchdog.js";
 import { AccountSource } from "../integration/account-source.js";
+import { EventLog, EventType } from "../integration/events.js";
 import { type AccountView, type IdentityIssue, isAnthropicMeasurable } from "../integration/slot-model.js";
 import { createDefaultMeter } from "../meter/default-meter.js";
 import { blockState, bothWindowsMeasured, headroomPercent } from "../meter/usage-math.js";
 import type { ProcessRunner } from "../meter/usage-source.js";
 import type { Notifier } from "../notify/notifier.js";
+import type { AskRequest, AskResult } from "../notify/os-channel.js";
+import { NotifyKind, resolveNotifySettings } from "../notify/settings.js";
 import { SwapOutcome, VaultState } from "../swap/constants.js";
 import { swapPatiently } from "../swap/patient-swap.js";
 import type { HotSwapper, SwapReport } from "../swap/swapper.js";
@@ -27,6 +36,9 @@ const MAX_WAIT_SECONDS = 120;
 const MAX_SWAPS_PER_WINDOW = 3;
 const RATE_WINDOW_MINUTES = 10;
 const MAX_REQUESTER_LENGTH = 80;
+/** At most this many dialogs in `RATE_WINDOW_MINUTES`: a loop of an agent cannot bury the owner in windows. */
+const MAX_DIALOGS_PER_WINDOW = 5;
+const MAX_QUESTION_LENGTH = 600;
 
 export interface CcaToolsDeps {
   readonly paths: CcaPaths;
@@ -38,8 +50,15 @@ export interface CcaToolsDeps {
   readonly configStore: AutoConfigStore;
   /** Tells the owner about every swap. */
   readonly notifier: Notifier;
+  /**
+   * Shows a dialog on the owner's desktop and returns the button pressed (`cca_ask_owner`). Absent = the tool is not
+   * offered (no desktop channel on this machine).
+   */
+  readonly ask?: (request: AskRequest) => Promise<AskResult>;
   /** Tests only: replaces the wait between attempts. */
   readonly sleep?: (ms: number) => Promise<void>;
+  /** Environment overrides of auto.json (CCA_AUTO_BURN_EXPIRING); absent = none. */
+  readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
 interface AccountReport {
@@ -109,7 +128,7 @@ function ineligibility(
 /** The tools an agent uses to read the accounts and swap the slot without the interactive confirmation. */
 export function createCcaTools(deps: CcaToolsDeps): ToolDefinition[] {
   async function assess(): Promise<Assessment> {
-    const config = (await deps.configStore.load()) ?? defaultAutoConfig();
+    const config = withEnvOverrides((await deps.configStore.load()) ?? defaultAutoConfig(), deps.env ?? {});
     const snapshot = await new AccountSource(deps.paths).load();
     const blocked = new Set(
       snapshot.views.filter((view) => !view.runnableNow).map((view) => view.account.id),
@@ -217,7 +236,7 @@ export function createCcaTools(deps: CcaToolsDeps): ToolDefinition[] {
 
   async function tell(text: string): Promise<void> {
     try {
-      await deps.notifier.send(text);
+      await deps.notifier.send(text, NotifyKind.Swap);
     } catch {
       // The swap stays: the journal records who asked. A failed message is not worth undoing it.
     }
@@ -376,6 +395,78 @@ export function createCcaTools(deps: CcaToolsDeps): ToolDefinition[] {
     },
   };
 
+  /** The settings an agent may read and change: non-destructive ones, each a boolean. Nothing that authorizes or swaps. */
+  const SETTINGS = ["burnExpiring"] as const;
+
+  const setting: ToolDefinition = {
+    name: "cca_setting",
+    description:
+      "Reads or changes an auto-swap setting. Only burnExpiring (true = the account whose week is about to reset is used up to its limit, ignoring the threshold; on by default). Omit value to read; to change it, pass value and requestedBy (the change is journaled and the owner is told). It never authorizes auto-swap and cannot change any other setting.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        setting: { type: "string", enum: [...SETTINGS], description: "The setting to read or change." },
+        value: { type: "boolean", description: "The new value. Omit to just read." },
+        requestedBy,
+      },
+      required: ["setting"],
+      additionalProperties: false,
+    },
+    async run(args): Promise<ToolResult> {
+      if (args.setting !== "burnExpiring") {
+        return {
+          text: `Unknown setting. The settings an agent may use: ${SETTINGS.join(", ")}.`,
+          isError: true,
+        };
+      }
+      const stored = (await deps.configStore.load()) ?? defaultAutoConfig();
+      const reply = (value: boolean): ToolResult => {
+        const forced = burnExpiringFromEnv(deps.env ?? {});
+        return {
+          text: asText({
+            setting: "burnExpiring",
+            value,
+            effective: forced ?? value,
+            ...(forced !== null && forced !== value ? { overriddenBy: BURN_EXPIRING_ENV } : {}),
+          }),
+        };
+      };
+      if (args.value === undefined) return reply(stored.burnExpiring);
+      if (typeof args.value !== "boolean") return { text: "value must be true or false.", isError: true };
+      const requester = requesterOf(args);
+      if (requester === null)
+        return { text: "requestedBy is required to change a setting: say who is asking.", isError: true };
+      // Only this field: enabled, unattended and authorizedBy stay exactly as they were.
+      await deps.configStore.save({ ...stored, burnExpiring: args.value });
+      const message = `Setting burnExpiring changed to ${args.value} by an agent (${requester}).`;
+      try {
+        await new EventLog(deps.paths.eventsFile).append({
+          version: 1,
+          at: deps.clock.now().toISOString(),
+          type: EventType.ConfigChange,
+          action: "set",
+          reason: `burnExpiring=${args.value}`,
+          from: null,
+          to: null,
+          folder: "",
+          thresholdPercent: stored.thresholdPercent,
+          fiveHourPercent: null,
+          blocked: false,
+          applied: true,
+          message,
+          unattended: false,
+          origin: Origin.Agent,
+        });
+      } catch {
+        // The journal is a record: the change stands even if it could not be written.
+      }
+      await tell(
+        `${message} To undo: ask cca_setting with value ${!args.value}, or cca auto config --${args.value ? "no-" : ""}burn-expiring in the terminal.`,
+      );
+      return reply(args.value);
+    },
+  };
+
   async function finish(
     report: SwapReport,
     requester: string,
@@ -413,5 +504,83 @@ export function createCcaTools(deps: CcaToolsDeps): ToolDefinition[] {
     };
   }
 
-  return [status, recommend, swap, undo];
+  const dialogTimes: number[] = [];
+  let dialogOpen = false;
+
+  const askOwner: ToolDefinition = {
+    name: "cca_ask_owner",
+    description:
+      "Asks the owner a question in a dialog on their computer (macOS dialog, Windows dialog through WSL, zenity or kdialog on Linux) with one to three buttons, and returns the button pressed. Use it only for a decision that needs the owner and when no other channel answers. No answer (status timeout, dismissed or unavailable: nobody there, window closed, no graphical session) is a normal result: do not assume a default, and do not ask again in a loop. One dialog at a time, at most five in ten minutes. The text and the button labels are shown as plain text; never put secrets in them.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        requestedBy,
+        question: { type: "string", description: `The question, up to ${MAX_QUESTION_LENGTH} characters.` },
+        buttons: {
+          type: "array",
+          items: { type: "string" },
+          minItems: 1,
+          maxItems: 3,
+          description: "One to three short button labels, all different.",
+        },
+        timeoutSeconds: {
+          type: "number",
+          description:
+            "How long the dialog waits for an answer; default and maximum come from notify.dialogTimeoutSeconds.",
+        },
+      },
+      required: ["requestedBy", "question", "buttons"],
+      additionalProperties: false,
+    },
+    async run(args): Promise<ToolResult> {
+      const requester = requesterOf(args);
+      if (requester === null) return { text: "requestedBy is required: say who is asking.", isError: true };
+      const ask = deps.ask;
+      if (ask === undefined)
+        return { text: asText({ status: "unavailable", answer: null, detail: "no desktop channel" }) };
+      const question = typeof args.question === "string" ? args.question : "";
+      const buttons = Array.isArray(args.buttons)
+        ? args.buttons.filter((button): button is string => typeof button === "string")
+        : [];
+      const config = (await deps.configStore.load().catch(() => null)) ?? defaultAutoConfig();
+      const settings = resolveNotifySettings(config.notify);
+      if (settings.channel === "whatsapp" || settings.channel === "none") {
+        return {
+          text: asText({
+            status: "unavailable",
+            answer: null,
+            detail: `dialogs are off: notify.channel is "${settings.channel}"`,
+          }),
+        };
+      }
+      const now = deps.clock.now().getTime();
+      while (dialogTimes.length > 0 && now - (dialogTimes[0] ?? now) > RATE_WINDOW_MINUTES * MS_PER_MINUTE) {
+        dialogTimes.shift();
+      }
+      if (dialogOpen || dialogTimes.length >= MAX_DIALOGS_PER_WINDOW) {
+        return {
+          text: asText({ status: "unavailable", answer: null, detail: "too many dialogs; try again later" }),
+        };
+      }
+      const asked =
+        typeof args.timeoutSeconds === "number" ? args.timeoutSeconds : settings.dialogTimeoutSeconds;
+      const timeoutSeconds = Math.min(Math.max(asked, 1), settings.dialogTimeoutSeconds);
+      dialogOpen = true;
+      dialogTimes.push(now);
+      try {
+        const result = await ask({
+          text: `${requester} asks:\n${question.slice(0, MAX_QUESTION_LENGTH)}`,
+          buttons,
+          timeoutSeconds,
+        });
+        return { text: asText(result) };
+      } finally {
+        dialogOpen = false;
+      }
+    },
+  };
+
+  return deps.ask === undefined
+    ? [status, recommend, swap, undo, setting]
+    : [status, recommend, swap, undo, setting, askOwner];
 }

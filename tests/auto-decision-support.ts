@@ -72,6 +72,8 @@ export function configOf(extra: Partial<AutoConfig> = {}): AutoConfig {
     thresholdPercent: 90,
     // Written before the move to the first account to return existed: these scenarios wait instead.
     moveToFirstReturn: false,
+    // These scenarios describe the plain exit rules; `auto-burn-expiring` covers the default (burn on).
+    burnExpiring: false,
     ...extra,
   });
 }

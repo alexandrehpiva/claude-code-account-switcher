@@ -84,6 +84,25 @@ describe("account environment", () => {
   });
 });
 
+describe("account environment on Linux", () => {
+  it("given an account with an explicit ~/.claude on Linux, when it builds, then the warning is about the identity file, not the Keychain", () => {
+    const account = makeAccount({ id: "e", configDir: `${USER_HOME}/.claude` });
+
+    const { warnings } = buildAccountEnvironment(account, {}, USER_HOME, "linux");
+
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatch(/\.claude\/\.claude\.json/);
+    expect(warnings[0]).not.toMatch(/Keychain/);
+  });
+
+  it("given account B on Linux, when it builds, then the environment is the same as on macOS", () => {
+    const linux = buildAccountEnvironment(ACCOUNT_B, { PATH: "/usr/bin" }, USER_HOME, "linux");
+    const macos = buildAccountEnvironment(ACCOUNT_B, { PATH: "/usr/bin" }, USER_HOME);
+
+    expect(linux).toEqual(macos);
+  });
+});
+
 describe("shell lines", () => {
   it("given account B, when it renders, then it exports the quoted folder and unsets the other account variables", () => {
     const text = renderShellEnv(`${USER_HOME}/folder with space`);

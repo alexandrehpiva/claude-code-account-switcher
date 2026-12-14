@@ -1,10 +1,12 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { Platform, type PlatformName } from "../core/platform.js";
 import {
   CONFIG_DIR_ENV,
   VSCODE_ENV_VARIABLES_KEY,
   VSCODE_SETTINGS_RELATIVE_PATH,
   VSCODE_TERMINAL_ENV_KEY,
+  VSCODE_TERMINAL_ENV_KEY_LINUX,
   VSCODE_USE_TERMINAL_KEY,
   VscodeVia,
 } from "./constants.js";
@@ -16,8 +18,15 @@ const MANAGED_ENV_NAMES: readonly string[] = [CONFIG_DIR_ENV];
 
 export type SettingsObject = Record<string, unknown>;
 
+/** The VS Code setting that holds the integrated terminal's environment on this platform. */
+export function terminalEnvKeyFor(platform: PlatformName): string {
+  return platform === Platform.Linux ? VSCODE_TERMINAL_ENV_KEY_LINUX : VSCODE_TERMINAL_ENV_KEY;
+}
+
 export interface VscodeSnippet {
   readonly via: VscodeVia;
+  /** The terminal environment key of the platform. Absent = the macOS one. */
+  readonly terminalEnvKey?: string;
   /** settings.json keys to merge into the working folder. No secret: only the account folder path. */
   readonly settings: SettingsObject;
 }
@@ -25,19 +34,25 @@ export interface VscodeSnippet {
 /**
  * Configuration snippet per working folder.
  * - panel: `claudeCode.environmentVariables` (list of {name, value}); default slot = empty list (no variable).
- * - terminal: Claude Code runs in the integrated terminal, which inherits `terminal.integrated.env.osx`;
+ * - terminal: Claude Code runs in the integrated terminal, which inherits `terminal.integrated.env.osx` (`.linux` on Linux and WSL2);
  *   default slot = `null` (VS Code removes the variable from the terminal).
  */
-export function buildVscodeSnippet(configDir: string | null, via: VscodeVia): VscodeSnippet {
+export function buildVscodeSnippet(
+  configDir: string | null,
+  via: VscodeVia,
+  platform: PlatformName = Platform.Macos,
+): VscodeSnippet {
   if (via === VscodeVia.Panel) {
     const variables = configDir === null ? [] : [{ name: CONFIG_DIR_ENV, value: configDir }];
     return { via, settings: { [VSCODE_ENV_VARIABLES_KEY]: variables } };
   }
+  const terminalEnvKey = terminalEnvKeyFor(platform);
   return {
     via,
+    terminalEnvKey,
     settings: {
       [VSCODE_USE_TERMINAL_KEY]: true,
-      [VSCODE_TERMINAL_ENV_KEY]: { [CONFIG_DIR_ENV]: configDir },
+      [terminalEnvKey]: { [CONFIG_DIR_ENV]: configDir },
     },
   };
 }
@@ -47,7 +62,7 @@ export function renderVscodeSnippet(snippet: VscodeSnippet): string {
 }
 
 /** Notes that accompany the snippet. Based on the package.json of extension version 2.1.337. */
-export function vscodeNotes(via: VscodeVia): string[] {
+export function vscodeNotes(via: VscodeVia, platform: PlatformName = Platform.Macos): string[] {
   const notes = [
     "The extension only follows the change after the window is reloaded (Developer: Reload Window), not the whole app. Conversations that are already open stay on the old account.",
   ];
@@ -57,7 +72,7 @@ export function vscodeNotes(via: VscodeVia): string[] {
     );
   } else {
     notes.push(
-      "Terminal mode opens Claude Code in the integrated terminal (claudeCode.useTerminal) and the account comes from the folder's terminal environment. VS Code behavior not tested here. macOS only (terminal.integrated.env.osx).",
+      `Terminal mode opens Claude Code in the integrated terminal (claudeCode.useTerminal) and the account comes from the folder's terminal environment. VS Code behavior not tested here. The setting is terminal.integrated.env.${platform === Platform.Linux ? "linux" : "osx"}.`,
     );
   }
   return notes;
@@ -92,12 +107,13 @@ export function mergeVscodeSettings(existing: SettingsObject, snippet: VscodeSni
     return merged;
   }
   merged[VSCODE_USE_TERMINAL_KEY] = true;
-  const terminalEnv = asRecord(existing[VSCODE_TERMINAL_ENV_KEY] ?? {}, VSCODE_TERMINAL_ENV_KEY);
-  const incomingEnv = asRecord(snippet.settings[VSCODE_TERMINAL_ENV_KEY], VSCODE_TERMINAL_ENV_KEY);
+  const envKey = snippet.terminalEnvKey ?? VSCODE_TERMINAL_ENV_KEY;
+  const terminalEnv = asRecord(existing[envKey] ?? {}, envKey);
+  const incomingEnv = asRecord(snippet.settings[envKey], envKey);
   for (const name of MANAGED_ENV_NAMES) {
     if (!(name in incomingEnv)) delete terminalEnv[name];
   }
-  merged[VSCODE_TERMINAL_ENV_KEY] = { ...terminalEnv, ...incomingEnv };
+  merged[envKey] = { ...terminalEnv, ...incomingEnv };
   return merged;
 }
 

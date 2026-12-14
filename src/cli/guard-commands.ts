@@ -1,6 +1,6 @@
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Command } from "commander";
 import { type AutoConfig, AutoConfigStore, defaultAutoConfig } from "../auto/auto-config.js";
@@ -8,13 +8,15 @@ import { type CommandRunner, realCommandRunner } from "../auto/command-runner.js
 import { realSleep, type Sleep } from "../auto/run-lock.js";
 import { executableFinder, fileExistsAt } from "../auto/schedule.js";
 import { searchPathOf } from "../core/paths.js";
+import { Platform, type PlatformName, platformOf, ScheduledJob } from "../core/platform.js";
+import { installedMarkerFile } from "../core/schedule-files.js";
 import { systemClock } from "../core/types.js";
 import { discoverBinaries } from "../guard/binaries.js";
 import { type CheckReport, runGuardCheck, VersionStatus } from "../guard/check.js";
-import type { STATIC_MARKS } from "../guard/constants.js";
+import { extensionsDirectoriesFor, marksFor, STATIC_MARKS } from "../guard/constants.js";
 import { GuardService } from "../guard/guard-service.js";
 import { type DetachedLauncher, healOnce, realDetachedLauncher } from "../guard/heal.js";
-import { type LabRunner, ScriptLabRunner } from "../guard/lab-runner.js";
+import { LAB_SCRIPTS, type LabRunner, ScriptLabRunner } from "../guard/lab-runner.js";
 import { type ScanResult, scanBinaryForMarks } from "../guard/mark-scanner.js";
 import {
   type GuardScheduleContext,
@@ -26,12 +28,15 @@ import type { AccountChooser } from "../launcher/ports.js";
 import { createNotifier } from "../notify/create-notifier.js";
 import { stderrTerminalWriter } from "../notify/fallback-notifier.js";
 import type { Notifier } from "../notify/notifier.js";
+import { osChannelFor } from "../notify/os-real.js";
+import { resolveNotifySettings } from "../notify/settings.js";
 import { WA_PROGRAM } from "../notify/whatsapp-notifier.js";
 import { UserFacingError } from "../registry/user-error.js";
 import { checkRouter } from "../router/router-check.js";
 import { fetchRouterHealth, type RouterProbe } from "../router/router-probe.js";
 import { stableNodePath } from "./auto-commands.js";
 import { createDefaultLauncherDeps } from "./launcher-commands.js";
+import { scheduledEnv } from "./scheduled-env.js";
 import { createSwapRuntime, type SwapCliDeps } from "./swap-commands.js";
 
 const JSON_INDENT = 2;
@@ -40,13 +45,13 @@ const NO_CHOOSER_MESSAGE =
   "Automatic account choice is not enabled; self-heal cannot check for accounts with headroom.";
 
 export interface GuardCliDeps extends SwapCliDeps {
-  /** External programs (`claude --version`, `git`, `launchctl`, notification). Default: the real ones; tests inject a fake. */
+  /** External programs (`claude --version`, `git`, `launchctl` or `systemctl`, notification). Default: the real ones; tests inject a fake. */
   readonly commandRunner?: CommandRunner;
   /** Tests only: replaces notification sending. Default: `notify.command` of auto.json, else WhatsApp with fallback. */
   readonly notifier?: Notifier;
   /** Terminal for the fallback notification. Default: stderr when it is a terminal, else none. */
   readonly writeTerminal?: ((text: string) => void) | null;
-  /** `~/.vscode/extensions`. */
+  /** One VS Code extensions folder to look in (tests). Default: `~/.vscode/extensions`, plus `~/.vscode-server/extensions` on Linux. */
   readonly extensionsDir?: string;
   /** Finds `claude` and the notify program on the PATH. Default: searches the PATH. */
   readonly resolveExecutable?: (name: string) => Promise<string | null>;
@@ -68,7 +73,7 @@ export interface GuardCliDeps extends SwapCliDeps {
   readonly mainScript?: string;
   readonly nodePath?: string;
   readonly uid?: number;
-  /** Path of the guard's `.plist`. */
+  /** macOS: path of the guard's `.plist`. */
   readonly launchAgentFile?: string;
   /** Tests only: replaces the wait after a watchdog restart. */
   readonly sleep?: Sleep;
@@ -87,9 +92,16 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
   const mainScript = deps.mainScript ?? join(repoRoot, "dist", "cli", "main.js");
   const nodePath = deps.nodePath ?? stableNodePath(process.execPath);
   const env = deps.env ?? process.env;
-  const extensionsDir = deps.extensionsDir ?? join(env.CCA_USER_HOME ?? homedir(), ".vscode", "extensions");
+  const platform: PlatformName = deps.platform ?? platformOf();
+  const extensionsDirs =
+    deps.extensionsDir === undefined
+      ? extensionsDirectoriesFor(platform, env.CCA_USER_HOME ?? homedir())
+      : [deps.extensionsDir];
+  const extensionsDir =
+    extensionsDirs.at(-1) ?? join(env.CCA_USER_HOME ?? homedir(), ".vscode", "extensions");
   const resolveExecutable = deps.resolveExecutable ?? executableFinder(searchPathOf(env));
   const fileExists = deps.fileExists ?? fileExistsAt;
+  const osChannel = osChannelFor(deps.os, process.env, resolveExecutable);
 
   async function loadConfig(authFile: string): Promise<AutoConfig | null> {
     try {
@@ -117,7 +129,8 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
       createNotifier({
         runner: commands,
         resolveExecutable,
-        customCommand: config?.notify?.command ?? null,
+        settings: resolveNotifySettings(config?.notify),
+        ...(osChannel === undefined ? {} : { os: osChannel }),
         writeTerminal: deps.writeTerminal === undefined ? stderrTerminalWriter() : deps.writeTerminal,
         log: stamp,
       });
@@ -134,10 +147,10 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
     log: (line: string) => void,
     limitSeconds?: number,
   ): Promise<WatchdogReport | null> {
-    const uid = deps.uid ?? process.getuid?.();
+    const uid = deps.uid ?? process.getuid?.() ?? (platform === Platform.Linux ? 0 : undefined);
     if (uid === undefined) return null;
     try {
-      const plistExists = await fileExists(paths.launchAgentFile);
+      const plistExists = await fileExists(installedMarkerFile(paths, platform, ScheduledJob.Auto));
       if (!plistExists && limitSeconds === undefined) return null;
       const config = (await loadConfig(paths.autoConfigFile)) ?? defaultAutoConfig();
       return await runWatchdog({
@@ -146,7 +159,9 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
         commands,
         resolveExecutable,
         config,
+        ...(osChannel === undefined ? {} : { os: osChannel }),
         uid,
+        platform,
         plistExists,
         sleep: deps.sleep ?? realSleep,
         log,
@@ -169,7 +184,7 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
   guard
     .command("check")
     .description(
-      "Checks the Claude Code binaries (PATH and VS Code extension), without an LLM. An already verified version returns quickly.",
+      "Checks the Claude Code binaries (PATH and VS Code extension, including the ~/.vscode-server one on Linux and WSL2), without an LLM. An already verified version returns quickly.",
     )
     .option("--force", "redo the check of all versions, including the ones already verified")
     .option("--no-heal", "do not start self-heal after pausing")
@@ -190,14 +205,17 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
                 commands,
                 resolveExecutable,
                 extensionsDir,
+                extensionsDirs,
                 fileExists,
                 ...(deps.listDirectory === undefined ? {} : { listDirectory: deps.listDirectory }),
                 ...(deps.resolvePath === undefined ? {} : { resolvePath: deps.resolvePath }),
               }),
+            platform,
             scan: deps.scan ?? scanBinaryForMarks,
             lab:
               deps.lab ??
               new ScriptLabRunner({
+                platform,
                 nodePath,
                 baseEnv: { PATH: env.PATH, HOME: env.CCA_USER_HOME ?? homedir() },
               }),
@@ -292,6 +310,17 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
       setExitCode(report.verdict === "healthy" || report.skipped ? 0 : 1);
     });
 
+  /** Checks that only make sense on macOS, skipped on the other platform (ids, for the status line). */
+  function skippedChecks(forPlatform: PlatformName): readonly string[] {
+    if (forPlatform !== Platform.Linux) return [];
+    const applicable = new Set(marksFor(forPlatform).map((mark) => mark.id));
+    const marks = STATIC_MARKS.filter((mark) => !applicable.has(mark.id)).map((mark) => mark.id);
+    const labs = LAB_SCRIPTS.filter(
+      (lab) => lab.platforms !== undefined && !lab.platforms.includes(forPlatform),
+    ).map((lab) => basename(lab.file, ".js"));
+    return [...marks, ...labs];
+  }
+
   /** Check of the local router: saved in guard.json and noted in the log; a failure does NOT pause swapping. */
   async function recordRouterCheck(
     guardService: GuardService,
@@ -332,9 +361,21 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
     .action(async (options: { json?: boolean }) => {
       const { guard: guardService } = await service();
       const state = await guardService.store.load();
+      const skipped = skippedChecks(platform);
       if (options.json === true) {
-        io.out(JSON.stringify(state, null, JSON_INDENT));
+        io.out(
+          JSON.stringify(
+            skipped.length === 0 ? state : { ...state, platform, skippedChecks: skipped },
+            null,
+            JSON_INDENT,
+          ),
+        );
         return;
+      }
+      if (skipped.length > 0) {
+        io.out(
+          `Platform: Linux. Skipped here, because they are specific to the macOS Keychain: ${skipped.join(", ")}. Claude Code keeps its login in ~/.claude/.credentials.json, which the other checks and labs exercise.`,
+        );
       }
       io.out(
         state.paused === null
@@ -410,29 +451,25 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
 
   async function scheduleContext(): Promise<GuardScheduleContext> {
     const { paths } = runtime.context();
-    const extraEnv: Record<string, string> = {};
-    for (const key of [
-      "CCA_HOME",
-      "CCA_USER_HOME",
-      "CCA_KEYCHAIN_BACKEND",
-      "CCA_LAB_KEYCHAIN_DIR",
-    ] as const) {
-      const value = env[key];
-      if (value !== undefined) extraEnv[key] = value;
-    }
+    const extraEnv = scheduledEnv(env);
     const uid = deps.uid ?? process.getuid?.();
-    if (uid === undefined) throw new UserFacingError("could not determine your uid for launchctl");
+    if (uid === undefined && platform === Platform.Macos) {
+      throw new UserFacingError("could not determine your uid for launchctl");
+    }
     return {
       commands,
+      platform,
+      unitDir: paths.systemdUserDir,
       plistFile: deps.launchAgentFile ?? paths.guardLaunchAgentFile,
       nodePath,
       mainScript,
       logFile: paths.guardLogFile,
-      uid,
+      uid: uid ?? 0,
       extraEnv,
       resolveExecutable,
       fileExists,
       extensionsDir,
+      extensionsDirs,
       resolvePath: deps.resolvePath ?? realpath,
     };
   }
@@ -440,7 +477,7 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
   guard
     .command("install-schedule")
     .description(
-      "Schedules the guard in launchd: at login, every hour and when the claude binary or the VS Code extensions folder changes.",
+      "Schedules the guard (a launchd agent on macOS, systemd user units on Linux and WSL2): at login, every few minutes and when the claude binary or a VS Code extensions folder changes.",
     )
     .action(async () => {
       try {
@@ -448,8 +485,8 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
         const config = await loadConfig(paths.autoConfigFile);
         const result = await installGuardSchedule(await scheduleContext(), {
           claudeProgram: deps.claudeCommand ?? "claude",
-          notifyProgram: config?.notify?.command[0] ?? null,
-          optionalPrograms: config?.notify == null ? [WA_PROGRAM] : [],
+          notifyProgram: config?.notify?.command?.[0] ?? null,
+          optionalPrograms: config?.notify?.command === undefined ? [WA_PROGRAM] : [],
         });
         for (const message of result.messages) (result.ok ? io.out : io.err)(message);
         setExitCode(result.ok ? 0 : 1);
@@ -461,7 +498,7 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
 
   guard
     .command("uninstall-schedule")
-    .description("Unloads and removes the guard schedule.")
+    .description("Stops and removes the guard schedule (launchd agent or systemd units).")
     .action(async () => {
       try {
         const result = await uninstallGuardSchedule(await scheduleContext());

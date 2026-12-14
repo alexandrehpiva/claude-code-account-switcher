@@ -1,9 +1,13 @@
+import type { NotifyKind } from "./settings.js";
+
 /** Where a notification ended up. Recorded in events so a delivery is never confused with a fallback. */
 export const NotifyChannel = {
   /** Sent through the WhatsApp Agent Assistant (`wa`). */
   WhatsApp: "whatsapp",
   /** Sent through the custom `notify.command` of auto.json. */
   Command: "command",
+  /** Shown by the operating system (macOS notification, Windows toast through WSL, `notify-send`). */
+  Os: "os",
   /** Not sent anywhere: shown in the terminal (when there is one) and written to the log of the run. */
   Fallback: "fallback",
 } as const;
@@ -14,7 +18,8 @@ export type NotifyChannel = (typeof NotifyChannel)[keyof typeof NotifyChannel];
  * never undoes the swap.
  */
 export interface Notifier {
-  send(text: string): Promise<NotifyChannel>;
+  /** `kind` says what the message is about, so a kind turned off in `notify.kinds` is not sent; absent = always sent. */
+  send(text: string, kind?: NotifyKind): Promise<NotifyChannel>;
 }
 
 /**

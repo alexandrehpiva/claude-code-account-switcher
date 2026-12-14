@@ -494,7 +494,11 @@ describe("router: security and logging", () => {
         Object.keys(event).every((key) => ["at", "route", "reason", "path", "status"].includes(key)),
       ).toBe(true);
     }
-    expect(events.map((event) => event.reason)).toEqual(["default", "plan-limit-no-slack-passthrough"]);
+    // Each line is appended on its own, in the background, and carries its time: the line order is not promised.
+    expect(events.map((event) => event.reason).sort()).toEqual([
+      "default",
+      "plan-limit-no-slack-passthrough",
+    ]);
     const persisted = JSON.parse(state) as { lastDecision: { reason: string }; port: number };
     expect(persisted.lastDecision.reason).toBe("plan-limit-no-slack-passthrough");
     expect(persisted.port).toBe(port);

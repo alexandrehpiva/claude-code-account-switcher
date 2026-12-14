@@ -6,8 +6,10 @@ import type { CommandRunner } from "../auto/command-runner.js";
 import { realCommandRunner } from "../auto/command-runner.js";
 import { executableFinder } from "../auto/schedule.js";
 import { type CcaEnv, type CcaPaths, searchPathOf } from "../core/paths.js";
+import { type PlatformName, platformOf } from "../core/platform.js";
 import { type ClockPort, systemClock } from "../core/types.js";
 import { createKeychain } from "../keychain/factory.js";
+import { osChannelFor } from "../notify/os-real.js";
 import { UserFacingError } from "../registry/user-error.js";
 import { ClaudeCapacityJudge } from "./claude-capacity.js";
 import { ANTHROPIC_UPSTREAM_URL, RouterReason, RouterRoute } from "./constants.js";
@@ -26,7 +28,7 @@ const LOOPBACK_HOSTNAMES: readonly string[] = ["127.0.0.1", "localhost", "[::1]"
 /**
  * Upstream the router forwards to. Always Anthropic, except when `CCA_ROUTER_UPSTREAM_URL` is set: a hook for tests
  * and lab runs that point the router at a local fake server. It only accepts a plain `http` address on a loopback host
- * (a value anywhere else is refused, so it cannot send credentials off the machine), and the launchd agent never
+ * (a value anywhere else is refused, so it cannot send credentials off the machine), and the scheduled service never
  * receives it.
  */
 export function resolveUpstreamUrl(env: CcaEnv): string {
@@ -58,6 +60,8 @@ export interface RouterServerOverrides {
   readonly mainScript?: string;
   readonly nodePath?: string;
   readonly env?: CcaEnv;
+  /** Default: the platform this process runs on. */
+  readonly platform?: PlatformName;
   /** Tests only: replace the swap run, the owner alert, or the pause between releases. */
   readonly swapTrigger?: SwapTrigger;
   readonly alerter?: Alerter;
@@ -90,10 +94,17 @@ function buildGate(
   config: InterceptorConfig,
 ): InterceptorWiring | undefined {
   const env = overrides.env ?? (process.env as CcaEnv);
-  const capacity = new ClaudeCapacityJudge({ paths, clock, commands });
+  const platform = overrides.platform ?? platformOf();
+  const capacity = new ClaudeCapacityJudge({
+    paths,
+    clock,
+    commands,
+    platform,
+    env: variablesOf(env),
+  });
   const credentials = new KeychainCredentialBook({
     paths,
-    keychain: createKeychain(env).keychain,
+    keychain: createKeychain(env, platform).keychain,
     keychainAccount: userInfo().username,
     clock,
   });
@@ -118,6 +129,7 @@ function buildGate(
         config: new AutoConfigStore(paths.autoConfigFile),
         runner: commands,
         resolveExecutable: executableFinder(searchPathOf(env)),
+        ...osOptionOf(osChannelFor(undefined, process.env, executableFinder(searchPathOf(env)))),
       }),
     activeAccount: () => capacity.activeAccountId(),
     invalidate: () => credentials.invalidate(),
@@ -140,9 +152,24 @@ export function createRouterServer(paths: CcaPaths, overrides: RouterServerOverr
     port: overrides.port,
     clock,
     anthropicBaseUrl: overrides.anthropicBaseUrl ?? ANTHROPIC_UPSTREAM_URL,
-    capacity: new ClaudeCapacityJudge({ paths, clock, commands }),
+    capacity: new ClaudeCapacityJudge({
+      paths,
+      clock,
+      commands,
+      platform: overrides.platform ?? platformOf(),
+      env: variablesOf(overrides.env ?? (process.env as CcaEnv)),
+    }),
     log,
     state: new RouterStateFile(paths.routerStateFile),
     ...(gate === undefined ? {} : { interceptor: gate }),
   });
+}
+
+/** `CcaEnv` lists only the path variables; the judge also reads CCA_AUTO_BURN_EXPIRING. */
+function variablesOf(env: CcaEnv): Readonly<Record<string, string | undefined>> {
+  return env as Readonly<Record<string, string | undefined>>;
+}
+
+function osOptionOf<T>(os: T | undefined): { os?: T } {
+  return os === undefined ? {} : { os };
 }

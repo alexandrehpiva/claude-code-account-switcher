@@ -1,12 +1,15 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
+import { resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import type { Command } from "commander";
 import { autoConfigSchema } from "../auto/auto-config.js";
 import { type CcaEnv, resolvePaths } from "../core/paths.js";
+import { type PlatformName, platformOf } from "../core/platform.js";
 import { type ClockPort, systemClock } from "../core/types.js";
 import { createKeychain } from "../keychain/factory.js";
 import { NodeProcessRunner } from "../launcher/node-process-runner.js";
+import type { OsChannelDeps } from "../notify/os-channel.js";
 import { RegistryStore } from "../registry/store.js";
 import { registerVaultAccount } from "../registry/vault-registration.js";
 import { SourceKind, SwapOutcome } from "../swap/constants.js";
@@ -26,6 +29,10 @@ export interface SwapCliIo {
 
 export interface SwapCliDeps {
   readonly env?: CcaEnv;
+  /** Default: the platform this process runs on. Picks the login store and the scheduler (tests inject either). */
+  readonly platform?: PlatformName;
+  /** Desktop notification channel. Absent = this machine's real one (unless `CCA_NOTIFY_OS=off`); null = none (tests). */
+  readonly os?: OsChannelDeps | null;
   readonly io?: SwapCliIo;
   readonly clock?: ClockPort;
   /** Interactive question to the user. Defaults to readline on the terminal. */
@@ -98,6 +105,21 @@ function urgentWindowFromConfig(file: string): number | undefined {
   }
 }
 
+/**
+ * Whether two paths name the same folder, through symbolic links and trailing slashes. It decides that a temporary
+ * home is not the real one, so a different spelling of the real home must not pass for a sandbox.
+ */
+function isSameFolder(left: string, right: string): boolean {
+  const canonical = (path: string): string => {
+    try {
+      return realpathSync(path);
+    } catch {
+      return resolve(path);
+    }
+  };
+  return canonical(left) === canonical(right);
+}
+
 export function createSwapRuntime(deps: SwapCliDeps = {}): SwapRuntime {
   const io = deps.io ?? defaultIo;
   const setExitCode =
@@ -108,8 +130,11 @@ export function createSwapRuntime(deps: SwapCliDeps = {}): SwapRuntime {
 
   function context(recentWriteWindowMs?: number) {
     const paths = resolvePaths(deps.env);
-    const selection = createKeychain(deps.env);
-    const touchesReal = selection.backend === "keychain" || paths.userHome === (deps.realHome ?? homedir());
+    const selection = createKeychain(deps.env, deps.platform ?? platformOf());
+    // The macOS Keychain is global, so it is always the real account. Every file backend lives under the user home:
+    // the real account only when that home is the real one.
+    const touchesReal =
+      selection.backend === "keychain" || isSameFolder(paths.userHome, deps.realHome ?? homedir());
     const keychainAccount = deps.keychainAccount ?? userInfo().username;
     const urgentWindowMs = urgentWindowFromConfig(paths.autoConfigFile);
     const config = {
@@ -176,9 +201,10 @@ export function createSwapRuntime(deps: SwapCliDeps = {}): SwapRuntime {
 }
 
 /**
- * Hot swap commands. On the real Keychain, or with CCA_USER_HOME equal to the real home, any command that reads
- * or writes a secret requires `--live` and interactive confirmation from you. In a lab setup (`file` backend and
- * a temporary home) it runs without `--live`.
+ * Hot swap commands. On the macOS Keychain, or with CCA_USER_HOME equal to the real home (which is where the Linux
+ * credentials files live), any command that reads or writes a secret requires `--live` and interactive confirmation
+ * from you. In a lab setup (`file` backend and a temporary home, or the Linux backend in a temporary home) it runs
+ * without `--live`.
  */
 export function registerSwapCommands(program: Command, deps: SwapCliDeps = {}): void {
   const runtime = createSwapRuntime(deps);
@@ -277,7 +303,10 @@ export function registerSwapCommands(program: Command, deps: SwapCliDeps = {}): 
     .option("--replace", "redoes the login of an account that is already in the vault")
     .option("--email <email>", "pre-fills the e-mail on the login page")
     .option("--sso", "log in with SSO")
-    .option("--live", "confirms this is the real Keychain, with you present")
+    .option(
+      "--live",
+      "confirms this is the real login store (Keychain or credentials file), with you present",
+    )
     .action(
       async (
         id: string,

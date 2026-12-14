@@ -4,7 +4,7 @@ This document explains what `cca` protects, from whom, how, and what it does not
 
 ## What `cca` is, in security terms
 
-`cca` is a local command line tool running as your macOS user. It has no telemetry. By default it has no server and no network listener; the only exception is the optional local router (see "The local router" below), which you install explicitly and which listens on the loopback interface only. It handles OAuth credentials of Claude Code accounts: it copies them between the macOS Keychain items that Claude Code reads and a private vault in the same Keychain. Its power over your accounts is the same as any program you run as yourself; the design goal is that it never makes that power larger, leakier or harder to undo than it must be.
+`cca` is a local command line tool running as your user, on macOS or Linux (including WSL2). It has no telemetry. By default it has no server and no network listener; the only exception is the optional local router (see "The local router" below), which you install explicitly and which listens on the loopback interface only. It handles OAuth credentials of Claude Code accounts: it copies them between the place Claude Code reads (Keychain items on macOS, `.credentials.json` on Linux) and a private vault (the same Keychain on macOS, private files on Linux). Its power over your accounts is the same as any program you run as yourself; the design goal is that it never makes that power larger, leakier or harder to undo than it must be.
 
 ## Assets
 
@@ -15,6 +15,20 @@ This document explains what `cca` protects, from whom, how, and what it does not
 | Backups of the default login                                 | Keychain items `claude-accounts.backup.<journal id>` (last 5 kept)                                                       | Contain a full credential                                    |
 | Journal and state                                            | `~/.claude-accounts/journal/`, `swap-state.json`, `events.jsonl` and the other state files                               | Must stay free of secrets and reliable enough to undo a swap |
 | Authorization to swap unattended                             | `auto.json`                                                                                                              | Decides whether `cca` may swap without you                   |
+
+On Linux the credential assets are files: the default login is `~/.claude/.credentials.json`, and vault items and backups are files in `~/.claude-accounts/vault`.
+
+## Linux: files instead of a Keychain
+
+Linux has no equivalent that works in every session (WSL2 usually has no secret service), and Claude Code itself keeps its login in a file there. So:
+
+- **No encryption at rest.** The protection is file permissions only: `0600` files in a `0700` folder. Any process running as you, root, and anyone who can read the disk or a backup of it can read every stored account. This is weaker than the macOS Keychain. Use disk encryption, and keep the state folder out of backups and synced folders.
+- **More copies of credentials on disk** than Claude Code alone would make: one per stored account and up to five backups.
+- Every write goes to a new file created exclusively with mode `0600` and is renamed into place. The vault folder must be a real directory owned by you; a symbolic link there is refused. A default login that is a symbolic link or not a regular file is refused, never followed.
+- There is no `security` process, so the argv exception below does not apply.
+- On WSL2, keep the state on the Linux file system: under `/mnt/c` permissions are not enforced.
+- `--live` and the typed confirmation apply to the real home. In a temporary home the Linux backend cannot reach your real login.
+- Unit files hold paths and `cca` variables only, no secret. Values are quoted and escaped, and a value with a control character is refused, so a path cannot add directives to a unit.
 
 ## Threats and responses
 
@@ -29,7 +43,7 @@ This document explains what `cca` protects, from whom, how, and what it does not
 | An agent, script or test swaps the real account by mistake                                | Real swaps need `--live`, an interactive terminal and a typed confirmation word. Tests use a temporary state folder and a file-based Keychain backend.                                                                                                                                                                                                                                                                                                 |
 | Unattended swapping runs when it should not                                               | It is off until you run `cca auto enable`; it can be turned off with `cca auto disable`; a guard pause beats it.                                                                                                                                                                                                                                                                                                                                       |
 | Claude Code changes an internal detail and `cca` writes the wrong thing                   | The guard checks each new version before auto-swap trusts it and pauses auto-swap on failure. See below.                                                                                                                                                                                                                                                                                                                                               |
-| Another local user reads the state                                                        | State files written by `cca` are `0600` in a `0700` folder. The vault is in your login Keychain.                                                                                                                                                                                                                                                                                                                                                       |
+| Another local user reads the state                                                        | State files written by `cca` are `0600` in a `0700` folder. The vault is in your login Keychain on macOS and in that folder, unencrypted, on Linux.                                                                                                                                                                                                                                                                                                    |
 
 ## Invariants
 
@@ -39,7 +53,7 @@ These hold for every code path and are covered by tests.
 2. **Credential and identity move together.** An account is a credential plus an `oauthAccount` block. The swap writes both, verifies both, and restores both on failure.
 3. **`~/.claude.json` is never rewritten whole.** The file is read, only the `oauthAccount` key is replaced, written to a temporary file, renamed, and read again. Other keys keep their values, order, indentation and mode.
 4. **No secret in logs, events, journal, error messages, notifications or arguments.** Logs carry account ids and 6 hex hashes. The one exception to the arguments rule is described under "What `cca` does and does not do".
-5. **Keychain writes of `cca` items use `/usr/bin/security -i` with the command on stdin.**
+5. **On macOS, Keychain writes of `cca` items use `/usr/bin/security -i` with the command on stdin.**
 6. **Live actions need presence.** `--live`, an interactive terminal and a confirmation word are required for any command that reads or writes the real credential, except unattended swapping explicitly enabled in `auto.json`.
 7. **A guard pause wins.** While paused, `cca auto --apply --unattended` swaps nothing. Your authorization in `auto.json` is left untouched; only `cca guard resume` clears the pause, and only if the last check passed.
 8. **Failure never makes things worse.** A failed notification never undoes a swap. A failed swap restores the previous state. A refused swap changes nothing.
@@ -49,8 +63,8 @@ These hold for every code path and are covered by tests.
 It does:
 
 - read and write the Keychain items it owns (`claude-accounts.*`) and, during a swap, the default login item `Claude Code-credentials` and the `oauthAccount` key of `~/.claude.json`;
-- run `claude` (for `claude -p /usage` measurements, `claude auth login` in `vault login`, `claude --version` in the guard) and `launchctl`, `ps`, `lsof` (open sessions) and `git` (guard self-heal);
-- write a launchd agent for auto-swap and one for the guard, only when you ask for them;
+- run `claude` (for `claude -p /usage` measurements, `claude auth login` in `vault login`, `claude --version` in the guard), `launchctl`, `ps` and `lsof` on macOS or `systemctl` and `loginctl` on Linux, `ps` (wake records) and `git` (guard self-heal);
+- write a launchd agent or systemd user units for auto-swap, the guard and the router, only when you ask for them;
 - send a short text through the `wa` command if it is installed and connected.
 
 It does not:
@@ -75,8 +89,8 @@ It does not:
 | The router is used as an open proxy, or its destination is redirected                | The upstream is a constant (`https://api.anthropic.com`). Nothing in a request (path, query, header, absolute-form target) chooses the destination: only relative paths are accepted (an absolute target gets `400`), and the `Host` header sent upstream is always Anthropic's.       |
 | The credential Claude Code sends is stored, logged or altered                        | Headers and bodies are piped through without being parsed or kept. `router.log` and `router-state.json` hold times, a route, a reason code, a path and a status, never a header value or a body; the tests plant fictional tokens and bodies and scan both files for them.             |
 | A response is changed or held back                                                   | Responses are piped with their own headers (content encoding included) and are not buffered, so streaming works. The router never rewrites a status, header or body, including the plan-limit `429`.                                                                                   |
-| A test hook redirects real credentials to another host                               | `CCA_ROUTER_UPSTREAM_URL`, used by tests and lab runs, is accepted only as an `http` address on a loopback host; any other value stops `cca router serve` before it listens. The launchd agent is never given this variable.                                                           |
-| The router breaks Claude Code when it is down                                        | New sessions cannot connect while it is down. launchd restarts it (`KeepAlive`), `cca guard status` reports its health without pausing swapping, and `cca router uninstall` restores `settings.json` and removes the agent.                                                            |
+| A test hook redirects real credentials to another host                               | `CCA_ROUTER_UPSTREAM_URL`, used by tests and lab runs, is accepted only as an `http` address on a loopback host; any other value stops `cca router serve` before it listens. The scheduled service is never given this variable.                                                       |
+| The router breaks Claude Code when it is down                                        | New sessions cannot connect while it is down. launchd (`KeepAlive`) or systemd (`Restart=always`) restarts it, `cca guard status` reports its health without pausing swapping, and `cca router uninstall` restores `settings.json` and removes the agent or unit.                      |
 | `router install` or `uninstall` damages `settings.json`                              | One lock, a backup of the file, an install-state file that records what was there before, atomic writes that keep the file mode, and a restore that only touches keys that are still the ones `cca` wrote. An invalid `settings.json` or state file stops the command without a write. |
 
 What the router does not do: it does not read, store or send the credential anywhere other than to Anthropic as part of the client's own request; it does not decide or perform a swap; it does not retry, rewrite or block requests.
@@ -106,7 +120,7 @@ Swapping relies on things Claude Code does not promise: the name of the Keychain
 The guard (`cca guard`) turns a silent break into a visible pause:
 
 1. It finds the `claude` binary on `PATH` and the ones inside the VS Code extension folder, and reads their versions.
-2. A version already verified is skipped. A new one is scanned for literal marks that the swap depends on (`find-generic-password`, `add-generic-password`, the argv overflow message, the lock names, `oauthAccount`, `CLAUDE_CONFIG_DIR`, `keychainOverflow`).
+2. A version already verified is skipped. A new one is scanned for literal marks that the swap depends on (`find-generic-password`, `add-generic-password`, the argv overflow message, the lock names, `oauthAccount`, `CLAUDE_CONFIG_DIR`, `keychainOverflow`). The Keychain marks apply to macOS; Linux checks `.credentials.json` instead.
 3. If every mark exists, three lab scripts run the new binary against fictional accounts and a local server and must report coherent results.
 4. Any failure writes a pause with the reason, and `cca auto --apply --unattended` stops swapping until `cca guard resume`.
 

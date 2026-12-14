@@ -7,11 +7,22 @@ import { type AutoState, AutoStateStore } from "../auto/auto-state.js";
 import type { CommandRunner } from "../auto/command-runner.js";
 import { gapLimitSeconds } from "../auto/heartbeat.js";
 import { LAUNCH_AGENT_LABEL } from "../auto/schedule.js";
+import { probeSystemdJob, restartSystemdJob } from "../auto/systemd.js";
 import type { CcaPaths } from "../core/paths.js";
+import {
+  inspectHint,
+  jobName,
+  Platform,
+  type PlatformName,
+  restartHint,
+  ScheduledJob,
+} from "../core/platform.js";
 import type { ClockPort } from "../core/types.js";
 import { appendGuardEvent } from "../integration/events.js";
 import { raiseAlarm } from "../notify/alarm.js";
+import { alarmRouteOf } from "../notify/alarm-route.js";
 import type { ExecutableResolver } from "../notify/notifier.js";
+import type { OsChannelDeps } from "../notify/os-channel.js";
 import { GUARD_INTERVAL_SECONDS, GUARD_LAUNCH_AGENT_LABEL, GuardEventType } from "./constants.js";
 import {
   type GuardState,
@@ -35,7 +46,7 @@ const BACK_WAIT_MS = 20_000;
 const BACK_POLL_MS = 2000;
 
 export interface JobProbe {
-  /** launchd knows the job. */
+  /** launchd (or, on Linux, the systemd timer or service) knows the job and it is armed. */
   readonly loaded: boolean;
   /** Pid of a live process of the job; null = none right now (normal between two interval runs). */
   readonly pid: number | null;
@@ -47,7 +58,14 @@ export function parseLaunchctlPrint(text: string): JobProbe {
   return { loaded: true, pid: match === null ? null : Number(match[1]) };
 }
 
-export async function probeJob(commands: CommandRunner, uid: number, label: string): Promise<JobProbe> {
+/** `systemd` set = ask systemd about that job (Linux) instead of launchd. */
+export async function probeJob(
+  commands: CommandRunner,
+  uid: number,
+  label: string,
+  systemd?: ScheduledJob,
+): Promise<JobProbe> {
+  if (systemd !== undefined) return probeSystemdJob(commands, systemd);
   try {
     return parseLaunchctlPrint(await commands.run("launchctl", ["print", `gui/${uid}/${label}`]));
   } catch {
@@ -64,8 +82,22 @@ export interface RestartResult {
 /** Restarts a launchd job: `kickstart -k` when loaded, `bootstrap` + `kickstart` when only the plist exists. */
 export async function restartJob(
   commands: CommandRunner,
-  options: { uid: number; label: string; plistFile: string; plistExists: boolean; probe: JobProbe },
+  options: {
+    uid: number;
+    label: string;
+    plistFile: string;
+    plistExists: boolean;
+    probe: JobProbe;
+    /** Set on Linux: restarts that job through systemd (`plistExists` then means the units are installed). */
+    systemd?: ScheduledJob;
+  },
 ): Promise<RestartResult> {
+  if (options.systemd !== undefined) {
+    return restartSystemdJob(commands, options.systemd, {
+      installed: options.plistExists,
+      armed: options.probe.loaded,
+    });
+  }
   const domain = `gui/${options.uid}`;
   const target = `${domain}/${options.label}`;
   try {
@@ -164,9 +196,11 @@ export interface WatchdogOutcome {
   readonly back: boolean | null;
 }
 
-const KICK_HINT = `launchctl kickstart -k gui/$(id -u)/${LAUNCH_AGENT_LABEL}`;
-
-export function detectedText(assessment: AutoAssessment, outcome: WatchdogOutcome): string {
+export function detectedText(
+  assessment: AutoAssessment,
+  outcome: WatchdogOutcome,
+  platform: PlatformName = Platform.Macos,
+): string {
   const what =
     assessment.verdict === WatchVerdict.Hung
       ? `travou (o processo está vivo, mas há ${describeSilence(assessment.silentSeconds ?? 0)} sem medir nem bater)`
@@ -179,17 +213,17 @@ export function detectedText(assessment: AutoAssessment, outcome: WatchdogOutcom
     outcome.restart === null
       ? "Não reiniciei agora (já tentei antes para este problema)."
       : !outcome.restart.ok
-        ? `Tentei reiniciar e não consegui (${outcome.restart.how}). Reinicie com: ${KICK_HINT}`
+        ? `Tentei reiniciar e não consegui (${outcome.restart.how}). Reinicie com: ${restartHint(platform, ScheduledJob.Auto)}`
         : outcome.back === true
           ? "Reiniciei o job e ele já voltou a bater."
           : "Reiniciei o job, mas ainda não voltou a bater; olho de novo em 5 min.";
-  return `Alerta cca: o vigia das contas (${LAUNCH_AGENT_LABEL}) ${what}. Nesse tempo nada foi medido nem trocado. ${tail}`;
+  return `Alerta cca: o vigia das contas (${jobName(platform, ScheduledJob.Auto)}) ${what}. Nesse tempo nada foi medido nem trocado. ${tail}`;
 }
 
-export function persistingText(assessment: AutoAssessment): string {
+export function persistingText(assessment: AutoAssessment, platform: PlatformName = Platform.Macos): string {
   const since =
     assessment.silentSeconds === null ? "" : ` (${describeSilence(assessment.silentSeconds)} de silêncio)`;
-  return `Alerta cca: o vigia das contas (${LAUNCH_AGENT_LABEL}) continua com problema${since} depois de ${MAX_RESTARTS} reinícios. Parei de reiniciar; preciso de olho humano: cca auto status e launchctl print gui/$(id -u)/${LAUNCH_AGENT_LABEL}.`;
+  return `Alerta cca: o vigia das contas (${jobName(platform, ScheduledJob.Auto)}) continua com problema${since} depois de ${MAX_RESTARTS} reinícios. Parei de reiniciar; preciso de olho humano: cca auto status e ${inspectHint(platform, ScheduledJob.Auto)}.`;
 }
 
 export interface WatchdogDeps {
@@ -198,7 +232,11 @@ export interface WatchdogDeps {
   readonly commands: CommandRunner;
   readonly resolveExecutable: ExecutableResolver;
   readonly config: AutoConfig;
+  /** The desktop notification channel; absent = none. */
+  readonly os?: OsChannelDeps;
   readonly uid: number;
+  /** Default: macOS. On Linux the jobs are systemd user units. */
+  readonly platform?: PlatformName;
   /** The auto job's plist exists (it is installed). */
   readonly plistExists: boolean;
   readonly sleep: (ms: number) => Promise<void>;
@@ -269,7 +307,9 @@ export async function runWatchdog(deps: WatchdogDeps): Promise<WatchdogReport> {
     };
   }
 
-  const probe = await probeJob(deps.commands, deps.uid, LAUNCH_AGENT_LABEL);
+  const platform = deps.platform ?? Platform.Macos;
+  const systemd = platform === Platform.Linux ? ScheduledJob.Auto : undefined;
+  const probe = await probeJob(deps.commands, deps.uid, LAUNCH_AGENT_LABEL, systemd);
   const state = await autoStore.load();
   const assessment = assessAuto({ state, limitSeconds, now, probe });
 
@@ -309,6 +349,7 @@ export async function runWatchdog(deps: WatchdogDeps): Promise<WatchdogReport> {
       plistFile: deps.paths.launchAgentFile,
       plistExists: deps.plistExists,
       probe,
+      ...(systemd === undefined ? {} : { systemd }),
     });
     restarts += 1;
     // Only a silent job proves itself by ticking again; a ticking one that does not measure is judged on the next run.
@@ -324,10 +365,10 @@ export async function runWatchdog(deps: WatchdogDeps): Promise<WatchdogReport> {
   let text: string | null = null;
   if (!alerted.has(WatchAlertStage.Detected)) {
     stage = WatchAlertStage.Detected;
-    text = detectedText(assessment, outcome);
+    text = detectedText(assessment, outcome, platform);
   } else if (outcome.restart === null && !alerted.has(WatchAlertStage.Persisting)) {
     stage = WatchAlertStage.Persisting;
-    text = persistingText(assessment);
+    text = persistingText(assessment, platform);
   }
   let alertChannel: string | null = null;
   if (stage !== null && text !== null) {
@@ -335,6 +376,7 @@ export async function runWatchdog(deps: WatchdogDeps): Promise<WatchdogReport> {
       runner: deps.commands,
       resolveExecutable: deps.resolveExecutable,
       sessionId: deps.config.alarmSessionId,
+      route: alarmRouteOf(deps.config.notify, deps.os),
       text,
     });
     // An alert that could not go out is retried on the next run; only a sent one counts as told.
@@ -426,7 +468,10 @@ export interface GuardHeartbeatDeps {
   readonly commands: CommandRunner;
   readonly resolveExecutable: ExecutableResolver;
   readonly config: AutoConfig;
+  /** The desktop notification channel; absent = none. */
+  readonly os?: OsChannelDeps;
   readonly uid: number;
+  readonly platform?: PlatformName;
   readonly guardPlistExists: boolean;
   readonly log: (line: string) => void;
 }
@@ -454,13 +499,15 @@ export async function checkGuardHeartbeat(deps: GuardHeartbeatDeps): Promise<"ok
     return "suspected";
   }
   if (suspect.alerted) return "alerted";
-  const probe = await probeJob(deps.commands, deps.uid, GUARD_LAUNCH_AGENT_LABEL);
+  const guardSystemd = deps.platform === Platform.Linux ? ScheduledJob.Guard : undefined;
+  const probe = await probeJob(deps.commands, deps.uid, GUARD_LAUNCH_AGENT_LABEL, guardSystemd);
   const restart = await restartJob(deps.commands, {
     uid: deps.uid,
     label: GUARD_LAUNCH_AGENT_LABEL,
     plistFile: deps.paths.guardLaunchAgentFile,
     plistExists: true,
     probe,
+    ...(guardSystemd === undefined ? {} : { systemd: guardSystemd }),
   });
   const outcome = restart.ok
     ? "Reiniciei o job do guard."
@@ -469,7 +516,8 @@ export async function checkGuardHeartbeat(deps: GuardHeartbeatDeps): Promise<"ok
     runner: deps.commands,
     resolveExecutable: deps.resolveExecutable,
     sessionId: deps.config.alarmSessionId,
-    text: `Alerta cca: o guard (${GUARD_LAUNCH_AGENT_LABEL}), que vigia o monitor das contas, está sem rodar há ${describeSilence(guard.silentSeconds ?? 0)}. ${outcome} O monitor continua medindo; só perdeu o vigia dele.`,
+    route: alarmRouteOf(deps.config.notify, deps.os),
+    text: `Alerta cca: o guard (${jobName(deps.platform ?? Platform.Macos, ScheduledJob.Guard)}), que vigia o monitor das contas, está sem rodar há ${describeSilence(guard.silentSeconds ?? 0)}. ${outcome} O monitor continua medindo; só perdeu o vigia dele.`,
   });
   deps.log(`watchdog: the guard has been silent for ${guard.silentSeconds} s; ${outcome}`);
   // An alert that did not go out is retried on a later tick.

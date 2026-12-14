@@ -1,4 +1,4 @@
-/** Variable that points Claude Code to an account's configuration folder (and, with it, its Keychain item). */
+/** Variable that points Claude Code to an account's configuration folder (and, with it, its Keychain item on macOS or its `.credentials.json` on Linux). */
 export const CONFIG_DIR_ENV = "CLAUDE_CONFIG_DIR";
 
 /**
@@ -26,7 +26,7 @@ export type LaunchUrgency = (typeof LaunchUrgency)[keyof typeof LaunchUrgency];
 export const VscodeVia = {
   /** Extension's graphical panel: setting `claudeCode.environmentVariables`. */
   Panel: "panel",
-  /** Integrated terminal: `claudeCode.useTerminal` + `terminal.integrated.env.osx`. */
+  /** Integrated terminal: `claudeCode.useTerminal` + `terminal.integrated.env.osx` (`.linux` on Linux and WSL2). */
   Terminal: "terminal",
 } as const;
 export type VscodeVia = (typeof VscodeVia)[keyof typeof VscodeVia];
@@ -34,6 +34,7 @@ export type VscodeVia = (typeof VscodeVia)[keyof typeof VscodeVia];
 export const VSCODE_ENV_VARIABLES_KEY = "claudeCode.environmentVariables";
 export const VSCODE_USE_TERMINAL_KEY = "claudeCode.useTerminal";
 export const VSCODE_TERMINAL_ENV_KEY = "terminal.integrated.env.osx";
+export const VSCODE_TERMINAL_ENV_KEY_LINUX = "terminal.integrated.env.linux";
 export const VSCODE_SETTINGS_RELATIVE_PATH = [".vscode", "settings.json"] as const;
 
 /** Conventional shell exit code for command not found. */

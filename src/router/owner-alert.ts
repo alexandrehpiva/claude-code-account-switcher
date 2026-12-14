@@ -1,12 +1,17 @@
 import type { AutoConfigStore } from "../auto/auto-config.js";
 import { raiseAlarm } from "../notify/alarm.js";
+import { alarmRouteOf } from "../notify/alarm-route.js";
 import type { ExecutableResolver, NotifyCommandRunner } from "../notify/notifier.js";
+import type { OsChannelDeps } from "../notify/os-channel.js";
+import type { NotifyConfig } from "../notify/settings.js";
 import type { Alerter } from "./interceptor.js";
 
 export interface WhatsAppAlerterDeps {
   readonly config: AutoConfigStore;
   readonly runner: NotifyCommandRunner;
   readonly resolveExecutable: ExecutableResolver;
+  /** The desktop notification channel; absent = none. */
+  readonly os?: OsChannelDeps;
 }
 
 /**
@@ -22,8 +27,11 @@ export class WhatsAppAlerter implements Alerter {
     if (this.sent.has(key)) return;
     this.sent.add(key);
     let sessionId: string | null = null;
+    let notify: NotifyConfig | null = null;
     try {
-      sessionId = (await this.deps.config.load())?.alarmSessionId ?? null;
+      const config = await this.deps.config.load();
+      sessionId = config?.alarmSessionId ?? null;
+      notify = config?.notify ?? null;
     } catch {
       sessionId = null;
     }
@@ -31,6 +39,7 @@ export class WhatsAppAlerter implements Alerter {
       runner: this.deps.runner,
       resolveExecutable: this.deps.resolveExecutable,
       sessionId,
+      route: alarmRouteOf(notify, this.deps.os),
       text,
     });
   }

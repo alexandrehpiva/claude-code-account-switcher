@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { Origin, type OriginName, originOfRun } from "../core/origin.js";
 import type { CcaPaths } from "../core/paths.js";
+import type { PlatformName } from "../core/platform.js";
 import type { ClockPort, UsageSample } from "../core/types.js";
 import { GuardService } from "../guard/guard-service.js";
 import { pausedBySentinelText } from "../guard/messages.js";
@@ -12,8 +13,11 @@ import { bothWindowsMeasured, headroomPercent } from "../meter/usage-math.js";
 import { MeterOrigin } from "../meter/usage-meter.js";
 import type { ProcessRunner } from "../meter/usage-source.js";
 import { raiseAlarm } from "../notify/alarm.js";
+import { alarmRouteOf } from "../notify/alarm-route.js";
 import { createNotifier } from "../notify/create-notifier.js";
 import { type ExecutableResolver, type Notifier, NotifyChannel } from "../notify/notifier.js";
+import type { OsChannelDeps } from "../notify/os-channel.js";
+import { NotifyKind, resolveNotifySettings } from "../notify/settings.js";
 import { PolicyStore } from "../policy/policy-store.js";
 import { ReservationStore } from "../registry/reservations.js";
 import { SwapOutcome } from "../swap/constants.js";
@@ -57,6 +61,7 @@ import {
 } from "./swap-delivery.js";
 import {
   decideUnattended,
+  isDeliberateKeep,
   RejectionCode,
   rejectionPhrase,
   UnattendedAction,
@@ -107,12 +112,16 @@ export interface UnattendedContext {
   readonly config: AutoConfig;
   readonly swapper: HotSwapper;
   readonly clock: ClockPort;
+  /** Default: macOS. Picks how open sessions are found and how the alarm tells the user to restart the jobs. */
+  readonly platform?: PlatformName;
   readonly meterRunner: ProcessRunner;
   readonly claudeCommand: string;
   readonly timeZone: string;
   readonly commands: CommandRunner;
   /** Tests only: replaces the notification sending. Default: `notify.command` from auto.json, else WhatsApp with fallback. */
   readonly notifier?: Notifier;
+  /** The desktop notification channel of this machine; absent = none (tests). */
+  readonly os?: OsChannelDeps;
   /** Finds `wa` (and any program) on the PATH. Absent = `wa` counts as not installed. */
   readonly resolveExecutable?: ExecutableResolver;
   /** Terminal for the fallback notification; null/absent = no terminal. */
@@ -355,7 +364,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
   } else {
     readings = await meter.measure(measurable, { live: true, fresh: forced, identity });
   }
-  const open = await discoverOpenFolders(context.commands);
+  const open = await discoverOpenFolders(context.commands, context.platform);
   const { policy } = await new PolicyStore(paths.policyFile).load();
   // Applies the patch to the latest file (another run may have written it since this one started) and follows
   // what is on disk, so the notify-once checks below see the current memory.
@@ -491,15 +500,16 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
     context.notifier ??
     createNotifier({
       runner: context.commands,
-      customCommand: config.notify?.command ?? null,
+      settings: resolveNotifySettings(config.notify),
+      ...(context.os === undefined ? {} : { os: context.os }),
       writeTerminal: context.writeTerminal ?? null,
       log,
       ...(context.resolveExecutable === undefined ? {} : { resolveExecutable: context.resolveExecutable }),
     });
   /** Sends the notification. `true` = handled (delivered or shown by the fallback): the situation is not retried. */
-  const notify = async (text: string): Promise<boolean> => {
+  const notify = async (text: string, kind: NotifyKind = NotifyKind.Refusal): Promise<boolean> => {
     try {
-      const channel = await notifier.send(text);
+      const channel = await notifier.send(text, kind);
       const action = channel === NotifyChannel.Fallback ? NOTIFY_FALLBACK : NOTIFY_SENT;
       await events.append(notifyEvent(config, clock.now(), decision, action, text, origin, channel));
       return true;
@@ -569,6 +579,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
       runner: context.commands,
       ...(context.resolveExecutable === undefined ? {} : { resolveExecutable: context.resolveExecutable }),
       sessionId: config.alarmSessionId,
+      route: alarmRouteOf(config.notify, context.os),
       text: recoveredAlarmText(
         snapshot.views,
         activeId,
@@ -732,6 +743,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
     const notified = await notify(
       swapDoneText(snapshot.views, decision, context.timeZone) +
         (slow ? slowSwapSuffix(delivery.elapsedMs, delivery.attempts) : ""),
+      NotifyKind.Swap,
     );
     if (!allSpent) await announceRecovery(decision.to);
     await wakeSessions(WakeTrigger.Swap, decision.to, false);
@@ -917,15 +929,18 @@ async function alarmIfStuck(
       failures: activeFailures,
       decision,
       timeZone: context.timeZone,
+      ...(context.platform === undefined ? {} : { platform: context.platform }),
     });
   } else if (
     activeId !== null &&
     !swapping &&
     decision.action !== UnattendedAction.Wait &&
+    !isDeliberateKeep(decision) &&
     decision.fromWorst !== null &&
     decision.fromWorst.percent >= config.thresholdPercent
   ) {
-    // `wait` (no account has headroom) already has its own notification and nothing an agent could do about it.
+    // `wait` (no account has headroom) already has its own notification and nothing an agent could do about it; a
+    // deliberate keep (near reset, reserved, minimum interval, minimum gain) is the rule working, not a failure.
     key = `over-threshold:${activeId}${dropped.length === 0 ? "" : `:dropped:${dropped.map((entry) => entry.accountId).join(",")}`}`;
     text =
       overThresholdAlarmText(views, activeId, decision.fromWorst.percent, config.thresholdPercent) +
@@ -941,6 +956,7 @@ async function alarmIfStuck(
             ? {}
             : { resolveExecutable: context.resolveExecutable }),
           sessionId: null,
+          route: alarmRouteOf(context.config.notify, context.os),
           text: measurementRecoveredText(views, activeId),
         });
       }
@@ -953,6 +969,7 @@ async function alarmIfStuck(
     runner: context.commands,
     ...(context.resolveExecutable === undefined ? {} : { resolveExecutable: context.resolveExecutable }),
     sessionId: config.alarmSessionId,
+    route: alarmRouteOf(context.config.notify, context.os),
     text,
   });
   context.log(

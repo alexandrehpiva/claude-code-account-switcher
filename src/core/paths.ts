@@ -5,7 +5,7 @@ import { join } from "node:path";
 export interface CcaEnv {
   /** cca state folder (registry, policy, reservations, file vault, journal). Defaults to ~/.claude-accounts. */
   CCA_HOME?: string;
-  /** "keychain" (real, /usr/bin/security) or "file" (lab/sandbox). Defaults to "keychain". */
+  /** "keychain" (the platform's real login store: the macOS Keychain, or Claude Code's credentials files on Linux) or "file" (lab/sandbox). Defaults to "keychain". */
   CCA_KEYCHAIN_BACKEND?: string;
   /** Folder where the "file" backend stores fake items. Defaults to <CCA_HOME>/lab-keychain. */
   CCA_LAB_KEYCHAIN_DIR?: string;
@@ -13,6 +13,8 @@ export interface CcaEnv {
   CCA_USER_HOME?: string;
   /** List of executable folders (read-only), used to find `wa` and `claude` when scheduling auto-swap. */
   PATH?: string;
+  /** Linux: base of the systemd user folder. Honoured only when `CCA_USER_HOME` is not set, so a sandboxed home never reaches the real one. */
+  XDG_CONFIG_HOME?: string;
   /**
    * Tests and lab runs only: makes `cca router serve` forward to this local fake Anthropic instead of the real one.
    * Accepted only as an `http` address on a loopback host, and never passed to the launchd agent.
@@ -36,7 +38,11 @@ export interface CcaPaths {
   readonly usageHistoryFile: string;
   /** Claude Code sessions a hook saw stop on a limit, waiting to be woken (`cca wake`). Ids, folders and times only. */
   readonly stalledSessionsFile: string;
-  /** Output of scheduled runs (launchd stdout/stderr). */
+  /** Linux: folder of the systemd user units (`<config>/systemd/user`). */
+  readonly systemdUserDir: string;
+  /** Linux: where `cca`'s own vault items and backups live, one `0600` file each in a `0700` folder. */
+  readonly vaultDir: string;
+  /** Output of scheduled runs (launchd or systemd stdout/stderr). */
   readonly autoLogFile: string;
   /** launchd user agent that runs auto-swap. */
   readonly launchAgentFile: string;
@@ -65,14 +71,22 @@ export interface CcaPaths {
   readonly labKeychainDir: string;
   /** ~/.claude.json of the default slot (no CLAUDE_CONFIG_DIR). */
   readonly defaultClaudeJson: string;
+  /** Linux: the default login of Claude Code, `~/.claude/.credentials.json` (where macOS has the Keychain item). */
+  readonly slotCredentialsFile: string;
 }
 
 export function resolvePaths(env: CcaEnv = process.env as CcaEnv): CcaPaths {
   const userHome = env.CCA_USER_HOME ?? homedir();
   const home = env.CCA_HOME ?? join(userHome, ".claude-accounts");
+  const configBase =
+    env.CCA_USER_HOME === undefined && env.XDG_CONFIG_HOME !== undefined && env.XDG_CONFIG_HOME !== ""
+      ? env.XDG_CONFIG_HOME
+      : join(userHome, ".config");
   return {
     home,
     userHome,
+    systemdUserDir: join(configBase, "systemd", "user"),
+    vaultDir: join(home, "vault"),
     registryFile: join(home, "accounts.json"),
     policyFile: join(home, "policy.json"),
     reservationsFile: join(home, "reservations.json"),
@@ -97,6 +111,7 @@ export function resolvePaths(env: CcaEnv = process.env as CcaEnv): CcaPaths {
     backupDir: join(home, "backups"),
     labKeychainDir: env.CCA_LAB_KEYCHAIN_DIR ?? join(home, "lab-keychain"),
     defaultClaudeJson: join(userHome, ".claude.json"),
+    slotCredentialsFile: join(userHome, ".claude", ".credentials.json"),
   };
 }
 
