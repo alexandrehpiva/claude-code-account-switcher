@@ -9,6 +9,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 const SHELLS = ["/bin/sh", "/bin/dash", "/bin/bash"].filter((candidate) => existsSync(candidate));
 let shell = "/bin/sh";
 const HOOK = join(import.meta.dirname, "..", "scripts", "on-limit-hook.sh");
+/** A burst must count as one even when a slow machine spreads it over several seconds. */
+const BURST_ENV = { CCA_HOOK_DEBOUNCE_SECONDS: "600" };
 
 const temporaryDirs: string[] = [];
 afterEach(async () => {
@@ -85,7 +87,7 @@ describe.each(SHELLS)("limit hook under %s: one run per burst of failures", (she
     // Given
     const { root, home, launches } = await project();
     // When
-    const codes = await Promise.all(Array.from({ length: 9 }, () => fire(root, home)));
+    const codes = await Promise.all(Array.from({ length: 9 }, () => fire(root, home, BURST_ENV)));
     // Then
     expect(codes).toEqual(Array.from({ length: 9 }, () => 0));
     expect(await launchedCount(launches, 1)).toBe(1);
@@ -164,7 +166,7 @@ describe.each(SHELLS)("limit hook under %s: it hands the event to cca wake recor
     const { root, home, launches, records } = await project();
     // When
     const codes = await Promise.all(
-      Array.from({ length: 9 }, (_, index) => fire(root, home, {}, `{"session_id":"s${index}"}`)),
+      Array.from({ length: 9 }, (_, index) => fire(root, home, BURST_ENV, `{"session_id":"s${index}"}`)),
     );
     // Then
     expect(codes).toEqual(Array.from({ length: 9 }, () => 0));
