@@ -8,6 +8,14 @@ export const SwapRefusalCode = {
   LockBusy: "lock-busy",
   /** The account has no login in the vault. */
   NoLogin: "no-login",
+  /** The id is already in the vault and the login did not ask to replace it. */
+  AccountExists: "account-exists",
+  /** The login is the same real account as another id in the vault. */
+  SameRealAccount: "same-real-account",
+  /** The login belongs to another real account than the id being replaced. */
+  IdentityMismatch: "identity-mismatch",
+  /** The account is the one live in the default login. */
+  ActiveAccount: "active-account",
 } as const;
 export type SwapRefusalCodeName = (typeof SwapRefusalCode)[keyof typeof SwapRefusalCode];
 
