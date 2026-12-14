@@ -194,6 +194,29 @@ export interface UnattendedInput {
   readonly unmeasuredRounds?: number;
 }
 
+/**
+ * Is this decision a `keep` that the rule chose on purpose, as opposed to a tool that failed to move the account?
+ * Deliberate: the window holding the account resets soon (so it stays up to the near-reset ceiling, which is also
+ * where a harvest ends up), the account is reserved by someone else, the minimum interval since the last swap holds,
+ * or the other accounts are lighter by less than the minimum gain (the owner is told once by its own notice).
+ * Not deliberate, so the stuck alarm stays on: nothing could be measured, no destination exists, or the active
+ * account is stuck above a limit it was meant to leave.
+ */
+export function isDeliberateKeep(decision: UnattendedDecision): boolean {
+  if (decision.action !== UnattendedAction.Keep) return false;
+  switch (decision.reason) {
+    case UnattendedReason.StayNearReset:
+    case UnattendedReason.ActiveReserved:
+    case UnattendedReason.MinInterval:
+      return true;
+    case UnattendedReason.NoLighterAccount:
+      // `situationKey` is only set when lighter accounts exist and the minimum gain ruled them out.
+      return decision.situationKey !== null;
+    default:
+      return false;
+  }
+}
+
 /** Why an account was not chosen: a code (`blocked-until <ISO>` carries its instant) that stays stable across versions. */
 export const RejectionCode = {
   NotInVault: "not-in-vault",

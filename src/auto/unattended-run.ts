@@ -57,6 +57,7 @@ import {
 } from "./swap-delivery.js";
 import {
   decideUnattended,
+  isDeliberateKeep,
   RejectionCode,
   rejectionPhrase,
   UnattendedAction,
@@ -922,10 +923,12 @@ async function alarmIfStuck(
     activeId !== null &&
     !swapping &&
     decision.action !== UnattendedAction.Wait &&
+    !isDeliberateKeep(decision) &&
     decision.fromWorst !== null &&
     decision.fromWorst.percent >= config.thresholdPercent
   ) {
-    // `wait` (no account has headroom) already has its own notification and nothing an agent could do about it.
+    // `wait` (no account has headroom) already has its own notification and nothing an agent could do about it; a
+    // deliberate keep (near reset, reserved, minimum interval, minimum gain) is the rule working, not a failure.
     key = `over-threshold:${activeId}${dropped.length === 0 ? "" : `:dropped:${dropped.map((entry) => entry.accountId).join(",")}`}`;
     text =
       overThresholdAlarmText(views, activeId, decision.fromWorst.percent, config.thresholdPercent) +
