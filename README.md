@@ -13,7 +13,7 @@ Claude Code accounts hit usage limits: a 5 hour window and a weekly window. If y
 
 `cca` is a small command line tool for macOS and Linux (WSL2) that:
 
-- registers your accounts and keeps a private copy of each login in the vault (the macOS Keychain; on Linux see [docs/WSL.md](docs/WSL.md));
+- registers your accounts and keeps a private copy of each login in the vault (the macOS Keychain on macOS; on Linux and WSL2, files readable only by your user, **not encrypted**, see [docs/WSL.md](docs/WSL.md));
 - measures how much of each account's 5 hour and weekly limits is used;
 - opens `claude` in the account you pick, or in the one with the most headroom;
 - swaps the account behind the default Claude Code login (terminal, VS Code panel, any `claude` started without special settings) in one step, with a journal, a backup and an undo;
@@ -32,15 +32,15 @@ It never needs your password or token typed anywhere: every login happens in you
 | Hot swap      | Credential and identity swapped together, with plan (`--dry-run`), journal, automatic restore on failure and `--undo` |
 | Folder policy | Rules such as "work folders only accept work accounts", applied to every choice and swap                              |
 | Reservations  | Hold an account for a while so another process does not take it                                                       |
-| Auto-swap     | Unattended swaps via launchd, plus an instant run when Claude Code reports a limit                                    |
+| Auto-swap     | Unattended swaps via launchd (macOS) or a systemd user timer (WSL2), plus an instant run when a limit is reported     |
 | Smart swap    | Exit threshold, near-reset ceiling, consumption projection, harvesting of leftover weekly headroom                    |
-| Notifications | Optional messages through the [WhatsApp Agent Assistant](docs/INTEGRATIONS.md), with terminal and log fallback        |
+| Notifications | Desktop notifications, or messages through the optional [WhatsApp Agent Assistant](docs/INTEGRATIONS.md)              |
 | Guard         | Checks each new Claude Code version, pauses auto-swap if it broke, can try to fix itself                              |
 | Local router  | Optional loopback forwarder: passes Claude Code traffic to Anthropic untouched and logs plan-limit 429s per account   |
 
 ## Requirements
 
-- macOS (the vault uses the Keychain through `/usr/bin/security`, schedules use launchd) or Linux through WSL2 with Ubuntu (see [docs/WSL.md](docs/WSL.md) for what is implemented). Native Linux and native Windows are not supported.
+- macOS (the vault uses the Keychain through `/usr/bin/security`, schedules use launchd) or Linux through WSL2 with Ubuntu (the vault is unencrypted `0600` files, schedules use systemd user units, so systemd must be on; [docs/WSL.md](docs/WSL.md) says what is implemented and what was verified). Native Linux and native Windows are not supported.
 - Node.js 24 or newer
 - git
 - [pnpm](https://pnpm.io) 11 (only to build from source)
@@ -49,7 +49,7 @@ It never needs your password or token typed anywhere: every login happens in you
 
 ## Install
 
-One command (macOS and WSL2). It clones into `~/.local/share/claude-code-account-switcher`, builds, puts `cca` in `~/.local/bin` and links the Claude Code skill; it never logs in or touches your Keychain:
+One command (macOS and WSL2). It clones into `~/.local/share/claude-code-account-switcher`, builds, puts `cca` in `~/.local/bin` and links the Claude Code skill; it never logs in or touches your Claude Code login:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/alexandrehpiva/claude-code-account-switcher/main/scripts/install.sh | sh
@@ -145,15 +145,17 @@ Commands that touch your real login (`--live`) need an interactive terminal, you
 | `cca vault login <id> --live`                                                           | New independent login, stored in the vault.                                                                                    |
 | `cca vault import <id> --from slot --live`                                              | Stores the account that is logged in on the default login.                                                                     |
 | `cca vault list`                                                                        | Vault contents: who is active, who is parked.                                                                                  |
-| `cca swap <id> --dry-run`                                                               | Prints the swap plan; your login and the Keychain are not touched.                                                             |
+| `cca swap <id> --dry-run`                                                               | Prints the swap plan; your login and the vault are not touched.                                                                |
 | `cca swap <id> --live`                                                                  | Swaps the default login to that account.                                                                                       |
 | `cca swap --undo --live`                                                                | Reverts the last swap.                                                                                                         |
 | `cca swap-log [--json]`                                                                 | Journal of every swap, without secrets, with who triggered it (`origin`).                                                      |
 | `cca auto [--measure] [--apply --live]`                                                 | Decides whether the active account should be swapped and shows the plan; `--apply` executes it.                                |
 | `cca auto enable \| disable \| config \| simulate`                                      | Authorizes or stops unattended swaps, shows the settings, previews the next decision.                                          |
-| `cca auto install-schedule \| uninstall-schedule`                                       | Adds or removes the launchd job.                                                                                               |
+| `cca auto install-schedule \| uninstall-schedule`                                       | Adds or removes the scheduled job (launchd agent or systemd timer).                                                            |
 | `cca wake list \| run [--force] [--dry-run] \| clear`                                   | Sessions a limit stopped: what is on record, wake them after a swap (see [Waking stopped sessions](#waking-stopped-sessions)). |
 | `cca guard check \| status \| resume \| heal \| install-schedule \| uninstall-schedule` | Version watcher.                                                                                                               |
+| `cca notify status \| test \| ask`                                                      | Which channel notifications take, a test message, a dialog with buttons (see [Notifications](#notifications)).                 |
+| `cca update check \| apply \| config`                                                   | Looks for a newer release and updates a clean checkout when you ask.                                                           |
 | `cca router install \| status \| start \| stop \| uninstall \| serve`                   | Optional local router for Claude Code (see [Local router](#local-router)).                                                     |
 
 Example of a decision without applying it:
@@ -174,7 +176,7 @@ Unattended swapping is opt-in: nothing happens until you enable it and schedule 
 
 ```sh
 cca auto enable [--threshold 90] [--authorized-by "note"]
-cca auto install-schedule        # launchd tick every 60 seconds; --every changes it (minimum 30)
+cca auto install-schedule        # scheduled tick every 60 seconds; --every changes it (minimum 30)
 cca auto config                  # shows the authorization and parameters
 cca auto status                  # last scheduled tick, next check; warns when the monitor is silent
 cca auto simulate                # what it would do now and why; changes nothing
@@ -189,7 +191,7 @@ The goal is to swap before the limit is hit, not after:
 - **Ceiling.** Any window at or above 97% leaves at once, even right after another swap. At 99.6% the best alternative is chosen on that very check.
 - **Capacity.** Percentages of different plans are not the same number of tokens, so the destination is chosen by how long it would last under the current load (its runway), not by percentage alone. A destination that would run out in under 15 minutes is passed over for one that lasts; if none does, the longest is used and the notification says how long it will last. An exit at the threshold, or an account about to run out, is not held by the minimum interval between swaps.
 - **Blocked.** A blocked active account is swapped immediately, skipping the minimum interval between swaps and the wait for the next check, as soon as an account with headroom exists. If the blocked account no longer answers the usage command, the last measurement that showed it at the ceiling is used.
-- **Adaptive checks.** launchd ticks every 60 seconds; each run decides from `nextCheckAt` in `auto-state.json` whether to measure or exit at once. The wait is 30 seconds near an exit or when usage rises fast, and up to 300 seconds when idle; a scheduled run measures for real but never twice within 30 seconds. Frequent measurement runs `claude -p /usage` more often, so `--check-min-seconds`, `--min-measure-seconds` and `--every` let you trade reaction time for load.
+- **Adaptive checks.** The scheduler ticks every 60 seconds; each run decides from `nextCheckAt` in `auto-state.json` whether to measure or exit at once. The wait is 30 seconds near an exit or when usage rises fast, and up to 300 seconds when idle; a scheduled run measures for real but never twice within 30 seconds. Frequent measurement runs `claude -p /usage` more often, so `--check-min-seconds`, `--min-measure-seconds` and `--every` let you trade reaction time for load.
 
 - **Burn expiring.** On by default: an account whose week resets within 12 hours is used to its limit, ignoring the threshold. When its 5 hour window blocks, another account takes over, and it comes back when the window reopens, until the week resets. It never asks you anything. Turn it off with `cca auto enable --no-burn-expiring`, `cca auto config --no-burn-expiring`, `CCA_AUTO_BURN_EXPIRING=0` or the `cca_setting` MCP tool.
 
@@ -256,7 +258,7 @@ When an account hits its limit, every Claude Code session on it stops, and swapp
 
 The full algorithm, parameters and rationale are in [docs/SMART-SWAP.md](docs/SMART-SWAP.md).
 
-Logs: `~/.claude-accounts/auto.log` (scheduled runs), `~/.claude-accounts/events.jsonl` (decisions, swaps, notifications, wakes), `cca swap-log` (journal). Every decision, swap and notification event, every journal and every `auto.log` line carries an `origin` that says who triggered it: `scheduled` (the launchd job), `limit-hook` (the `StopFailure` hook), `manual-auto` (`cca auto` run by hand), `manual-swap` (`cca swap`, `--undo`, `--restore`), `client` (`cca limit-hit`, see below) or `external` (a switch of the default login that `cca` did not make, such as a `/login`; it is an `auto.swap` event with action `detected`). Files written before this field existed simply have none.
+Logs: `~/.claude-accounts/auto.log` (scheduled runs), `~/.claude-accounts/events.jsonl` (decisions, swaps, notifications, wakes), `cca swap-log` (journal). Every decision, swap and notification event, every journal and every `auto.log` line carries an `origin` that says who triggered it: `scheduled` (the scheduled job), `limit-hook` (the `StopFailure` hook), `manual-auto` (`cca auto` run by hand), `manual-swap` (`cca swap`, `--undo`, `--restore`), `client` (`cca limit-hit`, see below) or `external` (a switch of the default login that `cca` did not make, such as a `/login`; it is an `auto.swap` event with action `detected`). Files written before this field existed simply have none.
 
 ## Integrating a client (for example an assistant)
 
@@ -283,7 +285,7 @@ A program that runs `claude -p` as a process (a WhatsApp assistant, a bot, a scr
 
 If `wa` is missing, not connected, too old for `--source` or fails, `cca` shows the message as a desktop notification instead, made by the daemon itself (macOS `osascript`, WSL `powershell.exe` with a Windows toast, Linux `notify-send`), and when no desktop program is usable, in the terminal and in the log of the run. The WhatsApp assistant is optional: it is a complete package that uses your own WhatsApp, has a panel and can be heavy for someone who will not use it. The order is: `notify.command`, WhatsApp (installed and connected), desktop notification, terminal/log. A failed notification never undoes a swap.
 
-`cca notify status` shows which channel the next message would take and why the others are not used (nothing is sent), `cca notify test` sends one harmless test message (`--ask` also shows a Yes/No dialog), and `cca notify ask "Swap now?" --button Swap --button Wait` shows a dialog with one to three buttons and prints the one pressed. A timeout, a closed window or a machine without a graphical session is "no answer" (exit 3), never a hang. The `notify` block of `auto.json` is optional and all of its fields are optional: `channel` (`auto`, `whatsapp`, `os`, `none`), `kinds` (`{"swap": true, "refusal": true, "guardPause": true, "alarm": true}`; `false` silences one kind, it still goes to the log) and `dialogTimeoutSeconds` (5 to 600, default 60). On WSL the Windows side is reached through `powershell.exe`; that part has not been run by the author yet, so run `cca notify test` there and open an issue with the output of `cca notify status` if it does not show. Messages carry account labels only, never email addresses. After installing `wa`, run `cca auto install-schedule` and `cca guard install-schedule` again so the scheduled jobs can find it. Advanced: a custom program can replace `wa` through `notify.command` in `auto.json` (argv, message on standard input). What `cca` consumes is described in [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md), which points to the assistant's own integration document.
+`cca notify status` shows which channel the next message would take and why the others are not used (nothing is sent), `cca notify test` sends one harmless test message (`--ask` also shows a Yes/No dialog), and `cca notify ask "Swap now?" --button Swap --button Wait` shows a dialog with one to three buttons and prints the one pressed. A timeout, a closed window or a machine without a graphical session is "no answer" (exit 3), never a hang. The `notify` block of `auto.json` is optional and all of its fields are optional: `channel` (`auto`, `whatsapp`, `os`, `none`), `kinds` (`{"swap": true, "refusal": true, "guardPause": true, "alarm": true}`; `false` silences one kind, it still goes to the log) and `dialogTimeoutSeconds` (5 to 600, default 60). On WSL the Windows side is reached through `powershell.exe`; that part has not been run on a real WSL2 yet, so run `cca notify test` there and open an issue with the output of `cca notify status` if it does not show. Messages carry account labels only, never email addresses. After installing `wa`, run `cca auto install-schedule` and `cca guard install-schedule` again so the scheduled jobs can find it. Advanced: a custom program can replace `wa` through `notify.command` in `auto.json` (argv, message on standard input). What `cca` consumes is described in [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md), which points to the assistant's own integration document.
 
 ## MCP server for agents
 
@@ -301,9 +303,9 @@ When the active account cannot be measured for `unmeasuredSwapRounds` runs in a 
 
 ## Guard
 
-Swapping accounts depends on internal details of Claude Code (the Keychain item name, how it writes credentials, its locks, the `oauthAccount` key), and Claude Code updates often. The guard checks every new version before auto-swap trusts it. If something broke, it **pauses auto-swap** and can try to repair the code itself.
+Swapping accounts depends on internal details of Claude Code (the Keychain item name on macOS, `~/.claude/.credentials.json` on Linux, how it writes credentials, its locks, the `oauthAccount` key), and Claude Code updates often. The guard checks every new version before auto-swap trusts it. If something broke, it **pauses auto-swap** and can try to repair the code itself.
 
-It is not a daemon: a scheduled job that runs for a few seconds, when the `claude` binary or the VS Code extensions folder changes, every hour and at login. The routine check does not use an LLM.
+It is not a daemon: a scheduled job that runs for a few seconds, when the `claude` binary or the VS Code extensions folder changes, every hour and at login (a launchd agent on macOS, systemd user units on WSL2). On Linux the Keychain checks are skipped, and `cca guard status` lists them. The routine check does not use an LLM.
 
 ```sh
 cca guard check [--force] [--no-heal] [--json]
@@ -324,20 +326,20 @@ The router is optional and off by default. It is a small always-on process that 
 - if Anthropic cannot be reached it answers `502` with a short JSON error in Anthropic's error format.
 
 ```sh
-cca router install [--port N]   # starts it under launchd, waits for it, then points new sessions at it
+cca router install [--port N]   # starts it as a user service, waits for it, then points new sessions at it
 cca router status [--json]      # up or down, last decision, installed in settings.json, scheduled
-cca router start | stop         # start or stop the launchd job
-cca router uninstall            # restores settings.json and removes the launchd job (the emergency exit)
+cca router start | stop         # start or stop the service
+cca router uninstall            # restores settings.json and removes the service (the emergency exit)
 ```
 
-`install` writes the launchd agent `com.claude-accounts.router` (it restarts the router if it dies and starts it at login), waits until the router answers, and only then adds `ANTHROPIC_BASE_URL=http://127.0.0.1:<port>` and `_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL=1` to the `env` block of `~/.claude/settings.json`, after saving a backup of the file. The second variable makes Claude Code treat the router address as Anthropic itself; without it the client sends a reduced set of headers and body fields ([docs/lab/router/RESULTS.md](docs/lab/router/RESULTS.md)). `uninstall` puts back exactly what was there before (keys you changed after the install are left alone) and unloads the job.
+`install` writes the user service (launchd agent `com.claude-accounts.router` on macOS, systemd unit `cca-router.service` on WSL2; it restarts the router if it dies and starts it at login), waits until the router answers, and only then adds `ANTHROPIC_BASE_URL=http://127.0.0.1:<port>` and `_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL=1` to the `env` block of `~/.claude/settings.json`, after saving a backup of the file. The second variable makes Claude Code treat the router address as Anthropic itself; without it the client sends a reduced set of headers and body fields ([docs/lab/router/RESULTS.md](docs/lab/router/RESULTS.md)). `uninstall` puts back exactly what was there before (keys you changed after the install are left alone) and unloads the service.
 
 **Safety.** The router accepts connections from the local machine only, refuses any request that carries an `Origin` header or a `Host` other than `127.0.0.1:<port>` or `localhost:<port>`, accepts only relative request paths, and has a fixed destination: nothing in a request can choose where it is forwarded, so it cannot be used as an open proxy. It stores no credential. Its files (`router.log`, `router-state.json`) hold times, routes, reasons and paths only, never headers, bodies or tokens. Details are in [docs/SECURITY-MODEL.md](docs/SECURITY-MODEL.md).
 
 **Limits and risks.**
 
 - Claude Code reads the API address once, when a session starts. Sessions opened **before** the install keep talking to Anthropic directly and ignore the router; sessions that started **after** the install keep pointing at the router even after an uninstall, until they are reopened.
-- While the router is installed it is in the path of every new session. If it is down, new sessions fail to connect. launchd restarts it, and `cca guard status` shows its health (it never pauses swapping). The emergency exit is `cca router uninstall`; if the command itself is not available, delete the two `env` lines from `~/.claude/settings.json` by hand.
+- While the router is installed it is in the path of every new session. If it is down, new sessions fail to connect. The scheduler (launchd or systemd) restarts it, and `cca guard status` shows its health (it never pauses swapping). The emergency exit is `cca router uninstall`; if the command itself is not available, delete the two `env` lines from `~/.claude/settings.json` by hand.
 - It adds one local hop per request. It does not change what Anthropic sees: the headers, body and credential are the client's own.
 - If you already set your own `ANTHROPIC_BASE_URL`, `install` tells you; the router forwards to Anthropic, not to your address, and `uninstall` gives yours back.
 
@@ -354,13 +356,13 @@ cca router uninstall            # restores settings.json and removes the launchd
    +-- router                         optional loopback forwarder to Anthropic, plan-limit attribution
 ```
 
-Each account is a credential (a Keychain item) plus an identity (the `oauthAccount` key in `~/.claude.json`). The vault keeps one copy per account in your Keychain. A swap writes both parts of the incoming account to the default login, returns the outgoing account's newest token to the vault, verifies, and records everything in a journal; any failure restores the previous state. The layers and state files are described in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Each account is a credential (a Keychain item on macOS, a `.credentials.json` login on Linux) plus an identity (the `oauthAccount` key in `~/.claude.json`). The vault keeps one copy per account (in your Keychain, or on Linux in `~/.claude-accounts/vault`). A swap writes both parts of the incoming account to the default login, returns the outgoing account's newest token to the vault, verifies, and records everything in a journal; any failure restores the previous state. The layers and state files are described in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Security
 
-- No token, password or full email address goes to a log, journal, event or screen. The vault lives in the macOS Keychain; Keychain writes use `/usr/bin/security -i` with the command on stdin.
+- No token, password or full email address goes to a log, journal, event or screen. On macOS the vault lives in the Keychain; Keychain writes use `/usr/bin/security -i` with the command on stdin. On Linux and WSL2 the vault and backups are `0600` files in `~/.claude-accounts/vault`, **not encrypted at rest**: anything that runs as your user, or reads your disk, can read them, which is the protection Claude Code gives its own login there.
 - A swap writes a journal before each step, backs up what was in the default login and restores it if anything fails. `cca swap --undo --live` goes back to the previous account.
-- `cca status`, `cca choose`, `cca swap --dry-run`, `cca auto` without `--apply`, `cca auto simulate` and `cca policy check` never write to your Claude Code login or the Keychain. (`cca auto simulate` writes nothing at all.)
+- `cca status`, `cca choose`, `cca swap --dry-run`, `cca auto` without `--apply`, `cca auto simulate` and `cca policy check` never write to your Claude Code login or the vault. (`cca auto simulate` writes nothing at all.)
 - Importing a credential from another live folder is refused by default: it would leave the same refresh token alive in two places and the first renewal would break the other. `cca vault login` makes an independent login instead.
 - Real swaps need `--live`, an interactive terminal and the confirmation word. The only exception is unattended swapping that you explicitly enabled with `cca auto enable`. A guard pause beats it.
 - The optional local router listens on loopback only, forwards to a fixed Anthropic address, refuses requests with an `Origin` header or a foreign `Host`, and never stores or logs a credential.
@@ -442,7 +444,7 @@ If something breaks on this machine and the cause is in the tool, fork the repos
 
 - Put a secret (token, password, refresh token, credential JSON, full email) in chat, logs, notes, commits or arguments.
 - Run a real swap (`cca swap`, `cca auto --apply`) without the human present, and never add `--live` yourself to get past a refusal.
-- Edit the Keychain items or `~/.claude.json` by hand, or with `security` directly.
+- Edit the Keychain items (macOS), the vault or `.credentials.json` files (Linux) or `~/.claude.json` by hand, or with `security` directly.
 - Copy credential files or Keychain items between accounts (it leaves one token alive in two places). Use `cca vault login`.
 - Run `--live` commands from tests, scripts or scheduled jobs you create. Tests use a temporary `CCA_HOME` and `CCA_KEYCHAIN_BACKEND=file`.
 - Run `cca guard resume` to silence a pause before you understand what changed.

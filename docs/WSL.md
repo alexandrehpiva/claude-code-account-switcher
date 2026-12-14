@@ -67,6 +67,10 @@ The units run `node` by absolute path with the `PATH` found at install time. Aft
 
 The limit hook (`scripts/on-limit-hook.sh`) is plain POSIX `sh`.
 
+## Notifications
+
+On WSL2 the desktop notification is a Windows toast (or a tray balloon), made through `powershell.exe`; on another Linux it is `notify-send`. Check with `cca notify status` and `cca notify test`. `CCA_NOTIFY_OS=off` turns the desktop channel off, and a scheduled job keeps that variable, and `CCA_AUTO_BURN_EXPIRING`, when it was set at install time.
+
 ## What was verified
 
 In an Ubuntu 24.04 container (arm64) with systemd as the first process, Node 24 and pnpm 11:
@@ -83,5 +87,6 @@ In an Ubuntu 24.04 container (arm64) with systemd as the first process, Node 24 
 - x86-64.
 - A real account: `vault login`, usage measurement, a swap seen by a live session, and the router with real traffic.
 - Services surviving a reboot, and WhatsApp notifications.
+- Windows toasts and dialogs from a real WSL2, including from a systemd service.
 
 Repeat the first real swap with Claude Code idle and keep `cca swap --undo --live` at hand.
