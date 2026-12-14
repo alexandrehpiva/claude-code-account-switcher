@@ -17,7 +17,7 @@ import {
   looksLikeClaudeCredential,
   type VaultEnvelope,
 } from "./envelope.js";
-import { SwapRefusedError } from "./errors.js";
+import { SwapRefusalCode, SwapRefusedError } from "./errors.js";
 import { accountHashOf, folderCredentialService, type OAuthAccount } from "./identity.js";
 import { collectSecrets, Redactor } from "./redaction.js";
 import type { AccountVaultState, SwapState, SwapStateStore } from "./state-store.js";
@@ -65,6 +65,11 @@ export interface VaultDeps {
   readonly stateStore: SwapStateStore;
   readonly slotService?: string;
   readonly slotClaudeJson?: string;
+  /**
+   * Runs `work` while holding the exclusive swap lock. Given by the swapper, so that changes to the vault's state
+   * file made outside a swap (`remove`, `setLabel`) never interleave with a swap that is writing it.
+   */
+  readonly withLock?: <T>(work: () => Promise<T>) => Promise<T>;
 }
 
 export interface ImportOptions {
@@ -100,6 +105,7 @@ export class Vault {
     if (text === undefined) {
       throw new SwapRefusedError(
         `account ${id} is not in the vault; run "cca vault import ${id} --from <folder|slot>"`,
+        SwapRefusalCode.NoLogin,
       );
     }
     try {
@@ -214,6 +220,88 @@ export class Vault {
   }
 
   /**
+   * The refusals of `recordLogin`, without writing anything: so an app can fail early (before asking the owner for a
+   * second login) when the login cannot be stored. Reusing an id requires `replace` and the same real account; the
+   * same real account under another id is refused.
+   */
+  async checkLogin(
+    id: AccountId,
+    identity: OAuthAccount,
+    replace: boolean,
+  ): Promise<{ state: SwapState; existing: AccountVaultState | undefined; hash: string }> {
+    assertValidAccountId(id);
+    const hash = accountHashOf(identity);
+    const state = await this.deps.stateStore.load();
+    const existing = state.accounts[id];
+    if (existing !== undefined && !replace) {
+      throw new SwapRefusedError(
+        `account ${id} is already in the vault; to redo its login use --replace (the new login replaces the vault copy)`,
+        SwapRefusalCode.AccountExists,
+      );
+    }
+    if (existing !== undefined && existing.accountHash !== hash) {
+      throw new SwapRefusedError(
+        `the login belongs to a different real account; id ${id} already belongs to another account. Nothing was stored`,
+        SwapRefusalCode.IdentityMismatch,
+      );
+    }
+    const duplicate = Object.entries(state.accounts).find(
+      ([otherId, entry]) => entry.accountHash === hash && otherId !== id,
+    );
+    if (duplicate !== undefined) {
+      throw new SwapRefusedError(
+        `this real account is already in the vault as ${duplicate[0]}; an account has a single id (one live holder per account)`,
+        SwapRefusalCode.SameRealAccount,
+      );
+    }
+    return { state, existing, hash };
+  }
+
+  /**
+   * Takes an account out of the vault: its `claude-accounts.<id>` item and its entry in the swap state. It never
+   * touches the default login, a folder or a swap backup. The account that is live in the default login is refused.
+   * Returns false when there was nothing to remove.
+   */
+  async remove(id: AccountId): Promise<boolean> {
+    assertValidAccountId(id);
+    return this.locked(() => this.removeLocked(id));
+  }
+
+  private locked<T>(work: () => Promise<T>): Promise<T> {
+    return this.deps.withLock === undefined ? work() : this.deps.withLock(work);
+  }
+
+  private async removeLocked(id: AccountId): Promise<boolean> {
+    const state = await this.deps.stateStore.load();
+    if (state.activeAccountId === id) {
+      throw new SwapRefusedError(
+        `account ${id} is the one active in the default login; swap to another account first`,
+        SwapRefusalCode.ActiveAccount,
+      );
+    }
+    const held = state.accounts[id];
+    const inKeychain = await this.has(id);
+    if (held === undefined && !inKeychain) return false;
+    if (inKeychain) await this.deps.keychain.delete(vaultService(id), this.deps.keychainAccount);
+    const { [id]: _removed, ...rest } = state.accounts;
+    await this.deps.stateStore.save({ ...state, accounts: rest });
+    return true;
+  }
+
+  /** Changes the friendly name kept in the swap state for an account (a label, never a secret). */
+  async setLabel(id: AccountId, label: string): Promise<void> {
+    await this.locked(async () => {
+      const state = await this.deps.stateStore.load();
+      const held = state.accounts[id];
+      if (held === undefined) return;
+      await this.deps.stateStore.save({
+        ...state,
+        accounts: { ...state.accounts, [id]: { ...held, label } },
+      });
+    });
+  }
+
+  /**
    * Stores in the vault a credential obtained by independent login (`cca vault login`): its own refresh token,
    * not shared with any other holder. The account enters as parked. Reusing an id requires `replace` and the
    * same real account; the same real account under another id is refused (one id per account).
@@ -231,27 +319,7 @@ export class Vault {
         "the login did not produce a credential with the expected Claude Code shape; nothing was stored",
       );
     }
-    const hash = accountHashOf(identity);
-    const state = await this.deps.stateStore.load();
-    const existing = state.accounts[id];
-    if (existing !== undefined && !replace) {
-      throw new SwapRefusedError(
-        `account ${id} is already in the vault; to redo its login use --replace (the new login replaces the vault copy)`,
-      );
-    }
-    if (existing !== undefined && existing.accountHash !== hash) {
-      throw new SwapRefusedError(
-        `the login belongs to a different real account; id ${id} already belongs to another account. Nothing was stored`,
-      );
-    }
-    const duplicate = Object.entries(state.accounts).find(
-      ([otherId, entry]) => entry.accountHash === hash && otherId !== id,
-    );
-    if (duplicate !== undefined) {
-      throw new SwapRefusedError(
-        `this real account is already in the vault as ${duplicate[0]}; an account has a single id (one live holder per account)`,
-      );
-    }
+    const { state, existing, hash } = await this.checkLogin(id, identity, replace);
     await this.put(id, credential, identity);
     const now = this.deps.clock.now().toISOString();
     const isActive = existing?.state === VaultState.Active && state.activeAccountId === id;
