@@ -113,6 +113,8 @@ function decide(scenario: Scenario) {
     thresholdPercent: 90,
     // The scenarios are about order and thresholds, not the ping-pong guard (see auto-destination-gain).
     minDestinationGainPercent: 0,
+    // These scenarios describe the plain exit and harvest rules; `auto-burn-expiring` covers the default (burn on).
+    burnExpiring: false,
     ...scenario.config,
   });
   return decideUnattended({

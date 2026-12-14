@@ -87,6 +87,16 @@ export const DEFAULT_RUN_LOCK_WAIT_SECONDS = 30;
 export const DEFAULT_SWAP_SLOW_NOTIFY_SECONDS = 30;
 
 /**
+ * Spend the account whose week is about to reset: while its weekly window resets within `harvestWeekHours` and has
+ * leftover, it stays in use past the threshold and the ceilings until a window actually blocks it, then the slot moves
+ * to the best other account, and comes back when the 5 h window reopens (see docs/SMART-SWAP.md, section 3). On by
+ * default; turn it off to keep the plainer exit rules.
+ */
+export const DEFAULT_BURN_EXPIRING = true;
+/** Environment variable that overrides `burnExpiring` for a process (`0`/`1`, `false`/`true`, `off`/`on`). */
+export const BURN_EXPIRING_ENV = "CCA_AUTO_BURN_EXPIRING";
+
+/**
  * Advanced override: a custom notification program (argv, no shell; the text goes through stdin). When absent
  * (the default), notifications go through the WhatsApp Agent Assistant when it is installed.
  */
@@ -148,6 +158,7 @@ const autoConfigShape = z.strictObject({
   fiveHourRenewalMinutes: z.number().min(0).default(DEFAULT_FIVE_HOUR_RENEWAL_MINUTES),
   /** Every account spent: move to the one that returns first, so nothing has to be swapped when it resets. false = stay and wait. */
   moveToFirstReturn: z.boolean().default(true),
+  burnExpiring: z.boolean().default(DEFAULT_BURN_EXPIRING),
   inactiveMeasureSeconds: z.number().min(0).default(DEFAULT_INACTIVE_MEASURE_SECONDS),
   unmeasuredSwapRounds: z.number().int().min(1).default(DEFAULT_UNMEASURED_SWAP_ROUNDS),
   /**
@@ -197,6 +208,26 @@ export function isUnattendedAllowed(config: AutoConfig | null): config is AutoCo
   return config.enabled && config.unattended;
 }
 
+const ENV_ON = ["1", "true", "on", "yes"];
+const ENV_OFF = ["0", "false", "off", "no"];
+
+/** What `CCA_AUTO_BURN_EXPIRING` asks for: true, false, or null when it is unset or not a recognised value. */
+export function burnExpiringFromEnv(env: Readonly<Record<string, string | undefined>>): boolean | null {
+  const raw = env[BURN_EXPIRING_ENV]?.trim().toLowerCase();
+  if (raw === undefined) return null;
+  if (ENV_ON.includes(raw)) return true;
+  return ENV_OFF.includes(raw) ? false : null;
+}
+
+/** The configuration a process acts on: the file, with the environment variables that override it applied. */
+export function withEnvOverrides(
+  config: AutoConfig,
+  env: Readonly<Record<string, string | undefined>>,
+): AutoConfig {
+  const burn = burnExpiringFromEnv(env);
+  return burn === null ? config : { ...config, burnExpiring: burn };
+}
+
 /** `auto.json` (0600, atomic write). A missing file means nothing is authorized. */
 export class AutoConfigStore {
   constructor(private readonly file: string) {}
@@ -218,6 +249,12 @@ export class AutoConfigStore {
       throw new UserFacingError(`auto.json has an unexpected format (fields: ${where}). I did not touch it.`);
     }
     return parsed.data;
+  }
+
+  /** The file with the environment overrides applied: what a run decides with. Never write this back. */
+  async loadEffective(env: Readonly<Record<string, string | undefined>>): Promise<AutoConfig | null> {
+    const config = await this.load();
+    return config === null ? null : withEnvOverrides(config, env);
   }
 
   async save(config: AutoConfig): Promise<void> {

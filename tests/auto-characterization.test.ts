@@ -19,7 +19,7 @@ const PINNED_SCENARIOS = [
 ] as const;
 
 /** `burnExpiring` off keeps the rule exactly as it was; the field is ignored by versions that predate it. */
-const LEGACY = {};
+const LEGACY = { burnExpiring: false };
 
 const digest = (text: string): string => createHash("sha1").update(text).digest("hex").slice(0, 8);
 
@@ -32,6 +32,20 @@ describe("the synthetic scenarios, unchanged", () => {
 
       // Then
       expect(JSON.stringify(run, null, 1)).toMatchSnapshot();
+    },
+  );
+});
+
+describe("the synthetic scenarios with the new default", () => {
+  it.each(PINNED_SCENARIOS)(
+    "given %s, when burn is on (the default), then the run equals the one with burn off (no account of it has an expiring week)",
+    (name) => {
+      // When
+      const withBurn = runScenario(name, defaultAutoConfig(), new Date(NOW));
+      const without = runScenario(name, { ...defaultAutoConfig(), ...LEGACY }, new Date(NOW));
+
+      // Then
+      expect(JSON.stringify(withBurn)).toBe(JSON.stringify(without));
     },
   );
 });

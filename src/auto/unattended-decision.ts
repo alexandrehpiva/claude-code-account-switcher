@@ -25,6 +25,7 @@ import {
 import { effectiveSlack, learnWeekPerFiveHourPoint } from "./effective-slack.js";
 import {
   compareDestinations,
+  describeBurn,
   describeDestination,
   describeDuration,
   describeHarvest,
@@ -41,6 +42,7 @@ import {
   projectsOverflow,
   type SmartSwapParams,
   slackExpiresAt,
+  weekExpiring,
   weekHarvestable,
   weekSlackPercent,
 } from "./smart-swap.js";
@@ -76,6 +78,11 @@ export const UnattendedReason = {
   NoLighterAccount: "no-lighter",
   /** Above the threshold, but the window holding the active account resets soon: stay on it until close to the limit. */
   StayNearReset: "stay-near-reset",
+  /**
+   * The week of the active account is about to reset with leftover in it (`burnExpiring`): it is spent to the end and
+   * leaves only when blocked.
+   */
+  BurnExpiring: "burn-expiring",
   /** At the pace of the latest measurements the active account overflows before the next run: leave early. */
   ExitProjected: "exit-projected",
   /** Every account is spent: it moves to the one that returns first, so the way back is immediate. */
@@ -206,6 +213,7 @@ export function isDeliberateKeep(decision: UnattendedDecision): boolean {
   if (decision.action !== UnattendedAction.Keep) return false;
   switch (decision.reason) {
     case UnattendedReason.StayNearReset:
+    case UnattendedReason.BurnExpiring:
     case UnattendedReason.ActiveReserved:
     case UnattendedReason.MinInterval:
       return true;
@@ -344,7 +352,11 @@ function decideCore(input: UnattendedInput): UnattendedDecision {
   }
   const blocked = activeWorst.window === WorstWindow.Blocked;
   const threshold = config.thresholdPercent;
-  const plan = planExit(activeSample, activeWorst, config, now, input.history?.get(activeId) ?? []);
+  // Burning: the account's week is about to reset with leftover, so it is spent to the end. Only on a fresh
+  // measurement: an earlier reading standing in for a failed one keeps the plainer rule.
+  const burning =
+    config.burnExpiring && !blocked && evidence?.staleNote === "" && weekExpiring(activeSample, config, now);
+  const plan = planExit(activeSample, activeWorst, config, now, input.history?.get(activeId) ?? [], burning);
   const emergency = isEmergency(input, activeWorst, plan);
   const assessment = assessCandidates(input, activeView, activeSample, activeWorst, emergency);
   const base = {
@@ -364,7 +376,7 @@ function decideCore(input: UnattendedInput): UnattendedDecision {
   const intervalMessage = `Less than ${config.minMinutesBetweenSwaps} min since the last swap; waiting.`;
 
   const lead = imminentLeadMinutes(config);
-  const verdict = exitVerdict(plan, activeWorst, blocked, input.limitHit === true, lead);
+  const verdict = burning ? null : exitVerdict(plan, activeWorst, blocked, input.limitHit === true, lead);
   if (verdict !== null) {
     const reason = verdict.reason;
     const why = `${explainExit(reason, { activeId, percent, plan, params: config, now, zone })}${evidence?.staleNote ?? ""}`;
@@ -446,6 +458,14 @@ function decideCore(input: UnattendedInput): UnattendedDecision {
   }
 
   if (activeWorst.percent >= threshold) {
+    if (burning) {
+      return {
+        ...base,
+        action: UnattendedAction.Keep,
+        reason: UnattendedReason.BurnExpiring,
+        message: `The active account (${activeId}) is at ${percent}% (threshold ${threshold}%); ${describeBurn(activeSample, now, zone)}.`,
+      };
+    }
     return {
       ...base,
       action: UnattendedAction.Keep,
@@ -460,7 +480,7 @@ function decideCore(input: UnattendedInput): UnattendedDecision {
   const harvest = harvestDecision(input, base, activeSample, activeId, intervalHolds, heldBy !== undefined);
   if (harvest !== null) return harvest;
 
-  if (activeView.account.class !== config.preferClass) {
+  if (activeView.account.class !== config.preferClass && !burning) {
     const ceiling = threshold - config.returnMarginPercent;
     const activeExpiry = slackExpiresAt(activeSample, activeWorst, now);
     const back = assessment.ranking.find(
@@ -709,10 +729,11 @@ function harvestDecision(
 ): UnattendedDecision | null {
   const { config, now } = input;
   if (reserved || weekHarvestable(activeSample, config, now)) return null;
+  // With `burnExpiring` the leftover of an expiring week is spent whatever the runway: it is lost at the reset anyway.
   const target = base.ranking.find(
     (candidate) =>
       candidate.tier === DestinationTier.Harvest &&
-      lastsLongEnough(candidate.runway, config.minRunwayMinutes),
+      (config.burnExpiring || lastsLongEnough(candidate.runway, config.minRunwayMinutes)),
   );
   if (target === undefined) return null;
   const targetSample = input.usage.get(target.accountId);
@@ -720,7 +741,9 @@ function harvestDecision(
     (targetSample === undefined ? null : weekSlackPercent(targetSample, now)) ?? target.slackPercent;
   const zone = input.timeZone ?? DEFAULT_TIME_ZONE;
   const phrase = describeHarvest(target, weekSlack, activeId, now, zone);
-  if (intervalHolds) {
+  // The minimum interval guards against swapping back and forth; a burn never leaves an account before it is
+  // blocked, so there is nothing to bounce, and waiting would only waste the leftover.
+  if (intervalHolds && !config.burnExpiring) {
     return {
       ...base,
       action: UnattendedAction.Keep,
@@ -839,6 +862,26 @@ function isEmergency(input: UnattendedInput, worst: WorstUsage, plan: ExitPlan):
 /** Minimum gain over the active account for a destination above the threshold; an emergency takes any lighter one. */
 function gainFor(config: AutoConfig, emergency: boolean): number {
   return emergency ? 0 : config.minDestinationGainPercent;
+}
+
+/**
+ * With `burnExpiring` the accounts whose week is about to reset go first whatever their runway (their leftover is
+ * lost at the reset); the others keep the usual order by runway. Without such an account it is `orderByRunway`.
+ */
+function orderBurnFirst(
+  eligible: readonly DestinationView[],
+  minRunwayMinutes: number,
+): ReturnType<typeof orderByRunway<DestinationView>> {
+  const expiring = eligible.filter((candidate) => candidate.tier === DestinationTier.Harvest);
+  const rest = orderByRunway(
+    eligible.filter((candidate) => candidate.tier !== DestinationTier.Harvest),
+    minRunwayMinutes,
+  );
+  return {
+    ordered: [...expiring, ...rest.ordered],
+    skipped: rest.skipped,
+    noneLasts: expiring.length === 0 && rest.noneLasts,
+  };
 }
 
 function assessCandidates(
@@ -966,7 +1009,9 @@ function assessCandidates(
   const eligible = ranking.filter(
     (candidate) => pickDestination([candidate], activeWorst, gain) !== undefined,
   );
-  const order = orderByRunway(eligible, config.minRunwayMinutes);
+  const order = config.burnExpiring
+    ? orderBurnFirst(eligible, config.minRunwayMinutes)
+    : orderByRunway(eligible, config.minRunwayMinutes);
   const rest = ranking.filter((candidate) => !eligible.includes(candidate));
   for (const candidate of rest) {
     rejected.push({
