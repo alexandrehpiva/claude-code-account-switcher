@@ -1,16 +1,12 @@
 // Pure adaptive check interval (see docs/SMART-SWAP.md): how long to wait before the next measurement,
 // from how full the active account is, how fast it is filling and how close that is to an exit.
 import type { AutoConfig } from "./auto-config.js";
+import { type CheckPaceParams, CLOSE_BAND_SECONDS, floorSeconds, intervalByDistance } from "./check-pace.js";
 import { UnattendedAction, type UnattendedDecision, WorstWindow } from "./unattended-decision.js";
 
-const SECONDS_PER_MINUTE = 60;
 const MS_PER_SECOND = 1000;
 /** Margin (s) after the first account's return before measuring it: the reset must have passed by then. */
 export const RETURN_SLACK_SECONDS = 5;
-/** Distance to the exit (in percentage points) beyond which proximity alone does not shorten the interval. */
-export const PROXIMITY_BAND_PERCENT = 20;
-/** Measurements wanted between now and the moment the account would reach its exit at the current rate. */
-export const CHECKS_BEFORE_EXIT = 4;
 
 export const CheckReason = {
   /** The active account could not be evaluated: look again soon. */
@@ -26,7 +22,8 @@ export const CheckReason = {
 } as const;
 export type CheckReason = (typeof CheckReason)[keyof typeof CheckReason];
 
-export type CheckIntervalParams = Pick<AutoConfig, "checkMinSeconds" | "checkMaxSeconds">;
+export type CheckIntervalParams = Pick<AutoConfig, "checkMinSeconds" | "checkMaxSeconds"> &
+  Partial<Pick<AutoConfig, "measureLatencySeconds">>;
 
 export interface CheckIntervalInput {
   /** Worst window of the active account (blocked counts as 100); null = not evaluated. */
@@ -49,27 +46,26 @@ function clamp(value: number, params: CheckIntervalParams): number {
   return Math.round(Math.min(params.checkMaxSeconds, Math.max(params.checkMinSeconds, value)));
 }
 
+function paceOf(params: CheckIntervalParams): CheckPaceParams {
+  return { ...params, measureLatencySeconds: params.measureLatencySeconds ?? 0 };
+}
+
 /**
- * Seconds until the next measurement, between `checkMinSeconds` and `checkMaxSeconds`. Blocked, at the exit or
- * at the ceiling: the minimum. Otherwise the smaller of two intervals: one that grows linearly with the distance
- * to the exit (zero distance = minimum, `PROXIMITY_BAND_PERCENT` or more = maximum) and one that leaves
- * `CHECKS_BEFORE_EXIT` measurements before the account would reach the exit at its current rate. Not rising and
- * far away: the maximum.
+ * Seconds from the start of one measurement to the start of the next, between `checkMinSeconds` and
+ * `checkMaxSeconds`. Blocked, at the exit or at the ceiling: the minimum. Otherwise `intervalByDistance` (see
+ * `check-pace.ts`): the maximum far from the exit, 2 min in the middle band, then shrinking to the minimum, and
+ * never longer than leaves `CHECKS_BEFORE_EXIT` readings before the exit at the current rate.
  */
 export function nextCheckInterval(input: CheckIntervalInput, params: CheckIntervalParams): CheckInterval {
   if (input.worstPercent === null) {
-    return { seconds: clamp(2 * params.checkMinSeconds, params), reason: CheckReason.Unknown };
+    // A failing measurement is retried calmly (one a minute, left to the job's tick): hammering it would not fix it.
+    const wanted = Math.max(CLOSE_BAND_SECONDS, floorSeconds(paceOf(params)));
+    return { seconds: clamp(wanted, params), reason: CheckReason.Unknown };
   }
   if (input.waiting) return { seconds: params.checkMaxSeconds, reason: CheckReason.Waiting };
   const distance = input.exitPercent - input.worstPercent;
   if (input.blocked || distance <= 0) return { seconds: params.checkMinSeconds, reason: CheckReason.Urgent };
-  const span = params.checkMaxSeconds - params.checkMinSeconds;
-  const byProximity = params.checkMinSeconds + span * Math.min(1, distance / PROXIMITY_BAND_PERCENT);
-  const byRate =
-    input.ratePerMinute !== null && input.ratePerMinute > 0
-      ? (distance / input.ratePerMinute) * (SECONDS_PER_MINUTE / CHECKS_BEFORE_EXIT)
-      : Number.POSITIVE_INFINITY;
-  const seconds = clamp(Math.min(byProximity, byRate), params);
+  const seconds = intervalByDistance(distance, input.ratePerMinute, paceOf(params));
   return {
     seconds,
     reason: seconds >= params.checkMaxSeconds ? CheckReason.Idle : CheckReason.Pressure,

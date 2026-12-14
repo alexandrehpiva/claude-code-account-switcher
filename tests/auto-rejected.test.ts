@@ -13,7 +13,7 @@ import { emptyState } from "../src/swap/state-store.js";
 import { decideCapacity, risingHistory } from "./auto-capacity-support.js";
 import { at, configOf, DAY, decide, HOUR, MIN, NOW, sample, type Win } from "./auto-decision-support.js";
 import {
-  enable,
+  enableWaiting,
   FakeCommands,
   readEvents,
   runCca,
@@ -144,7 +144,7 @@ describe("decisions explain the accounts they did not choose", () => {
       [
         { id: "unmeasured", win: null },
         { id: "obsolete", win: CALM, obsolete: true },
-        { id: "thin", win: { five: 97, fiveReset: at(3 * HOUR), week: 20, weekReset: FAR_WEEK } },
+        { id: "thin", win: { five: 99.5, fiveReset: at(3 * HOUR), week: 20, weekReset: FAR_WEEK } },
         { id: "reserved", win: CALM },
         { id: "twin", win: CALM, hash: hashFor("a") },
         { id: "private", win: CALM, personal: true },
@@ -203,7 +203,7 @@ describe("the run records the rejected accounts", () => {
       { id: "b", cls: "work" },
     ]);
     const commands = new FakeCommands();
-    await enable(lab, commands);
+    await enableWaiting(lab, commands);
     const epoch = Math.round(lab.clock.now().getTime() / 1000);
     await seedUsage(lab, "a", 100, undefined, epoch + 3600);
     await seedUsage(lab, "b", 100, undefined, epoch + 600);

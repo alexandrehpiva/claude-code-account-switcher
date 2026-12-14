@@ -46,6 +46,38 @@ describe("VS Code snippet", () => {
   });
 });
 
+describe("VS Code snippet on Linux and WSL2", () => {
+  it("given account B in terminal mode on Linux, when it builds, then the key is terminal.integrated.env.linux and the notes say so", () => {
+    const snippet = buildVscodeSnippet(CONFIG_DIR, VscodeVia.Terminal, "linux");
+
+    expect(snippet.settings).toEqual({
+      "claudeCode.useTerminal": true,
+      "terminal.integrated.env.linux": { CLAUDE_CONFIG_DIR: CONFIG_DIR },
+    });
+    expect(vscodeNotes(VscodeVia.Terminal, "linux").join(" ")).toContain("terminal.integrated.env.linux");
+    expect(vscodeNotes(VscodeVia.Terminal).join(" ")).toContain("terminal.integrated.env.osx");
+  });
+
+  it("given existing Linux terminal settings, when it merges, then it keeps the other variables and the macOS key is untouched", () => {
+    const merged = mergeVscodeSettings(
+      { "terminal.integrated.env.linux": { FOO: "bar" }, "terminal.integrated.env.osx": { KEEP: "1" } },
+      buildVscodeSnippet(CONFIG_DIR, VscodeVia.Terminal, "linux"),
+    );
+
+    expect(merged["terminal.integrated.env.linux"]).toEqual({ FOO: "bar", CLAUDE_CONFIG_DIR: CONFIG_DIR });
+    expect(merged["terminal.integrated.env.osx"]).toEqual({ KEEP: "1" });
+  });
+
+  it("given the default slot in terminal mode on Linux, when it merges, then the variable is removed from the Linux key", () => {
+    const merged = mergeVscodeSettings(
+      { "terminal.integrated.env.linux": { CLAUDE_CONFIG_DIR: "/old", KEEP: "1" } },
+      buildVscodeSnippet(null, VscodeVia.Terminal, "linux"),
+    );
+
+    expect(merged["terminal.integrated.env.linux"]).toEqual({ KEEP: "1", CLAUDE_CONFIG_DIR: null });
+  });
+});
+
 describe("settings merge", () => {
   it("given settings with other keys and another variable, when it merges in panel mode, then it preserves the rest and replaces only CLAUDE_CONFIG_DIR", () => {
     const existing = {

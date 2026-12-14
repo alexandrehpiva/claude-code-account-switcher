@@ -224,10 +224,10 @@ class RegistryApp {
 
   async status(json: boolean, live: boolean): Promise<void> {
     const { clock } = this.context;
-    const { registry: file, state, views } = await this.source.load();
+    const { registry: file, state, views, liveHashes } = await this.source.load();
     // An account from an old registry (no folder, slot taken by another) is not measured: `claude` would measure the slot's account.
     const measurable = views.filter(isAnthropicMeasurable).map((view) => view.account);
-    const readings = await this.meter(views).measure(measurable, { live });
+    const readings = await this.meter(views).measure(measurable, { live, fresh: live, identity: liveHashes });
     const report = buildStatusReport({
       accounts: views.map((view) => view.account),
       readings,

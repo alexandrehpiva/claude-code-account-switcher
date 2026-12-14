@@ -5,17 +5,40 @@ import { ROUTER_DEFAULT_PORT } from "./constants.js";
 
 const MAX_PORT = 65_535;
 
-/** `router.json`: the port only. No secret. The Anthropic destination is fixed in the code, not configurable. */
+/** Defaults of the interceptor (see `interceptor.ts`). */
+export const INTERCEPTOR_DEFAULTS = {
+  enabled: true,
+  /** Longest a request waits in the gate for the swap before it is sent anyway (the real 429 reaches the client). */
+  maxWaitSeconds: 90,
+  /** Gap between two requests released after a swap, so the new account is not hit by a burst. */
+  releaseSpacingMs: 150,
+  /** Utilization (percent) of the active account at which a swap is requested before the 429 arrives. */
+  preventivePercent: 99,
+  /** Requests that may wait at once; beyond it they are forwarded straight (fail-open). */
+  maxQueued: 256,
+} as const;
+
+const interceptorSchema = z.strictObject({
+  enabled: z.boolean().default(INTERCEPTOR_DEFAULTS.enabled),
+  maxWaitSeconds: z.number().int().min(1).max(600).default(INTERCEPTOR_DEFAULTS.maxWaitSeconds),
+  releaseSpacingMs: z.number().int().min(0).max(5000).default(INTERCEPTOR_DEFAULTS.releaseSpacingMs),
+  preventivePercent: z.number().min(50).max(100).default(INTERCEPTOR_DEFAULTS.preventivePercent),
+  maxQueued: z.number().int().min(1).max(5000).default(INTERCEPTOR_DEFAULTS.maxQueued),
+});
+export type InterceptorConfig = z.infer<typeof interceptorSchema>;
+
+/** `router.json`: the port and the interceptor knobs. No secret. The Anthropic destination is fixed in the code. */
 export const routerConfigSchema = z.strictObject({
   version: z.literal(1),
   port: z.number().int().min(1).max(MAX_PORT),
+  interceptor: interceptorSchema.default(() => interceptorSchema.parse({})),
 });
 export type RouterConfig = z.infer<typeof routerConfigSchema>;
 
 export class RouterConfigError extends UserFacingError {}
 
 export function defaultRouterConfig(): RouterConfig {
-  return { version: 1, port: ROUTER_DEFAULT_PORT };
+  return { version: 1, port: ROUTER_DEFAULT_PORT, interceptor: interceptorSchema.parse({}) };
 }
 
 export function parsePort(text: string): number {

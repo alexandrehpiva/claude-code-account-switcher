@@ -1,18 +1,14 @@
 import { createHash } from "node:crypto";
-import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { KeychainWithModificationTime } from "./port.js";
-
-const FILE_MODE = 0o600;
-const DIRECTORY_MODE = 0o700;
+import { ensurePrivateDirectory, writePrivateFileAtomic } from "./private-files.js";
 
 /**
- * Lab (sandbox) backend: one 0600 file per item in `CCA_LAB_KEYCHAIN_DIR`. For fake accounts only.
+ * Lab (sandbox) backend: one 0600 file per item in `CCA_LAB_KEYCHAIN_DIR`. For fake accounts only. Also the vault of the Linux backend.
  * The file name is a hash of (service, account); the content is the fake secret in plain text.
  */
 export class FileKeychain implements KeychainWithModificationTime {
-  private counter = 0;
-
   constructor(private readonly directory: string) {}
 
   async read(service: string, account: string): Promise<string | undefined> {
@@ -27,13 +23,8 @@ export class FileKeychain implements KeychainWithModificationTime {
   }
 
   async write(service: string, account: string, secret: string): Promise<void> {
-    await mkdir(this.directory, { recursive: true, mode: DIRECTORY_MODE });
-    const target = this.fileFor(service, account);
-    this.counter += 1;
-    const temporary = `${target}.${process.pid}.${this.counter}.tmp`;
-    await writeFile(temporary, secret, { mode: FILE_MODE });
-    await chmod(temporary, FILE_MODE);
-    await rename(temporary, target);
+    await ensurePrivateDirectory(this.directory);
+    await writePrivateFileAtomic(this.fileFor(service, account), secret);
   }
 
   async delete(service: string, account: string): Promise<void> {

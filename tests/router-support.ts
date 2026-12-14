@@ -192,7 +192,7 @@ export function sample(
     source: "usage-command",
     fiveHourPercent: fivePercent,
     fiveHourResetsAt: resetsAt,
-    weeklyPercent: null,
+    weeklyPercent: fivePercent === null ? null : 0,
     weeklyResetsAt: null,
     blocked,
   };

@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { z } from "zod";
 import type { CcaPaths } from "../core/paths.js";
+import type { PlatformName } from "../core/platform.js";
 import type { AccountId, ClockPort, Reservation, UsageSample } from "../core/types.js";
 import { AccountSource } from "../integration/account-source.js";
 import type { AccountView } from "../integration/slot-model.js";
@@ -10,11 +11,12 @@ import { UsageCache } from "../meter/usage-cache.js";
 import { PolicyStore } from "../policy/policy-store.js";
 import { readJsonIfExists } from "../registry/atomic-file.js";
 import { UserFacingError } from "../registry/user-error.js";
-import { type AutoConfig, AutoConfigStore, defaultAutoConfig } from "./auto-config.js";
+import { type AutoConfig, AutoConfigStore, defaultAutoConfig, withEnvOverrides } from "./auto-config.js";
 import { AutoStateStore } from "./auto-state.js";
 import { describeRunwayMinutes, LoadSource, type RunwayEstimate } from "./capacity.js";
 import type { CommandRunner } from "./command-runner.js";
 import { labelOf } from "./messages.js";
+import { applyObservedRejections } from "./observed-rejection.js";
 import { discoverOpenFolders } from "./open-folders.js";
 import { runScenario, type ScenarioName, type ScenarioRun } from "./scenarios.js";
 import type { SwapOutcomeFn, TimelineStep } from "./timeline.js";
@@ -41,6 +43,10 @@ export interface SimulationContext {
   /** `ps`/`lsof`, read-only. */
   readonly commands: CommandRunner;
   readonly timeZone: string;
+  /** Environment overrides of auto.json (CCA_AUTO_BURN_EXPIRING); absent = none. */
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  /** Default: macOS. */
+  readonly platform?: PlatformName;
 }
 
 /** Age of an account's latest measurement (the one the decision used). */
@@ -100,14 +106,18 @@ export async function simulateUnattended(context: SimulationContext): Promise<Si
   const { paths, clock, commands, timeZone } = context;
   const now = clock.now();
   const stored = await new AutoConfigStore(paths.autoConfigFile).load();
-  const config: AutoConfig = stored ?? defaultAutoConfig();
+  const config: AutoConfig = withEnvOverrides(stored ?? defaultAutoConfig(), context.env ?? {});
   const snapshot = await new AccountSource(paths).load();
-  const usage = new Map<AccountId, UsageSample>(
-    await new UsageCache(join(paths.home, USAGE_CACHE_FILE), clock, ANY_AGE_MS).fresh(),
-  );
-  const open = await discoverOpenFolders(commands);
-  const { policy } = await new PolicyStore(paths.policyFile).load();
   const state = await new AutoStateStore(paths.autoStateFile).load();
+  const usage = applyObservedRejections(
+    new Map<AccountId, UsageSample>(
+      await new UsageCache(join(paths.home, USAGE_CACHE_FILE), clock, ANY_AGE_MS).fresh(),
+    ),
+    state.observedRejections,
+    now,
+  );
+  const open = await discoverOpenFolders(commands, context.platform);
+  const { policy } = await new PolicyStore(paths.policyFile).load();
   const decision = decideUnattended({
     config,
     views: snapshot.views,
@@ -246,12 +256,12 @@ export interface ScenarioSimulation {
 
 /** Runs a synthetic scenario with the parameters of `auto.json` (or the defaults). Touches nothing but a read of auto.json. */
 export async function simulateScenario(
-  context: Pick<SimulationContext, "paths" | "clock">,
+  context: Pick<SimulationContext, "paths" | "clock" | "env">,
   name: ScenarioName,
   outcome?: SwapOutcomeFn,
 ): Promise<ScenarioSimulation> {
   const stored = await new AutoConfigStore(context.paths.autoConfigFile).load();
-  const config = stored ?? defaultAutoConfig();
+  const config = withEnvOverrides(stored ?? defaultAutoConfig(), context.env ?? {});
   return {
     version: 1,
     simulated: true,

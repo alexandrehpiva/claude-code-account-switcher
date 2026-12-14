@@ -4,6 +4,8 @@ import type { AccountClass, AccountId, UsageSample } from "../core/types.js";
 import { formatInstant } from "../meter/time.js";
 import { effectivePercent } from "../meter/usage-math.js";
 import type { AutoConfig } from "./auto-config.js";
+import { type CheckPaceParams, lookaheadMinutes } from "./check-pace.js";
+import { effectiveSlack } from "./effective-slack.js";
 import { projectUsage } from "./projection.js";
 import {
   DestinationTier,
@@ -33,6 +35,8 @@ export type SmartSwapParams = Pick<
   | "nearResetWeekHours"
   | "nearResetCeilingPercent"
   | "minCandidateSlackPercent"
+  | "minDestinationGainPercent"
+  | "emergencySlackPercent"
   | "projectionHorizonMinutes"
   | "projectionLookbackMinutes"
   | "harvestWeekHours"
@@ -43,6 +47,11 @@ export type SmartSwapParams = Pick<
   | "projectionMinSpanMinutes"
   | "projectionSafetyFactor"
   | "minRunwayMinutes"
+  | "weekPerFiveHourPoint"
+  | "fiveHourRenewalMinutes"
+  | "checkMinSeconds"
+  | "checkMaxSeconds"
+  | "measureLatencySeconds"
 >;
 
 /** A measured window (5 h or week) as the decision sees it. */
@@ -109,6 +118,7 @@ export function planExit(
   params: SmartSwapParams,
   now: Date,
   history: readonly UsageSample[],
+  burning = false,
 ): ExitPlan {
   if (worst.window === WorstWindow.Blocked) {
     return {
@@ -131,19 +141,50 @@ export function planExit(
       : params.nearResetWeekHours * MS_PER_HOUR;
   const nearReset = resetAt !== null && resetAt.getTime() - now.getTime() <= limitMs;
   const projection = projectUsage(sample, history, params, now);
+  // An account that is being spent to the end leaves only when it is blocked: nothing short of 100% is an exit.
+  const exitAtPercent = burning
+    ? FULL_PERCENT
+    : nearReset
+      ? Math.max(params.nearResetCeilingPercent, params.thresholdPercent)
+      : params.thresholdPercent;
+  const lookahead = lookaheadMinutes(
+    exitAtPercent - worst.percent,
+    projection?.ratePerMinute ?? null,
+    params as CheckPaceParams,
+  );
+  const reaches = reachesExitBeforeNextCheck(projection, exitAtPercent, lookahead);
   return {
     limitingWindow: limiting?.window ?? worst.window,
     resetAt,
     nearReset,
-    exitAtPercent: nearReset
-      ? Math.max(params.nearResetCeilingPercent, params.thresholdPercent)
-      : params.thresholdPercent,
+    exitAtPercent,
+    lookaheadMinutes: lookahead,
+    reachesExitBeforeNextCheck: reaches,
     projectedPercent: projection?.percent ?? null,
     projectionExceeds: projection?.exceeds ?? false,
     ratePerMinute: projection?.ratePerMinute ?? null,
     minutesToLimit: projection?.minutesToLimit ?? null,
     ceilingPercent: params.ceilingPercent,
   };
+}
+
+/**
+ * Does a window that is still below the exit reach it, at its pessimistic rate, before the next reading is in hand
+ * (`lookahead` minutes)? Then waiting for that reading would be waiting too long: leave now. A window that resets
+ * before then does not count.
+ */
+function reachesExitBeforeNextCheck(
+  projection: ReturnType<typeof projectUsage>,
+  exitAtPercent: number,
+  lookahead: number,
+): boolean {
+  if (projection === null) return false;
+  return projection.windows.some((window) => {
+    const rate = window.rates.pessimistic ?? 0;
+    if (rate <= 0 || window.percent >= exitAtPercent) return false;
+    if (window.endsAtReset && window.minutes <= lookahead) return false;
+    return window.percent + rate * lookahead >= exitAtPercent;
+  });
 }
 
 /**
@@ -174,6 +215,32 @@ export function weekHarvestable(sample: UsageSample, params: SmartSwapParams, no
   return withinHorizon && FULL_PERCENT - week.percent >= params.harvestMinSlackPercent;
 }
 
+/**
+ * Does the week reset within `harvestWeekHours` with something left in it (below 100%)? Its leftover is about to be
+ * lost, so with `burnExpiring` the account is spent to the end instead of left at the threshold.
+ */
+export function weekExpiring(
+  sample: UsageSample,
+  params: Pick<SmartSwapParams, "harvestWeekHours">,
+  now: Date,
+): boolean {
+  const week = readingOf(sample, WorstWindow.Week, now);
+  if (week === undefined || week.percent === null || week.resetsAt === null) return false;
+  return (
+    week.percent < FULL_PERCENT &&
+    week.resetsAt.getTime() - now.getTime() <= params.harvestWeekHours * MS_PER_HOUR
+  );
+}
+
+/** Sentence for an account that stays in use because its week is about to reset. */
+export function describeBurn(sample: UsageSample, now: Date, zone: string): string {
+  const week = readingOf(sample, WorstWindow.Week, now);
+  const left =
+    week?.percent == null ? "" : `${Math.round(FULL_PERCENT - week.percent)}% of the week is left, `;
+  const reset = week?.resetsAt == null ? "" : ` at ${formatInstant(week.resetsAt, zone)}`;
+  return `${left}the week resets${reset}: spending it to the end (it leaves only when blocked and comes back when its 5 h window reopens)`;
+}
+
 /** Weekly leftover (100 minus the effective usage); null = week not measured. */
 export function weekSlackPercent(sample: UsageSample, now: Date): number | null {
   const percent = readingOf(sample, WorstWindow.Week, now)?.percent ?? null;
@@ -187,7 +254,8 @@ export function destinationTier(
   params: SmartSwapParams,
   now: Date,
 ): DestinationTier {
-  const slack = FULL_PERCENT - worst.percent;
+  // The harvest minimum is real headroom (effective slack), not just the worst window's leftover.
+  const slack = effectiveSlack(sample, now, params)?.slackPercent ?? FULL_PERCENT - worst.percent;
   if (weekHarvestable(sample, params, now) && slack >= params.harvestMinSlackPercent)
     return DestinationTier.Harvest;
   return worst.percent < params.thresholdPercent
@@ -206,17 +274,19 @@ export function destinationOf(
 ): DestinationView {
   const tier = destinationTier(sample, worst, params, now);
   const weekReset = readingOf(sample, WorstWindow.Week, now)?.resetsAt ?? null;
+  const effective = effectiveSlack(sample, now, params);
   return {
     accountId,
     class: accountClass,
     worst,
-    slackPercent: FULL_PERCENT - worst.percent,
+    slackPercent: effective?.slackPercent ?? FULL_PERCENT - worst.percent,
+    ...(effective === null ? {} : { effectivePoints: effective.points }),
     slackExpiresAt: tier === DestinationTier.Harvest ? weekReset : slackExpiresAt(sample, worst, now),
     tier,
   };
 }
 
-/** Order: tier, headroom that expires first (unknown last), more headroom, preferred class, id. */
+/** Order: tier, headroom that expires first (unknown last), more effective headroom (5 h points, see effective-slack.ts), preferred class, id. */
 export function compareDestinations(
   preferClass: AccountClass,
 ): (a: DestinationView, b: DestinationView) => number {
@@ -225,7 +295,9 @@ export function compareDestinations(
     const aExpiry = a.slackExpiresAt?.getTime() ?? Number.POSITIVE_INFINITY;
     const bExpiry = b.slackExpiresAt?.getTime() ?? Number.POSITIVE_INFINITY;
     if (aExpiry !== bExpiry) return aExpiry < bExpiry ? -1 : 1;
-    if (a.slackPercent !== b.slackPercent) return b.slackPercent - a.slackPercent;
+    const aPoints = a.effectivePoints ?? a.slackPercent;
+    const bPoints = b.effectivePoints ?? b.slackPercent;
+    if (aPoints !== bPoints) return bPoints - aPoints;
     const aPreferred = a.class === preferClass;
     const bPreferred = b.class === preferClass;
     if (aPreferred !== bPreferred) return aPreferred ? -1 : 1;
@@ -235,15 +307,19 @@ export function compareDestinations(
 
 /**
  * Who receives the slot: the first in order that is in harvest or below the threshold, or above the threshold but
- * lighter than the active account (blocked counts as 100). The ranking is already ordered.
+ * lighter than the active account by at least `minGainPercent` points (blocked counts as 100; an emergency passes 0).
+ * The ranking is already ordered.
  */
 export function pickDestination(
   ranking: readonly DestinationView[],
   activeWorst: WorstUsage,
+  minGainPercent = 0,
 ): DestinationView | undefined {
   return ranking.find(
     (candidate) =>
-      candidate.tier !== DestinationTier.AboveThreshold || candidate.worst.percent < activeWorst.percent,
+      candidate.tier !== DestinationTier.AboveThreshold ||
+      (candidate.worst.percent < activeWorst.percent &&
+        activeWorst.percent - candidate.worst.percent >= minGainPercent),
   );
 }
 
@@ -300,6 +376,10 @@ export function describeLeave(plan: ExitPlan, now: Date, zone: string): string {
 
 /** "at the pace of the latest measurements it reaches 101% in 10 min (about 4 min to 100%): leaving before it overflows". */
 export function describeProjection(plan: ExitPlan, params: SmartSwapParams, now: Date): string {
+  if (plan.reachesExitBeforeNextCheck === true) {
+    const seconds = Math.round((plan.lookaheadMinutes ?? 0) * 60);
+    return `at the pace of the latest measurements it reaches the ${Math.round(plan.exitAtPercent)}% exit within ${seconds} s, before the next reading: leaving now`;
+  }
   const projected = Math.round(plan.projectedPercent ?? 0);
   const untilReset = plan.resetAt === null ? null : plan.resetAt.getTime() - now.getTime();
   const horizonMs = params.projectionHorizonMinutes * MS_PER_MINUTE;

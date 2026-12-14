@@ -1,7 +1,7 @@
 import type { AccountClass, AccountId, Reservation, UsageSample } from "../core/types.js";
 import type { AccountView } from "../integration/slot-model.js";
 import { DEFAULT_TIME_ZONE, formatInstant } from "../meter/time.js";
-import { blockState, effectivePercent, hasUsageData } from "../meter/usage-math.js";
+import { blockState, bothWindowsMeasured, effectivePercent, hasUsageData } from "../meter/usage-math.js";
 import { checkFolderPolicy, isPermitted } from "../policy/policy-engine.js";
 import type { Policy } from "../policy/schema.js";
 import { VaultState } from "../swap/constants.js";
@@ -22,8 +22,10 @@ import {
   orderByRunway,
   type RunwayEstimate,
 } from "./capacity.js";
+import { effectiveSlack, learnWeekPerFiveHourPoint } from "./effective-slack.js";
 import {
   compareDestinations,
+  describeBurn,
   describeDestination,
   describeDuration,
   describeHarvest,
@@ -40,11 +42,14 @@ import {
   projectsOverflow,
   type SmartSwapParams,
   slackExpiresAt,
+  weekExpiring,
   weekHarvestable,
   weekSlackPercent,
 } from "./smart-swap.js";
 
 const FULL_PERCENT = 100;
+/** An earlier measurement stands in for a candidate that failed to measure only while it is this recent (ms): usage keeps rising. */
+const MAX_CANDIDATE_STALE_MS = 30 * 60_000;
 const MS_PER_MINUTE = 60_000;
 /** Default lead (minutes to 100%) inside which an account about to run out skips the minimum interval. */
 const DEFAULT_IMMINENT_MINUTES = 10;
@@ -55,6 +60,8 @@ export type UnattendedAction = (typeof UnattendedAction)[keyof typeof Unattended
 export const UnattendedReason = {
   NoActiveAccount: "no-active-account",
   ActiveNotMeasured: "active-not-measured",
+  /** The active account could not be measured for several runs in a row; another one has real headroom in both windows. */
+  ExitUnmeasured: "exit-unmeasured",
   ActiveWithinLimit: "active-within-limit",
   ActiveReserved: "active-reserved",
   MinInterval: "min-interval",
@@ -71,8 +78,15 @@ export const UnattendedReason = {
   NoLighterAccount: "no-lighter",
   /** Above the threshold, but the window holding the active account resets soon: stay on it until close to the limit. */
   StayNearReset: "stay-near-reset",
+  /**
+   * The week of the active account is about to reset with leftover in it (`burnExpiring`): it is spent to the end and
+   * leaves only when blocked.
+   */
+  BurnExpiring: "burn-expiring",
   /** At the pace of the latest measurements the active account overflows before the next run: leave early. */
   ExitProjected: "exit-projected",
+  /** Every account is spent: it moves to the one that returns first, so the way back is immediate. */
+  ExitAllSpent: "all-spent",
   /** Another account has leftover in a week that resets soon: go spend its leftover first. */
   HarvestExpiring: "harvest-expiring",
   /** The harvest is over (the harvested account's week reset): go back to the account it came from. */
@@ -129,6 +143,10 @@ export interface ExitPlan {
   readonly minutesToLimit: number | null;
   /** Absolute ceiling (in %): any window at or above it leaves at once, outside a near reset. */
   readonly ceilingPercent: number;
+  /** Minutes until the next reading of the active account is in hand (the wait the pace asks for plus one measurement). Absent = not computed. */
+  readonly lookaheadMinutes?: number;
+  /** At the pessimistic rate a window still below the exit reaches it within `lookaheadMinutes`: leave now. Absent = false. */
+  readonly reachesExitBeforeNextCheck?: boolean;
 }
 
 export const DestinationTier = {
@@ -144,8 +162,10 @@ export interface DestinationView {
   readonly accountId: AccountId;
   readonly class: AccountClass;
   readonly worst: WorstUsage;
-  /** 100 minus the worst window. */
+  /** Effective headroom in the percentage of the window that binds it (100 minus the worst window when not computed). */
   readonly slackPercent: number;
+  /** Effective headroom in 5 h points (see effective-slack.ts): the ranking unit; absent = use `slackPercent`. */
+  readonly effectivePoints?: number;
   /** When the headroom expires (reset of the window limiting it); null = unknown. */
   readonly slackExpiresAt: Date | null;
   readonly tier: DestinationTier;
@@ -177,11 +197,39 @@ export interface UnattendedInput {
   readonly limitHit?: boolean;
   /** Burn profiles kept across runs (`UsageHistoryStore.loadProfiles`); absent = learned from `history` alone. */
   readonly burnProfiles?: ReadonlyMap<AccountId, BurnProfile>;
+  /** Consecutive runs in which the active account could not be measured (`auto-state.json`); absent = 0. */
+  readonly unmeasuredRounds?: number;
+}
+
+/**
+ * Is this decision a `keep` that the rule chose on purpose, as opposed to a tool that failed to move the account?
+ * Deliberate: the window holding the account resets soon (so it stays up to the near-reset ceiling, which is also
+ * where a harvest ends up), the account is reserved by someone else, the minimum interval since the last swap holds,
+ * or the other accounts are lighter by less than the minimum gain (the owner is told once by its own notice).
+ * Not deliberate, so the stuck alarm stays on: nothing could be measured, no destination exists, or the active
+ * account is stuck above a limit it was meant to leave.
+ */
+export function isDeliberateKeep(decision: UnattendedDecision): boolean {
+  if (decision.action !== UnattendedAction.Keep) return false;
+  switch (decision.reason) {
+    case UnattendedReason.StayNearReset:
+    case UnattendedReason.BurnExpiring:
+    case UnattendedReason.ActiveReserved:
+    case UnattendedReason.MinInterval:
+      return true;
+    case UnattendedReason.NoLighterAccount:
+      // `situationKey` is only set when lighter accounts exist and the minimum gain ruled them out.
+      return decision.situationKey !== null;
+    default:
+      return false;
+  }
 }
 
 /** Why an account was not chosen: a code (`blocked-until <ISO>` carries its instant) that stays stable across versions. */
 export const RejectionCode = {
   NotInVault: "not-in-vault",
+  /** The account's folder is logged in as another real account than the registered one (changed or duplicate). */
+  IdentityMismatch: "identity-mismatch",
   SameRealAccount: "same-real-account",
   FoldersUnknown: "folders-unknown",
   FolderPolicy: "folder-policy",
@@ -293,6 +341,8 @@ function decideCore(input: UnattendedInput): UnattendedDecision {
   const activeSample = evidence?.sample;
   const activeWorst = evidence?.worst ?? null;
   if (activeWorst === null || activeSample === undefined) {
+    const blind = unmeasuredExit(input, activeView, blank);
+    if (blind !== null) return blind;
     return {
       ...blank,
       action: UnattendedAction.Keep,
@@ -302,8 +352,13 @@ function decideCore(input: UnattendedInput): UnattendedDecision {
   }
   const blocked = activeWorst.window === WorstWindow.Blocked;
   const threshold = config.thresholdPercent;
-  const plan = planExit(activeSample, activeWorst, config, now, input.history?.get(activeId) ?? []);
-  const assessment = assessCandidates(input, activeView, activeSample, activeWorst);
+  // Burning: the account's week is about to reset with leftover, so it is spent to the end. Only on a fresh
+  // measurement: an earlier reading standing in for a failed one keeps the plainer rule.
+  const burning =
+    config.burnExpiring && !blocked && evidence?.staleNote === "" && weekExpiring(activeSample, config, now);
+  const plan = planExit(activeSample, activeWorst, config, now, input.history?.get(activeId) ?? [], burning);
+  const emergency = isEmergency(input, activeWorst, plan);
+  const assessment = assessCandidates(input, activeView, activeSample, activeWorst, emergency);
   const base = {
     ...blank,
     fromWorst: activeWorst,
@@ -321,11 +376,13 @@ function decideCore(input: UnattendedInput): UnattendedDecision {
   const intervalMessage = `Less than ${config.minMinutesBetweenSwaps} min since the last swap; waiting.`;
 
   const lead = imminentLeadMinutes(config);
-  const verdict = exitVerdict(plan, activeWorst, blocked, input.limitHit === true, lead);
+  const verdict = burning ? null : exitVerdict(plan, activeWorst, blocked, input.limitHit === true, lead);
   if (verdict !== null) {
     const reason = verdict.reason;
     const why = `${explainExit(reason, { activeId, percent, plan, params: config, now, zone })}${evidence?.staleNote ?? ""}`;
-    if (heldBy !== undefined && !blocked) {
+    // A reservation holds the account back from a preventive exit, not from the absolute ceiling: its holder would
+    // be stranded at the limit anyway while another account has room.
+    if (heldBy !== undefined && !blocked && activeWorst.percent < plan.ceilingPercent) {
       return {
         ...base,
         action: UnattendedAction.Keep,
@@ -341,11 +398,32 @@ function decideCore(input: UnattendedInput): UnattendedDecision {
         message: `${why}. ${intervalMessage}`,
       };
     }
-    const best = pickDestination(assessment.ranking, activeWorst);
+    const best = pickDestination(assessment.ranking, activeWorst, gainFor(config, emergency));
     if (best === undefined) {
+      const spent = allSpentDecision(
+        input,
+        activeView,
+        activeWorst,
+        assessment,
+        base,
+        blocked,
+        intervalHolds,
+        zone,
+      );
+      if (spent !== null) return spent;
       if (!blocked) {
+        // Candidates that are lighter but by less than the minimum gain: said once per situation (see `noGainKey`).
+        const noGain = assessment.ranking
+          .filter((candidate) => candidate.worst.percent < activeWorst.percent)
+          .map((candidate) => candidate.accountId);
         return {
           ...base,
+          ...(noGain.length === 0
+            ? {}
+            : {
+                situationKey: `no-gain:${activeId}|${[...noGain].sort().join(",")}`,
+                waitingAccountIds: noGain,
+              }),
           action: UnattendedAction.Keep,
           reason: UnattendedReason.NoLighterAccount,
           message: `${why}, but no other responsive account is lighter; staying on it until the limit.${notChosenText(assessment.rejected, zone)}`,
@@ -380,6 +458,14 @@ function decideCore(input: UnattendedInput): UnattendedDecision {
   }
 
   if (activeWorst.percent >= threshold) {
+    if (burning) {
+      return {
+        ...base,
+        action: UnattendedAction.Keep,
+        reason: UnattendedReason.BurnExpiring,
+        message: `The active account (${activeId}) is at ${percent}% (threshold ${threshold}%); ${describeBurn(activeSample, now, zone)}.`,
+      };
+    }
     return {
       ...base,
       action: UnattendedAction.Keep,
@@ -394,7 +480,7 @@ function decideCore(input: UnattendedInput): UnattendedDecision {
   const harvest = harvestDecision(input, base, activeSample, activeId, intervalHolds, heldBy !== undefined);
   if (harvest !== null) return harvest;
 
-  if (activeView.account.class !== config.preferClass) {
+  if (activeView.account.class !== config.preferClass && !burning) {
     const ceiling = threshold - config.returnMarginPercent;
     const activeExpiry = slackExpiresAt(activeSample, activeWorst, now);
     const back = assessment.ranking.find(
@@ -466,11 +552,13 @@ export function exitVerdict(
     atCeiling ||
     worst.percent >= plan.exitAtPercent ||
     (plan.projectionExceeds && overflowing) ||
+    plan.reachesExitBeforeNextCheck === true ||
     exhaustionImminent(plan, imminentMinutes) ||
     limitHit;
   if (blocked) return { reason: UnattendedReason.ExitBlocked, urgent };
   if (worst.percent >= plan.exitAtPercent) return { reason: UnattendedReason.ExitThreshold, urgent };
   if (atCeiling && !plan.nearReset) return { reason: UnattendedReason.ExitCeiling, urgent };
+  if (plan.reachesExitBeforeNextCheck === true) return { reason: UnattendedReason.ExitProjected, urgent };
   if (projectsOverflow(plan)) return { reason: UnattendedReason.ExitProjected, urgent };
   return null;
 }
@@ -505,6 +593,66 @@ function activeEvidence(input: UnattendedInput, activeId: AccountId): ActiveEvid
     sample: earlier,
     worst: earlierWorst,
     staleNote: ` (it could not be measured now; the last measurement, ${age} ago, had it at the ceiling)`,
+  };
+}
+
+/**
+ * The measurement of the active account has failed for `unmeasuredSwapRounds` runs in a row: staying put would strand
+ * the owner at a limit nobody can see. Leaves only for an account that was measured in both windows and is below
+ * the threshold (never for one with a week unknown or a blocked one), so the protection against swapping blindly
+ * still holds for every other case.
+ */
+function unmeasuredExit(
+  input: UnattendedInput,
+  activeView: AccountView,
+  blank: Omit<UnattendedDecision, "action" | "reason" | "message">,
+): UnattendedDecision | null {
+  const { config, now } = input;
+  if ((input.unmeasuredRounds ?? 0) < config.unmeasuredSwapRounds) return null;
+  const threshold = config.thresholdPercent;
+  // Stand-in for the unknown active account: at the threshold, so a candidate has to be clearly better.
+  const stand: UsageSample = {
+    accountId: activeView.account.id,
+    measuredAt: now.toISOString(),
+    source: "fixture",
+    fiveHourPercent: threshold,
+    fiveHourResetsAt: null,
+    weeklyPercent: 0,
+    weeklyResetsAt: null,
+    blocked: false,
+  };
+  const worst: WorstUsage = { percent: threshold, window: WorstWindow.FiveHour };
+  const assessment = assessCandidates(input, activeView, stand, worst, false);
+  const best = assessment.ranking.find((candidate) => candidate.worst.percent < threshold);
+  if (best === undefined) {
+    // Nobody to move to: stay, but keep what the alarm needs to say who was ruled out, why, and when one returns.
+    const returns = assessment.limited.flatMap((entry) => {
+      const at = returnTime(entry.sample, now, threshold);
+      return at === null ? [] : [{ at, accountId: entry.accountId }];
+    });
+    const first = returns.sort((a, b) => a.at.getTime() - b.at.getTime())[0];
+    return {
+      ...blank,
+      ranking: assessment.ranking,
+      excluded: assessment.excluded,
+      rejected: assessment.rejected,
+      comebackAt: first?.at ?? null,
+      comebackAccountId: first?.accountId ?? null,
+      waitingAccountIds: assessment.limited.map((entry) => entry.accountId),
+      action: UnattendedAction.Keep,
+      reason: UnattendedReason.ActiveNotMeasured,
+      message: `The active account's (${activeView.account.id}) usage could not be measured in ${input.unmeasuredRounds} runs in a row, and no other account is measured with real headroom to move to; staying on it.${notChosenText(assessment.rejected, input.timeZone ?? DEFAULT_TIME_ZONE)}`,
+    };
+  }
+  return {
+    ...blank,
+    ranking: assessment.ranking,
+    excluded: assessment.excluded,
+    action: UnattendedAction.Swap,
+    reason: UnattendedReason.ExitUnmeasured,
+    to: best.accountId,
+    toWorst: best.worst,
+    message: `The active account's (${activeView.account.id}) usage could not be measured in ${input.unmeasuredRounds} runs in a row; ${best.accountId} is measured at ${Math.round(best.worst.percent)}% in its tightest window, so moving there instead of waiting for a limit nobody can see.`,
   };
 }
 
@@ -581,10 +729,11 @@ function harvestDecision(
 ): UnattendedDecision | null {
   const { config, now } = input;
   if (reserved || weekHarvestable(activeSample, config, now)) return null;
+  // With `burnExpiring` the leftover of an expiring week is spent whatever the runway: it is lost at the reset anyway.
   const target = base.ranking.find(
     (candidate) =>
       candidate.tier === DestinationTier.Harvest &&
-      lastsLongEnough(candidate.runway, config.minRunwayMinutes),
+      (config.burnExpiring || lastsLongEnough(candidate.runway, config.minRunwayMinutes)),
   );
   if (target === undefined) return null;
   const targetSample = input.usage.get(target.accountId);
@@ -592,7 +741,9 @@ function harvestDecision(
     (targetSample === undefined ? null : weekSlackPercent(targetSample, now)) ?? target.slackPercent;
   const zone = input.timeZone ?? DEFAULT_TIME_ZONE;
   const phrase = describeHarvest(target, weekSlack, activeId, now, zone);
-  if (intervalHolds) {
+  // The minimum interval guards against swapping back and forth; a burn never leaves an account before it is
+  // blocked, so there is nothing to bounce, and waiting would only waste the leftover.
+  if (intervalHolds && !config.burnExpiring) {
     return {
       ...base,
       action: UnattendedAction.Keep,
@@ -637,7 +788,7 @@ function capacityOf(input: UnattendedInput, view: AccountView): AccountCapacity 
 }
 
 /** Sentence for a rejection code, for the human message. */
-function rejectionPhrase(reason: string, zone: string): string {
+export function rejectionPhrase(reason: string, zone: string): string {
   if (reason.startsWith(`${RejectionCode.Blocked}-until `)) {
     return `blocked until ${formatInstant(new Date(reason.slice(RejectionCode.Blocked.length + "-until ".length)), zone)}`;
   }
@@ -655,6 +806,7 @@ function rejectionPhrase(reason: string, zone: string): string {
     [RejectionCode.WeekAboveThreshold]: "week above the threshold",
     [RejectionCode.ProjectedShortRunway]: "would not last under the current load",
     [RejectionCode.LowerRanked]: "ranked lower",
+    [RejectionCode.IdentityMismatch]: "its folder is logged in as another account",
   };
   return phrases[reason] ?? reason;
 }
@@ -695,11 +847,49 @@ function capacityText(
   return parts.length === 0 ? "" : ` ${parts.join(" ")}`;
 }
 
+/** Active account at the end of its rope: blocked, a limit just reported, at 99%, or about to overflow. */
+const EMERGENCY_PERCENT = 99;
+function isEmergency(input: UnattendedInput, worst: WorstUsage, plan: ExitPlan): boolean {
+  return (
+    worst.window === WorstWindow.Blocked ||
+    input.limitHit === true ||
+    worst.percent >= EMERGENCY_PERCENT ||
+    plan.reachesExitBeforeNextCheck === true ||
+    exhaustionImminent(plan, imminentLeadMinutes(input.config))
+  );
+}
+
+/** Minimum gain over the active account for a destination above the threshold; an emergency takes any lighter one. */
+function gainFor(config: AutoConfig, emergency: boolean): number {
+  return emergency ? 0 : config.minDestinationGainPercent;
+}
+
+/**
+ * With `burnExpiring` the accounts whose week is about to reset go first whatever their runway (their leftover is
+ * lost at the reset); the others keep the usual order by runway. Without such an account it is `orderByRunway`.
+ */
+function orderBurnFirst(
+  eligible: readonly DestinationView[],
+  minRunwayMinutes: number,
+): ReturnType<typeof orderByRunway<DestinationView>> {
+  const expiring = eligible.filter((candidate) => candidate.tier === DestinationTier.Harvest);
+  const rest = orderByRunway(
+    eligible.filter((candidate) => candidate.tier !== DestinationTier.Harvest),
+    minRunwayMinutes,
+  );
+  return {
+    ordered: [...expiring, ...rest.ordered],
+    skipped: rest.skipped,
+    noneLasts: expiring.length === 0 && rest.noneLasts,
+  };
+}
+
 function assessCandidates(
   input: UnattendedInput,
   activeView: AccountView,
   activeSample: UsageSample,
   activeWorst: WorstUsage,
+  emergency: boolean,
 ): Assessment {
   const { config, now } = input;
   const threshold = config.thresholdPercent;
@@ -724,6 +914,10 @@ function assessCandidates(
   for (const view of input.views) {
     const account = view.account;
     if (account.id === activeView.account.id) continue;
+    if (view.identityIssue !== null) {
+      reject(account.id, view.identityIssue.reason, RejectionCode.IdentityMismatch);
+      continue;
+    }
     if (view.vault === null) {
       reject(account.id, "not in the vault", RejectionCode.NotInVault);
       continue;
@@ -775,17 +969,29 @@ function assessCandidates(
       if (worst.percent >= threshold) limited.push({ accountId: account.id, worst, sample });
       continue;
     }
-    const slack = FULL_PERCENT - worst.percent;
-    if (slack < config.minCandidateSlackPercent) {
+    // A candidate whose week (or 5 h) is unknown is not known to be free: the weekly limit would only show up
+    // after the swap. A blocked account was handled above; this only rules out the unmeasured ones.
+    if (!bothWindowsMeasured(sample)) {
+      excluded.push({
+        accountId: account.id,
+        reason: "the 5 h or the weekly usage was not measured; not counted as free",
+      });
+      continue;
+    }
+    // Real headroom: what is left before ANY window stops the account, not just the worst window's leftover.
+    const candidateParams = withLearnedWeekRatio(config, input.history?.get(account.id) ?? []);
+    const slack = effectiveSlack(sample, now, candidateParams)?.slackPercent ?? FULL_PERCENT - worst.percent;
+    const minSlack = emergency ? config.emergencySlackPercent : config.minCandidateSlackPercent;
+    if (slack < minSlack) {
       reject(
         account.id,
-        `headroom of ${Math.round(slack)}%, below the ${config.minCandidateSlackPercent}% minimum to receive the slot`,
+        `headroom of ${Math.round(slack)}%, below the ${minSlack}% minimum to receive the slot`,
         RejectionCode.BelowMinSlack,
       );
       if (worst.percent >= threshold) limited.push({ accountId: account.id, worst, sample });
       continue;
     }
-    const destination = destinationOf(account.id, account.class, sample, worst, config, now);
+    const destination = destinationOf(account.id, account.class, sample, worst, candidateParams, now);
     const candidateCapacity = capacityOf(input, view);
     const ratio = capacityRatio(activeCapacity, candidateCapacity);
     const load = loadForCandidate(measuredLoad, {
@@ -799,8 +1005,13 @@ function assessCandidates(
     ranking.push({ ...destination, runway });
   }
   ranking.sort(compareDestinations(config.preferClass));
-  const eligible = ranking.filter((candidate) => pickDestination([candidate], activeWorst) !== undefined);
-  const order = orderByRunway(eligible, config.minRunwayMinutes);
+  const gain = gainFor(config, emergency);
+  const eligible = ranking.filter(
+    (candidate) => pickDestination([candidate], activeWorst, gain) !== undefined,
+  );
+  const order = config.burnExpiring
+    ? orderBurnFirst(eligible, config.minRunwayMinutes)
+    : orderByRunway(eligible, config.minRunwayMinutes);
   const rest = ranking.filter((candidate) => !eligible.includes(candidate));
   for (const candidate of rest) {
     rejected.push({
@@ -839,6 +1050,15 @@ function readingOf(
   const earlier = (input.history?.get(accountId) ?? [])
     .filter((sample) => hasUsageData(sample) && Date.parse(sample.measuredAt) <= input.now.getTime())
     .at(-1);
+  // A recent reading stands in for one that failed. An old one only does when the account was at its limit then:
+  // it was idle, so once the reset has passed it is free; a low old reading says nothing about the usage since.
+  if (
+    earlier !== undefined &&
+    input.now.getTime() - Date.parse(earlier.measuredAt) > MAX_CANDIDATE_STALE_MS
+  ) {
+    const then = worstUsage(earlier, new Date(earlier.measuredAt));
+    if (then === null || then.percent < input.config.thresholdPercent) return { sample: current, worst };
+  }
   const earlierWorst = worstUsage(earlier, input.now);
   return earlier === undefined || earlierWorst === null
     ? { sample: current, worst }
@@ -930,4 +1150,58 @@ function returnTime(sample: UsageSample, now: Date, threshold: number): Date | n
   );
   if (resets.length > 0) return new Date(Math.max(...resets));
   return block.blocked ? block.until : null;
+}
+
+/** The config with this account's own week-per-5 h cost when its history is long enough to learn it (kept sane). */
+function withLearnedWeekRatio(config: AutoConfig, history: readonly UsageSample[]): AutoConfig {
+  const learned = learnWeekPerFiveHourPoint(history);
+  if (learned === null) return config;
+  return { ...config, weekPerFiveHourPoint: Math.min(1, Math.max(0.02, learned)) };
+}
+
+/** At or above this the active account counts as spent for `allSpentDecision` (a blocked one always does). */
+const SPENT_PERCENT = 99;
+
+/**
+ * Every account is spent (the active one blocked or at 99% or more, nobody else has headroom): the slot goes to the
+ * account that returns first, so that the moment it resets it is already the one in use and nothing has to be
+ * swapped (or noticed) at that instant. null when the active account is itself the first to return (it stays), when
+ * no return time is known for another account, or when the minimum interval between swaps holds a non-blocked move.
+ * No ping-pong: after the move the active account is the one that returns first, so the rule no longer fires.
+ */
+function allSpentDecision(
+  input: UnattendedInput,
+  activeView: AccountView,
+  activeWorst: WorstUsage,
+  assessment: Assessment,
+  base: Omit<UnattendedDecision, "action" | "reason" | "message">,
+  blocked: boolean,
+  intervalHolds: boolean,
+  zone: string,
+): UnattendedDecision | null {
+  if (!input.config.moveToFirstReturn) return null;
+  if (!blocked && activeWorst.percent < SPENT_PERCENT) return null;
+  if (intervalHolds && !blocked) return null;
+  const obsolete = new Set(
+    assessment.rejected
+      .filter((entry) => entry.reason === RejectionCode.VaultObsolete)
+      .map((entry) => entry.accountId),
+  );
+  const usable = assessment.limited.filter((entry) => !obsolete.has(entry.accountId));
+  const comeback = comebackOf(input, activeView, activeWorst, input.config.thresholdPercent, usable);
+  if (comeback.accountId === null || comeback.at === null || comeback.accountId === activeView.account.id)
+    return null;
+  const target = usable.find((entry) => entry.accountId === comeback.accountId);
+  if (target === undefined) return null;
+  return {
+    ...base,
+    action: UnattendedAction.Swap,
+    reason: UnattendedReason.ExitAllSpent,
+    to: target.accountId,
+    toWorst: target.worst,
+    comebackAt: comeback.at,
+    comebackAccountId: target.accountId,
+    waitingAccountIds: comeback.waiting,
+    message: `Every account is spent; ${target.accountId} returns first, at ${formatInstant(comeback.at, zone)}, so the slot moves to it now and no swap is needed when it resets.`,
+  };
 }

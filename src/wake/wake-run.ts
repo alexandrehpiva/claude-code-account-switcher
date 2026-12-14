@@ -6,6 +6,7 @@ import type { CcaPaths } from "../core/paths.js";
 import type { ClockPort } from "../core/types.js";
 import { appendWakeEvent } from "../integration/events.js";
 import type { Notifier } from "../notify/notifier.js";
+import { NotifyKind } from "../notify/settings.js";
 import type { ProcessAliveCheck } from "../swap/lock.js";
 import type { WakeLauncher } from "./detached-launcher.js";
 import { type StalledSession, StalledSessionStore } from "./stalled-sessions.js";
@@ -234,7 +235,7 @@ async function work(context: WakeContext): Promise<WakeResult> {
       context.log(`wake (dry run) would send:\n${text}`);
     } else {
       try {
-        await context.notifier.send(text);
+        await context.notifier.send(text, NotifyKind.Swap);
         notified = toNotify.length;
       } catch {
         failed += toNotify.length;

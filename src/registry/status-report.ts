@@ -1,5 +1,11 @@
 import type { AccountClass, AccountId, AccountRecord, Reservation, UsageSample } from "../core/types.js";
-import { type AccountView, SlotRole, type SlotSummary, type VaultInfo } from "../integration/slot-model.js";
+import {
+  type AccountView,
+  type IdentityIssue,
+  SlotRole,
+  type SlotSummary,
+  type VaultInfo,
+} from "../integration/slot-model.js";
 import { DEFAULT_TIME_ZONE, formatInstant } from "../meter/time.js";
 import { blockState, effectivePercent, headroomPercent } from "../meter/usage-math.js";
 import { MeterOrigin, type MeterReading } from "../meter/usage-meter.js";
@@ -11,6 +17,8 @@ export const AccountState = {
   Blocked: "blocked",
   Unmeasured: "unmeasured",
   NoLogin: "no-login",
+  /** The folder is logged in as another real account than the registered one: not measured, never a candidate. */
+  IdentityMismatch: "identity-mismatch",
 } as const;
 export type AccountState = (typeof AccountState)[keyof typeof AccountState];
 
@@ -57,6 +65,8 @@ export interface StatusAccount {
   readonly vault: VaultInfo | null;
   /** Text explaining why the account cannot be opened now without swapping the slot; null when it can. */
   readonly blockedReason: string | null;
+  /** Set when the folder is logged in as another account than the registered one (added; absent contract fields unchanged). */
+  readonly identityIssue: IdentityIssue | null;
 }
 
 export interface StatusInput {
@@ -77,16 +87,19 @@ export function buildStatusReport(input: StatusInput): StatusReport {
     const sample = reading?.sample;
     const block = sample ? blockState(sample, input.now) : { blocked: false, until: null };
     const measured = reading?.measured ?? false;
-    const state: AccountState =
-      account.accountHash === null
-        ? AccountState.NoLogin
-        : block.blocked
-          ? AccountState.Blocked
-          : measured
-            ? AccountState.Available
-            : AccountState.Unmeasured;
     const group = duplicateGroups.find((candidate) => candidate.accountIds.includes(account.id));
     const view = input.views?.find((candidate) => candidate.account.id === account.id);
+    const identityIssue = view?.identityIssue ?? null;
+    const state: AccountState =
+      identityIssue !== null
+        ? AccountState.IdentityMismatch
+        : account.accountHash === null
+          ? AccountState.NoLogin
+          : block.blocked
+            ? AccountState.Blocked
+            : measured
+              ? AccountState.Available
+              : AccountState.Unmeasured;
     return {
       id: account.id,
       label: account.label,
@@ -116,6 +129,7 @@ export function buildStatusReport(input: StatusInput): StatusReport {
       inSlot: view?.inSlot ?? false,
       vault: view?.vault ?? null,
       blockedReason: view?.blockedReason ?? null,
+      identityIssue,
     };
   });
   return {
@@ -180,6 +194,9 @@ export function renderStatusHuman(report: StatusReport, timeZone: string = DEFAU
 
 function describeUsage(account: StatusAccount, now: Date, timeZone: string): string {
   if (account.state === AccountState.NoLogin) return "Not logged in in this folder.";
+  if (account.state === AccountState.IdentityMismatch) {
+    return `Not eligible: ${account.identityIssue?.reason ?? "the folder is logged in as another account"}. Log into the folder again with the right account; it is accepted again on the next measurement.`;
+  }
   if (account.state === AccountState.Unmeasured) return "Usage not measured right now.";
   const usage = account.usage;
   const window = (name: string, percent: number | null, resetsAt: string | null): string | null => {

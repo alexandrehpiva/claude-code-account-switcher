@@ -109,6 +109,12 @@ function decide(scenario: Scenario) {
     authorizedBy: null,
     authorizedAt: null,
     preferClass: "work",
+    // The scenarios were written for a 90% threshold; the default is now 85%, which the tests of the default cover.
+    thresholdPercent: 90,
+    // The scenarios are about order and thresholds, not the ping-pong guard (see auto-destination-gain).
+    minDestinationGainPercent: 0,
+    // These scenarios describe the plain exit and harvest rules; `auto-burn-expiring` covers the default (burn on).
+    burnExpiring: false,
     ...scenario.config,
   });
   return decideUnattended({

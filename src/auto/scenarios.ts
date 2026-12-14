@@ -37,6 +37,11 @@ export const ScenarioName = {
   CandidateIgnoredBeforeBlock: "candidate-ignored-before-block",
   /** Active Max account stopped at 97% with twelve agents open; a freshly reset Pro window that its owner burns at about 8 points per minute. */
   ProBurstAfterSwap: "pro-burst-after-swap",
+  /**
+   * The personal account's week (88% used) resets soon: it is spent to the end, the slot moves out only when its 5 h
+   * window blocks it, comes back when that window reopens, and the normal rule resumes after the weekly reset.
+   */
+  BurnExpiring: "burn-expiring",
 } as const;
 export type ScenarioName = (typeof ScenarioName)[keyof typeof ScenarioName];
 export const SCENARIO_NAMES: readonly ScenarioName[] = Object.values(ScenarioName);
@@ -193,6 +198,25 @@ function simAccount(
 
 /** Scenarios that play out over simulated minutes (see timeline.ts). Sizes are tokens per percentage point. */
 const TIMELINE_SPECS: Readonly<Partial<Record<ScenarioName, TimelineSpec>>> = {
+  [ScenarioName.BurnExpiring]: {
+    title:
+      "The personal account (Pro) has 12% of its week left, resetting in 2 h 30 min, and its 5 h window is at 7%; two work accounts have plenty of room. It is spent to the block (about 30 min), the slot moves to the best work account, comes back when the 5 h window reopens (1 h 30 min in), and after the weekly reset the normal rule applies",
+    accounts: [
+      {
+        ...simAccount(PERSONAL, "personal", "pro", 1, 7, 90, 88),
+        weekResetMinutes: 150,
+      },
+      simAccount(WORK_A, "work", "max", 5, 30, 240, 30),
+      simAccount(WORK_B, "work", "max", 5, 45, 240, 40),
+    ],
+    activeId: PERSONAL,
+    // 3 points per minute on the Pro window until it reopens, then a light load.
+    load: (minute) => (minute < 90 ? 3 : 0.5),
+    historyMinutes: 10,
+    lastSwapMinutesAgo: 60,
+    durationMinutes: 160,
+    scheduled: true,
+  },
   [ScenarioName.Incident90To100]: {
     title:
       "Fifteen agents on a small-window account: 90% now, rising 2 points per minute; if the swap does not commit, it is blocked at 100% five minutes later",

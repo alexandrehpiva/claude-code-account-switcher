@@ -153,3 +153,40 @@ describe("router: is there a Claude account with headroom? (the auto-swap rule, 
     expect(verdict).toMatchObject({ activeBlocked: true, noSlack: true, comebackAt: null });
   });
 });
+
+describe("router: CCA_AUTO_BURN_EXPIRING applies to the capacity verdict", () => {
+  /** The active account is past the threshold and its week, with leftover, resets in a few hours. */
+  async function expiringWeek(): Promise<void> {
+    await vault("work-a", ["work-b"]);
+    const expiring = {
+      ...sample("work-a", 90, RESET_FUTURE, NOW),
+      weeklyPercent: 50,
+      weeklyResetsAt: "2026-12-07T21:00:00.000Z",
+    };
+    await seedUsageCache(box, [expiring, sample("work-b", 40, RESET_FUTURE, BEFORE)], NOW);
+  }
+
+  it("given an expiring week and no override, when assessed, then the account is kept to be spent", async () => {
+    // Given
+    await expiringWeek();
+    // When
+    const verdict = await judge.assess(null);
+    // Then
+    expect(verdict.basis.startsWith("keep/")).toBe(true);
+  });
+
+  it("given the override set to 0, when assessed, then the judge decides as with the option off", async () => {
+    // Given
+    await expiringWeek();
+    const overridden = new ClaudeCapacityJudge({
+      paths: box.paths,
+      clock,
+      commands: processes,
+      env: { CCA_AUTO_BURN_EXPIRING: "0" },
+    });
+    // When
+    const verdict = await overridden.assess(null);
+    // Then
+    expect(verdict.basis.startsWith("swap/")).toBe(true);
+  });
+});

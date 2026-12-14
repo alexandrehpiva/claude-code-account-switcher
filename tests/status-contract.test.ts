@@ -46,7 +46,7 @@ describe("cca status --json: the contract for clients", () => {
     for (const entry of report.accounts) {
       expect(typeof entry.id).toBe("string");
       expect(entry.configDir === null || typeof entry.configDir === "string").toBe(true);
-      expect(["available", "blocked", "unmeasured", "no-login"]).toContain(entry.state);
+      expect(["available", "blocked", "unmeasured", "no-login", "identity-mismatch"]).toContain(entry.state);
       expect(typeof entry.usage.measured).toBe("boolean");
       expect(typeof entry.usage.measuredAt).toBe("string");
       expect(typeof entry.usage.blocked).toBe("boolean");

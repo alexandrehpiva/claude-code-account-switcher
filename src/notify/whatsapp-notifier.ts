@@ -66,11 +66,17 @@ export class WhatsAppNotifier implements Notifier {
     private readonly program: string | null,
   ) {}
 
-  async send(text: string): Promise<NotifyChannel> {
+  /** The checks that come before a send, without sending anything (`cca notify status`). Throws `WhatsAppNotifyError`. */
+  async check(): Promise<void> {
     if (this.program === null) throw new WhatsAppNotifyError(WhatsAppFailure.NotInstalled);
     await this.assertInstalled(this.program);
     await this.assertConnected(this.program);
     await this.assertSupportsSource(this.program);
+  }
+
+  async send(text: string): Promise<NotifyChannel> {
+    await this.check();
+    if (this.program === null) throw new WhatsAppNotifyError(WhatsAppFailure.NotInstalled);
     try {
       await this.runner.run(this.program, WA_NOTIFY_ARGS, text);
     } catch {

@@ -49,7 +49,8 @@ describe("origin of a swap: unattended runs", () => {
     // Then
     expect(await activeId(lab)).toBe("b");
     const events = await readEvents(lab);
-    expect(originsOf(events, "auto.decision")).toEqual(["scheduled"]);
+    // The scheduled run stays after the swap to confirm the new account soon, so it can decide more than once.
+    expect(new Set(originsOf(events, "auto.decision"))).toEqual(new Set(["scheduled"]));
     expect(originsOf(events, "auto.swap").length).toBeGreaterThan(0);
     expect(new Set(originsOf(events, "auto.swap"))).toEqual(new Set(["scheduled"]));
     expect(new Set(originsOf(events, "auto.notify"))).toEqual(new Set(["scheduled"]));
@@ -177,10 +178,10 @@ describe("origin of a swap: manual commands", () => {
     ).not.toHaveProperty("origin");
   });
 
-  it("given the origin values, when they are listed, then there are exactly the six documented ones", () => {
+  it("given the origin values, when they are listed, then there are exactly the seven documented ones", () => {
     // Given / When / Then
     expect([...ORIGIN_VALUES].sort()).toEqual(
-      ["client", "external", "limit-hook", "manual-auto", "manual-swap", "scheduled"].sort(),
+      ["agent", "client", "external", "limit-hook", "manual-auto", "manual-swap", "scheduled"].sort(),
     );
   });
 });

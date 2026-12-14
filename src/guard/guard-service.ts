@@ -2,6 +2,7 @@ import type { CcaPaths } from "../core/paths.js";
 import type { ClockPort } from "../core/types.js";
 import { appendGuardEvent, type GuardEvent } from "../integration/events.js";
 import { type Notifier, NotifyChannel } from "../notify/notifier.js";
+import { NotifyKind } from "../notify/settings.js";
 import { GuardEventType, PauseReason } from "./constants.js";
 import { type GuardPause, GuardStateStore, notifyKey } from "./guard-state.js";
 import { pauseText } from "./messages.js";
@@ -112,7 +113,7 @@ export class GuardService {
    */
   async notify(text: string): Promise<boolean> {
     try {
-      const channel = await this.deps.notifier.send(text);
+      const channel = await this.deps.notifier.send(text, NotifyKind.GuardPause);
       await this.record({
         type: GuardEventType.Notify,
         action: channel === NotifyChannel.Fallback ? "fallback" : "sent",

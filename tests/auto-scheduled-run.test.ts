@@ -88,7 +88,7 @@ describe("scheduled runs: adaptive check interval", () => {
     expect((await readEvents(lab)).length).toBeGreaterThan(0);
   });
 
-  it("given an account at 99.6% and a swap 2 min ago, when a scheduled run is due, then it swaps and schedules the next check in 30 s", async () => {
+  it("given an account at 99.6% and a swap 2 min ago, when a scheduled run is due, then it swaps, confirms the new account at once and schedules the next check 300 s later", async () => {
     // Given
     const { lab, commands } = await ready({ a: 99.6, b: 10 });
     await saveState(lab, { lastSwapAt: secondsFromNow(lab, -120) });
@@ -97,7 +97,10 @@ describe("scheduled runs: adaptive check interval", () => {
     // Then
     expect(run.exitCode).toBe(0);
     expect(await activeId(lab)).toBe("b");
-    expect((await stateOf(lab)).nextCheckAt).toBe(secondsFromNow(lab, 30));
+    // The run stayed after the swap (the pace after a swap is the minimum) and measured the new account; calm, so 300 s.
+    const decisions = (await readEvents(lab)).filter((event) => event.type === "auto.decision");
+    expect(decisions.length).toBeGreaterThanOrEqual(2);
+    expect((await stateOf(lab)).nextCheckAt).toBe(secondsFromNow(lab, 300));
   });
 
   it("given the active account blocked at 100%, the last swap 1 min ago and a check recorded 4 min ahead, when the tick arrives, then the files show the block, the wait is skipped and it swaps", async () => {
@@ -139,18 +142,18 @@ describe("scheduled runs: adaptive check interval", () => {
     expect(await activeId(lab)).toBe("b");
   });
 
-  it("given a real measurement 10 s ago, when a scheduled run is due, then it reuses the cache instead of measuring again (minimum between measurements)", async () => {
+  it("given a real measurement 2 s ago, when a scheduled run is due, then it reuses the cache instead of measuring again (minimum between measurements)", async () => {
     // Given
     const { lab, commands } = await ready({ a: 10, b: 10 });
     await runCca(lab, commands, SCHEDULED);
     await seedUsage(lab, "a", 99);
-    lab.clock.advance(10 * SECOND);
+    lab.clock.advance(2 * SECOND);
     await saveState(lab, { nextCheckAt: secondsFromNow(lab, -1) });
     // When
     await runCca(lab, commands, SCHEDULED);
     // Then
     expect(await activeId(lab)).toBe("a");
-    // When: 30 s after the first measurement the minimum has passed
+    // When: 27 s after the first measurement the 5 s minimum has long passed
     lab.clock.advance(25 * SECOND);
     await saveState(lab, { nextCheckAt: secondsFromNow(lab, -1) });
     await runCca(lab, commands, SCHEDULED);
@@ -324,7 +327,7 @@ describe("launchd schedule and parameters", () => {
       "short window of 4 min (default 5), minimum span of 2 min (default 2), safety factor 1.5 (default 1.25)",
     );
     expect(text).toContain(
-      "Check interval: 45-240 s (default 30-300), at least 20 s between real measurements (default 30)",
+      "Check interval: 45-240 s (default 10-300), at least 20 s between real measurements (default 5); a measurement is assumed to take up to 30 s (default 30), which is also the floor of the interval; the other accounts are measured for real every 240 s at most (default 240)",
     );
     expect(JSON.parse(json.out.join("\n"))).toMatchObject({
       ceilingPercent: 95,
