@@ -1,6 +1,7 @@
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Command } from "commander";
+import { failCommand } from "../app/errors.js";
 import { type CommandRunner, realCommandRunner } from "../auto/command-runner.js";
 import { fileExistsAt } from "../auto/schedule.js";
 import { type CcaEnv, resolvePaths } from "../core/paths.js";
@@ -84,16 +85,17 @@ export function registerRouterCommands(program: Command, deps: RouterCliDeps = {
     });
   }
 
-  const run = async (work: () => Promise<void>): Promise<void> => {
+  const run = async (work: () => Promise<void>, json = false): Promise<void> => {
     try {
       await work();
     } catch (error) {
-      io.err(
-        error instanceof UserFacingError
-          ? error.message
-          : "Something unexpected happened in the router command.",
+      failCommand(
+        { io, setExitCode },
+        json,
+        error,
+        "Something unexpected happened in the router command.",
+        1,
       );
-      setExitCode(1);
     }
   };
 
@@ -159,7 +161,7 @@ export function registerRouterCommands(program: Command, deps: RouterCliDeps = {
           "Claude Code sessions opened before the install must be reopened once to start pointing at the router.",
         );
         setExitCode(health.up ? 0 : 1);
-      }),
+      }, options.json === true),
     );
 
   router

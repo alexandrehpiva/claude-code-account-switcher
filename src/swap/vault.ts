@@ -17,7 +17,7 @@ import {
   looksLikeClaudeCredential,
   type VaultEnvelope,
 } from "./envelope.js";
-import { SwapRefusedError } from "./errors.js";
+import { SwapRefusalCode, SwapRefusedError } from "./errors.js";
 import { accountHashOf, folderCredentialService, type OAuthAccount } from "./identity.js";
 import { collectSecrets, Redactor } from "./redaction.js";
 import type { AccountVaultState, SwapState, SwapStateStore } from "./state-store.js";
@@ -100,6 +100,7 @@ export class Vault {
     if (text === undefined) {
       throw new SwapRefusedError(
         `account ${id} is not in the vault; run "cca vault import ${id} --from <folder|slot>"`,
+        SwapRefusalCode.NoLogin,
       );
     }
     try {

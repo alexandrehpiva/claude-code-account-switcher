@@ -3,10 +3,12 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Command } from "commander";
+import { failCommand } from "../app/errors.js";
 import { type AutoConfig, AutoConfigStore, defaultAutoConfig } from "../auto/auto-config.js";
 import { type CommandRunner, realCommandRunner } from "../auto/command-runner.js";
 import { realSleep, type Sleep } from "../auto/run-lock.js";
 import { executableFinder, fileExistsAt } from "../auto/schedule.js";
+import { ErrorCode } from "../core/error-codes.js";
 import { searchPathOf } from "../core/paths.js";
 import { Platform, type PlatformName, platformOf, ScheduledJob } from "../core/platform.js";
 import { installedMarkerFile } from "../core/schedule-files.js";
@@ -256,8 +258,13 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
         }
         setExitCode(report.ok ? 0 : 1);
       } catch (error) {
-        io.err(error instanceof UserFacingError ? error.message : "the guard could not finish the check");
-        setExitCode(1);
+        failCommand(
+          { io, setExitCode },
+          options.json === true,
+          error,
+          "the guard could not finish the check",
+          1,
+        );
       }
     });
 
@@ -272,8 +279,13 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
       const { guard: guardService, paths } = await service();
       const limit = options.limitSeconds === undefined ? undefined : Number(options.limitSeconds);
       if (limit !== undefined && !(limit > 0)) {
-        io.err("--limit-seconds must be a positive number");
-        setExitCode(1);
+        failCommand(
+          { io, setExitCode },
+          options.json === true,
+          new UserFacingError("--limit-seconds must be a positive number", ErrorCode.InvalidValue),
+          "",
+          1,
+        );
         return;
       }
       const stamp = (line: string): void => {

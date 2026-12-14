@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ErrorCode } from "../core/error-codes.js";
 import { notifySchema } from "../notify/settings.js";
 import { readJsonIfExists, writeJsonAtomic } from "../registry/atomic-file.js";
 import { accountClassSchema } from "../registry/schema.js";
@@ -232,7 +233,7 @@ export class AutoConfigStore {
     try {
       raw = await readJsonIfExists(this.file);
     } catch {
-      throw new UserFacingError("auto.json is not valid JSON. I did not touch it.");
+      throw new UserFacingError("auto.json is not valid JSON. I did not touch it.", ErrorCode.ConfigInvalid);
     }
     if (raw === undefined) return null;
     const parsed = autoConfigSchema.safeParse(raw);
@@ -241,7 +242,10 @@ export class AutoConfigStore {
         .slice(0, 3)
         .map((issue) => issue.path.join(".") || "(root)")
         .join(", ");
-      throw new UserFacingError(`auto.json has an unexpected format (fields: ${where}). I did not touch it.`);
+      throw new UserFacingError(
+        `auto.json has an unexpected format (fields: ${where}). I did not touch it.`,
+        ErrorCode.ConfigInvalid,
+      );
     }
     return parsed.data;
   }

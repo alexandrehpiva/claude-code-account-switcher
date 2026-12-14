@@ -1,3 +1,4 @@
+import { ErrorCode } from "../core/error-codes.js";
 import type { AccountRecord } from "../core/types.js";
 import { readJsonIfExists, withFileLock, writeJsonAtomic } from "./atomic-file.js";
 import { groupDuplicates } from "./duplicates.js";
@@ -18,7 +19,10 @@ export class RegistryStore {
     try {
       raw = await readJsonIfExists(this.file);
     } catch {
-      throw new RegistryError("accounts.json is not valid JSON. It was left untouched.");
+      throw new RegistryError(
+        "accounts.json is not valid JSON. It was left untouched.",
+        ErrorCode.ConfigInvalid,
+      );
     }
     if (raw === undefined) return EMPTY_REGISTRY;
     const parsed = registryFileSchema.safeParse(raw);
@@ -29,6 +33,7 @@ export class RegistryStore {
         .join(", ");
       throw new RegistryError(
         `accounts.json has an unexpected format (fields: ${where}). It was left untouched.`,
+        ErrorCode.ConfigInvalid,
       );
     }
     return parsed.data;

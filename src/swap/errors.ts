@@ -6,6 +6,8 @@ export const SwapRefusalCode = {
   RecentSlotWrite: "recent-slot-write",
   /** Another swap holds the exclusive lock (and the optional queue wait ran out): worth retrying soon. */
   LockBusy: "lock-busy",
+  /** The account has no login in the vault. */
+  NoLogin: "no-login",
 } as const;
 export type SwapRefusalCodeName = (typeof SwapRefusalCode)[keyof typeof SwapRefusalCode];
 

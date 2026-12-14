@@ -1,4 +1,5 @@
 import type { Command } from "commander";
+import { failCommand } from "../app/errors.js";
 import { resolvePaths } from "../core/paths.js";
 import { systemClock } from "../core/types.js";
 import { UserFacingError } from "../registry/user-error.js";
@@ -129,8 +130,7 @@ export function registerUpdateCommands(program: Command, deps: UpdateCliDeps = {
       } catch (error) {
         // A check never breaks the caller: only a config problem is worth saying.
         if (error instanceof UserFacingError) {
-          io.err(error.message);
-          setExitCode(1);
+          failCommand({ io, setExitCode }, options.json === true, error, error.message, 1);
         }
       }
     });
@@ -172,8 +172,7 @@ export function registerUpdateCommands(program: Command, deps: UpdateCliDeps = {
         const good: string[] = [ApplyStatus.Updated, ApplyStatus.AlreadyCurrent, ApplyStatus.DryRun];
         setExitCode(good.includes(outcome.status) ? 0 : 1);
       } catch (error) {
-        io.err(error instanceof UserFacingError ? error.message : "the update could not run");
-        setExitCode(1);
+        failCommand({ io, setExitCode }, options.json === true, error, "the update could not run", 1);
       }
     });
 

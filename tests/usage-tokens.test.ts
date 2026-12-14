@@ -359,7 +359,13 @@ describe("cca usage tokens: incremental cache", () => {
     const run = await runUsage(sandbox, ["--json"]);
     // Then
     expect(run.exitCode).toBe(1);
-    expect(run.err.join("\n")).toContain("left untouched");
+    const body = JSON.parse(run.out.join("")) as {
+      version: number;
+      error: { code: string; message: string };
+    };
+    expect(body.version).toBe(1);
+    expect(body.error.message).toContain("left untouched");
+    expect(run.err).toEqual([]);
     expect(await readFile(sandbox.paths.usageCacheFile, "utf8")).toBe("{ broken");
   });
 

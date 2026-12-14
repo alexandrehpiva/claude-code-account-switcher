@@ -1,5 +1,7 @@
 import type { Command } from "commander";
 import { z } from "zod";
+import { failCommand } from "../app/errors.js";
+import { ErrorCode } from "../core/error-codes.js";
 import { type CcaEnv, resolvePaths } from "../core/paths.js";
 import { type ClockPort, systemClock } from "../core/types.js";
 import { isValidTimeZone } from "../meter/time.js";
@@ -38,7 +40,8 @@ const defaultIo = {
 
 function parseDay(value: string, flag: string): string {
   const parsed = z.iso.date().safeParse(value);
-  if (!parsed.success) throw new UserFacingError(`${flag} must be a day like 2026-12-31.`);
+  if (!parsed.success)
+    throw new UserFacingError(`${flag} must be a day like 2026-12-31.`, ErrorCode.InvalidValue);
   return parsed.data;
 }
 
@@ -72,14 +75,15 @@ export function registerUsageCommands(program: Command, deps: UsageCliDeps = {})
       try {
         const timeZone =
           options.timezone ?? deps.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
-        if (!isValidTimeZone(timeZone)) throw new UserFacingError(`${timeZone} is not a time zone.`);
+        if (!isValidTimeZone(timeZone))
+          throw new UserFacingError(`${timeZone} is not a time zone.`, ErrorCode.InvalidValue);
         const today = dayFormatter(timeZone)(clock.now().getTime());
         const to = options.to === undefined ? today : parseDay(options.to, "--to");
         const from =
           options.from === undefined
             ? shiftDay(to, 1 - DEFAULT_WINDOW_DAYS)
             : parseDay(options.from, "--from");
-        if (from > to) throw new UserFacingError("--from is after --to.");
+        if (from > to) throw new UserFacingError("--from is after --to.", ErrorCode.InvalidValue);
         const paths = resolvePaths(deps.env);
         const registry = await new RegistryStore(paths.registryFile).load().catch(() => EMPTY_REGISTRY);
         const report = await usageTokens({
@@ -93,13 +97,20 @@ export function registerUsageCommands(program: Command, deps: UsageCliDeps = {})
         });
         io.out(options.json === true ? JSON.stringify(report, null, JSON_INDENT) : renderUsageTokens(report));
       } catch (error) {
-        io.err(error instanceof UserFacingError ? error.message : UNEXPECTED_ERROR);
-        (
-          deps.setExitCode ??
-          ((code) => {
-            process.exitCode = code;
-          })
-        )(1);
+        failCommand(
+          {
+            io,
+            setExitCode:
+              deps.setExitCode ??
+              ((code) => {
+                process.exitCode = code;
+              }),
+          },
+          options.json === true,
+          error,
+          UNEXPECTED_ERROR,
+          1,
+        );
       }
     });
 }

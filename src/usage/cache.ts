@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { z } from "zod";
+import { ErrorCode } from "../core/error-codes.js";
 import { isNotFound } from "../registry/atomic-file.js";
 import { UserFacingError } from "../registry/user-error.js";
 import { ATTRIBUTION_VALUES, type AttributionName, USAGE_CACHE_VERSION } from "./constants.js";
@@ -189,12 +190,14 @@ export class UsageCache {
     } catch {
       throw new UserFacingError(
         "The usage cache is not valid JSON. It was left untouched; move it away to start over.",
+        ErrorCode.ConfigInvalid,
       );
     }
     const parsed = cacheSchema.safeParse(raw);
     if (!parsed.success) {
       throw new UserFacingError(
         "The usage cache has an unexpected format. It was left untouched; move it away to start over.",
+        ErrorCode.ConfigInvalid,
       );
     }
     return UsageCache.fromDocument(parsed.data);

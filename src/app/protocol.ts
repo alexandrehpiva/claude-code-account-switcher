@@ -11,12 +11,15 @@ export const OUTPUT_VERSION = 1;
 /** Stable feature identifiers. Each one is only listed when the commands behind it exist (see `FEATURE_COMMANDS`). */
 export const AppFeature = {
   UsageTokens: "usage-tokens",
+  /** Every failure of a command with `--json` or `--events` is the error envelope on stdout. */
+  ErrorJson: "error-json",
 } as const;
 export type AppFeatureName = (typeof AppFeature)[keyof typeof AppFeature];
 
 /** The commands each feature stands on, as command paths; a test proves every one is registered. */
 export const FEATURE_COMMANDS: Readonly<Record<AppFeatureName, readonly (readonly string[])[]>> = {
   [AppFeature.UsageTokens]: [["usage", "tokens"]],
+  [AppFeature.ErrorJson]: [["status"], ["accounts", "list"], ["policy", "check"]],
 };
 
 export function supportedFeatures(): readonly AppFeatureName[] {
