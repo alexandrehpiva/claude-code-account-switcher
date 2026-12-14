@@ -42,8 +42,35 @@ export interface AcquiredLogin {
   readonly identity: Record<string, unknown>;
 }
 
+const MAX_EMAIL_LENGTH = 254;
+
+/**
+ * Why `email` cannot be passed to `claude auth login --email`, or null when it can: one `@` with text on both sides,
+ * no spaces or control characters, no leading `-` (it would be read as another option), not longer than an address
+ * can be. It checks the shape only; it does not look for a mailbox.
+ */
+export function emailProblem(email: string): string | null {
+  if (email.startsWith("-")) return "the e-mail cannot start with a dash";
+  if (email.length === 0 || email.length > MAX_EMAIL_LENGTH) return "the e-mail has an invalid length";
+  for (const char of email) {
+    const code = char.codePointAt(0) ?? 0;
+    if (code <= 32 || code === 127 || (code >= 128 && code <= 159)) {
+      return "the e-mail cannot have spaces or control characters";
+    }
+  }
+  const parts = email.split("@");
+  if (parts.length !== 2 || parts[0] === "" || parts[1] === "" || !(parts[1] ?? "").includes(".")) {
+    return "the e-mail must look like name@domain";
+  }
+  return null;
+}
+
 /** The arguments of `claude auth login` for these options. */
 export function loginArgs(options: { email?: string | undefined; sso?: boolean | undefined }): string[] {
+  if (options.email !== undefined) {
+    const problem = emailProblem(options.email);
+    if (problem !== null) throw new SwapRefusedError(`${problem}; nothing was started`);
+  }
   return [
     ...LOGIN_ARGS,
     ...(options.email === undefined ? [] : ["--email", options.email]),
@@ -84,6 +111,7 @@ export class VaultLogin {
   constructor(private readonly deps: VaultLoginDeps) {}
 
   async login(id: AccountId, options: LoginOptions): Promise<ImportResult> {
+    loginArgs(options); // refuses a bad e-mail before anything is created
     await this.assertCanLogin(id, options.replace);
     const redactor = new Redactor();
     try {

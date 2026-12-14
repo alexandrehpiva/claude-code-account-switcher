@@ -737,3 +737,39 @@ describe("error shapes", () => {
     expect(_typed).toBeDefined();
   });
 });
+
+describe("review fixes: --email", () => {
+  it.each([
+    ["starts with a dash", "--sso"],
+    ["has a space", "a b@example.test"],
+    ["has no domain", "name@"],
+    ["has two at signs", "a@b@example.test"],
+    ["has a control character", "a\u0007@example.test"],
+  ])(
+    "given an e-mail that %s, when adding, then it is invalid-value before anything is asked or started",
+    async (_name, email) => {
+      // Given
+      const lab = await newLab();
+      const driver = new AppDriver();
+      const { spawner, calls } = fakeLogin(lab, sameAccountTwice(account(lab, "b")));
+      // When
+      await run(lab, ADD("work-b", ["--email", email]), driver, { loginSpawner: spawner });
+      // Then
+      expect(driver.error()?.code).toBe("invalid-value");
+      expect(driver.events()).not.toContain("confirm-required");
+      expect(calls).toHaveLength(0);
+      expect(await loginFolders(lab)).toEqual([]);
+    },
+  );
+
+  it("given a plausible e-mail, when adding, then it is passed to the login as the value of --email", async () => {
+    // Given
+    const lab = await newLab();
+    const driver = new AppDriver();
+    const { spawner, calls } = fakeLogin(lab, sameAccountTwice(account(lab, "b")));
+    // When
+    await run(lab, ADD("work-b", ["--email", "person@example.test"]), driver, { loginSpawner: spawner });
+    // Then
+    expect(calls[0]?.request.args).toEqual(["auth", "login", "--email", "person@example.test"]);
+  });
+});

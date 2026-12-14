@@ -8,7 +8,7 @@ import { SwapRefusedError } from "../swap/errors.js";
 import { accountHashOf } from "../swap/identity.js";
 import { MeasurementLogin } from "../swap/measurement-login.js";
 import { assertValidAccountId } from "../swap/vault.js";
-import { VaultLogin } from "../swap/vault-login.js";
+import { emailProblem, VaultLogin } from "../swap/vault-login.js";
 import { recordAppAction } from "./audit.js";
 import { plainText } from "./channel.js";
 import { ConfirmAction, type ConfirmationRecord } from "./confirmation.js";
@@ -107,6 +107,10 @@ export async function runAccountAdd(
   checkId(input.id);
   if (!input.replace && (input.accountClass === undefined || input.label === undefined)) {
     throw new AppError(ErrorCode.InvalidInput, "--class and --label are required for a new account.");
+  }
+  if (input.email !== undefined) {
+    const problem = emailProblem(input.email);
+    if (problem !== null) throw new AppError(ErrorCode.InvalidValue, `--email: ${problem}.`);
   }
   const requestedClass = input.accountClass === undefined ? undefined : checkClass(input.accountClass);
   const requestedLabel = input.label === undefined ? undefined : checkLabel(input.label);
