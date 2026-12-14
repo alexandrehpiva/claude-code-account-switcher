@@ -112,7 +112,9 @@ export function createSwapRuntime(deps: SwapCliDeps = {}): SwapRuntime {
   function context(recentWriteWindowMs?: number) {
     const paths = resolvePaths(deps.env);
     const selection = createKeychain(deps.env, deps.platform ?? platformOf());
-    const touchesReal = selection.backend !== "file" || paths.userHome === (deps.realHome ?? homedir());
+    // The macOS Keychain is global, so it is always the real account. Every file backend lives under the user home:
+    // the real account only when that home is the real one.
+    const touchesReal = selection.backend === "keychain" || paths.userHome === (deps.realHome ?? homedir());
     const keychainAccount = deps.keychainAccount ?? userInfo().username;
     const urgentWindowMs = urgentWindowFromConfig(paths.autoConfigFile);
     const config = {
@@ -179,9 +181,10 @@ export function createSwapRuntime(deps: SwapCliDeps = {}): SwapRuntime {
 }
 
 /**
- * Hot swap commands. On the real login store (the Keychain on macOS, the credentials files on Linux), or with CCA_USER_HOME equal to the real home, any command that reads
- * or writes a secret requires `--live` and interactive confirmation from you. In a lab setup (`file` backend and
- * a temporary home) it runs without `--live`.
+ * Hot swap commands. On the macOS Keychain, or with CCA_USER_HOME equal to the real home (which is where the Linux
+ * credentials files live), any command that reads or writes a secret requires `--live` and interactive confirmation
+ * from you. In a lab setup (`file` backend and a temporary home, or the Linux backend in a temporary home) it runs
+ * without `--live`.
  */
 export function registerSwapCommands(program: Command, deps: SwapCliDeps = {}): void {
   const runtime = createSwapRuntime(deps);

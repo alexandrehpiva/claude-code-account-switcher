@@ -1,3 +1,5 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { Command } from "commander";
 import { afterEach, describe, expect, it } from "vitest";
 import { CONFIRMATION_WORD, registerSwapCommands, type SwapCliDeps } from "../src/cli/swap-commands.js";
@@ -53,6 +55,34 @@ const untouchable: KeychainPort = {
   delete: () => Promise.reject(new Error("real vault touched")),
   exists: () => Promise.reject(new Error("real vault touched")),
 };
+
+describe("cca swap on the Linux credentials-file backend", () => {
+  it("given a temporary home, when importing on Linux without --live, then it runs (the files live under that home); given the real home, then it asks for --live and touches nothing", async () => {
+    // Given
+    const lab = await createLab();
+    labs.push(lab);
+    await mkdir(join(lab.paths.userHome, ".claude"), { recursive: true });
+    await writeFile(lab.paths.slotCredentialsFile, account(lab, "a").credential(1));
+    await writeFile(
+      lab.paths.defaultClaudeJson,
+      JSON.stringify({ oauthAccount: account(lab, "a").oauthAccount }),
+    );
+    const env = { CCA_HOME: lab.paths.home, CCA_USER_HOME: lab.paths.userHome };
+    const sandboxed = new Capture();
+    const real = new Capture();
+    // When
+    await run(["vault", "import", "a", "--from", "slot"], { env, platform: "linux" }, sandboxed);
+    await run(
+      ["vault", "import", "b", "--from", "slot"],
+      { env, platform: "linux", realHome: lab.paths.userHome },
+      real,
+    );
+    // Then
+    expect(sandboxed.exitCode).toBe(0);
+    expect(real.exitCode).toBe(2);
+    expect(real.err.join("\n")).toContain("--live");
+  });
+});
 
 describe("cca vault and cca swap in a lab", () => {
   it("given a lab, when importing A and B, listing, simulating, swapping, undoing and reading the journal, then everything works without --live and without leaking secrets", async () => {
