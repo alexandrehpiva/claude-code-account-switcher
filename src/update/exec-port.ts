@@ -32,6 +32,25 @@ const SAFE_ENV: Readonly<Record<string, string>> = {
   CI: "true",
 };
 
+/** Variables that point git at a repository; a caller running inside a git hook has them set. */
+export const GIT_REPOSITORY_VARIABLES: readonly string[] = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_COMMON_DIR",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_NAMESPACE",
+  "GIT_PREFIX",
+];
+
+/** The environment of a child process: the repository is chosen by `cwd` alone. */
+export function childEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const clean = { ...env, ...SAFE_ENV };
+  for (const name of GIT_REPOSITORY_VARIABLES) delete clean[name];
+  return clean;
+}
+
 export const realExecPort: ExecPort = {
   run(command, args, options) {
     return new Promise((resolve, reject) => {
@@ -42,7 +61,7 @@ export const realExecPort: ExecPort = {
           ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
           timeout: options.timeoutMs,
           maxBuffer: MAX_OUTPUT_BYTES,
-          env: { ...process.env, ...SAFE_ENV },
+          env: childEnv(process.env),
         },
         (error, stdout) => {
           if (error === null) {

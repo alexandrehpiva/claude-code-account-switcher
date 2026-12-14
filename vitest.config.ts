@@ -4,6 +4,7 @@ export default defineConfig({
   test: {
     include: ["tests/**/*.test.ts"],
     environment: "node",
+    setupFiles: ["tests/setup-git-env.ts"],
     testTimeout: 15000,
     // Tests must never pop a real desktop notification; the desktop channel is driven by fakes.
     env: { CCA_NOTIFY_OS: "off" },
