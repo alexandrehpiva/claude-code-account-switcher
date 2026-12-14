@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   type AutoConfig,
   AutoConfigStore,
@@ -198,8 +199,8 @@ export const SETTINGS: readonly SettingSpec[] = [
     (config, value) => ({ ...config, wake: { ...config.wake, prompt: String(value) } }),
     {
       confirmWhen: "always",
-      summary: (value) =>
-        `Change the message cca types into a resumed session to "${plainText(String(value), 80)}".`,
+      // The whole text: what the owner agrees to is what gets written.
+      summary: (value) => `Change the message cca types into a resumed session to: "${String(value)}"`,
     },
   ),
   nested(
@@ -361,6 +362,35 @@ export function settingsSchema(): {
   };
 }
 
+/** What the audit line says about a value: the value itself, except for free text, which is only measured. */
+function auditedValue(spec: SettingSpec, value: SettingValue): string {
+  if (spec.kind !== "text") return `${spec.key}=${String(value)}`;
+  const text = String(value);
+  return `${spec.key} changed (length ${text.length}, sha256 ${createHash("sha256").update(text).digest("hex").slice(0, 12)})`;
+}
+
+/**
+ * What the owner is asked to allow when auto-swap is turned on, written from the configuration that will be saved:
+ * the limit, what happens to an account about to reset, and what happens to sessions a limit stopped (with the text
+ * that would be typed into them, in full).
+ */
+export function autoSwapSummary(config: AutoConfig): string {
+  const parts = [
+    `Allow cca to swap your Claude Code account by itself, without you present, when the active account reaches ${config.thresholdPercent}% of its worst usage window.`,
+  ];
+  if (config.burnExpiring) {
+    parts.push("It will also use up an account whose week is about to reset, ignoring that limit.");
+  }
+  if (config.wake.mode === "notify") {
+    parts.push("After a swap it will tell you about the sessions a limit stopped.");
+  } else if (config.wake.mode === "resume") {
+    parts.push(
+      `After a swap it will resume, by itself, up to ${config.wake.maxSessions} sessions a limit stopped, typing into each: "${config.wake.prompt}"`,
+    );
+  }
+  return parts.join(" ");
+}
+
 export interface SetSettingPayload {
   readonly version: typeof OUTPUT_VERSION;
   readonly key: string;
@@ -389,8 +419,28 @@ export async function setSetting(
   const spec = specOf(key);
   const value = parseSettingValue(spec, raw);
   const store = new AutoConfigStore(deps.paths.autoConfigFile);
+  const seen = await store.fingerprint();
   const current = (await store.load()) ?? defaultAutoConfig();
   const previous = spec.read(current);
+  const grantsAutoSwap = spec.key === "autoSwap" && value === true;
+  /** The configuration after this change, from `config`; refuses a value the schema does not accept. */
+  const apply = (config: AutoConfig): AutoConfig => {
+    let next = spec.write(config, value);
+    if (grantsAutoSwap) {
+      next = {
+        ...next,
+        authorizedBy: "the owner, confirmed in the app",
+        authorizedAt: deps.clock.now().toISOString(),
+      };
+    }
+    const checked = autoConfigSchema.safeParse(next);
+    if (!checked.success) {
+      const issue = checked.error.issues[0];
+      throw new AppError(ErrorCode.InvalidValue, `${key}: ${issue?.message ?? "the value is not allowed"}`);
+    }
+    return checked.data;
+  };
+  const proposed = apply(current); // refuses a bad value before the owner is asked anything
   let confirmation: ConfirmationRecord | undefined;
   if (needsConfirmation(spec, value)) {
     if (!app.appMode) {
@@ -400,30 +450,26 @@ export async function setSetting(
         { reason: "confirmation-required" },
       );
     }
-    const action: ConfirmActionName =
-      spec.key === "autoSwap" ? ConfirmAction.EnableAutoSwap : ConfirmAction.GrantPower;
-    confirmation = await app.confirm({ action, summary: spec.summary?.(value) ?? `Change ${key}.` });
+    const action: ConfirmActionName = grantsAutoSwap
+      ? ConfirmAction.EnableAutoSwap
+      : ConfirmAction.GrantPower;
+    confirmation = await app.confirm({
+      action,
+      summary: grantsAutoSwap ? autoSwapSummary(proposed) : (spec.summary?.(value) ?? `Change ${key}.`),
+    });
   }
-  let next = spec.write(current, value);
-  if (spec.key === "autoSwap" && value === true) {
-    next = {
-      ...next,
-      authorizedBy: "the owner, confirmed in the app",
-      authorizedAt: deps.clock.now().toISOString(),
-    };
-  }
-  const checked = autoConfigSchema.safeParse(next);
-  if (!checked.success) {
-    const issue = checked.error.issues[0];
-    throw new AppError(ErrorCode.InvalidValue, `${key}: ${issue?.message ?? "the value is not allowed"}`);
-  }
-  if (previous !== value || (spec.key === "autoSwap" && value === true)) {
-    await store.save(checked.data);
+  if (previous !== value || grantsAutoSwap) {
+    // Written under the lock from what is in the file NOW. After a confirmation, only if the file is still the one
+    // the owner was told about: a change made meanwhile (an `auto disable`, say) is never undone with an old copy.
+    await store.modify(
+      (latest) => apply(latest ?? defaultAutoConfig()),
+      confirmation === undefined ? undefined : seen,
+    );
     if (app.appMode) {
       await recordAppAction(deps.paths, deps.clock, {
         action: "settings-set",
-        reason: `${key}=${String(value)}`,
-        message: `Setting ${key} changed to ${String(value)}`,
+        reason: auditedValue(spec, value),
+        message: `Setting ${auditedValue(spec, value)}`,
         ...(confirmation === undefined ? {} : { confirmation }),
       });
     }

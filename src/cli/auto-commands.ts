@@ -8,6 +8,7 @@ import { failCommand } from "../app/errors.js";
 import { OUTPUT_VERSION } from "../app/protocol.js";
 import { reportScheduleJson } from "../app/schedule-output.js";
 import { EVENTS_FORMAT, isStructured, runAppCommand } from "../app/session.js";
+import { autoSwapSummary } from "../app/settings.js";
 import {
   type AutoConfig,
   AutoConfigStore,
@@ -620,14 +621,16 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       const store = configStore();
       const invalid = (message: string): UserFacingError =>
         new UserFacingError(message, ErrorCode.InvalidValue);
-      const prepare = async (): Promise<AutoConfig> => {
-        let current: AutoConfig;
+      const loadCurrent = async (): Promise<AutoConfig> => {
         try {
-          current = (await store.load()) ?? defaultAutoConfig();
+          return (await store.load()) ?? defaultAutoConfig();
         } catch (error) {
           if (error instanceof UserFacingError) throw error;
           throw new UserFacingError("could not read auto.json", ErrorCode.ConfigInvalid);
         }
+      };
+      /** The configuration `enable` writes, from `current`; refuses invalid options. Pure: nothing is read or written. */
+      const build = (current: AutoConfig): AutoConfig => {
         let thresholdPercent = current.thresholdPercent;
         if (options.threshold !== undefined) {
           thresholdPercent = Number(options.threshold);
@@ -680,25 +683,31 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
           burnExpiring: options.burnExpiring ?? current.burnExpiring,
         };
       };
+      const prepare = async (): Promise<AutoConfig> => build(await loadCurrent());
       if (isStructured(options)) {
         await runAppCommand(
           runtime.app,
           options,
           async (app) => {
-            const next = await prepare();
+            const seen = await store.fingerprint();
+            const proposed = await prepare();
             const confirmation = app.appMode
               ? await app.confirm({
                   action: ConfirmAction.EnableAutoSwap,
-                  summary:
-                    "Allow cca to swap your Claude Code account by itself, without you present, when an account is close to its limit.",
+                  summary: autoSwapSummary(proposed),
                 })
               : undefined;
-            await store.save(next);
+            // Written under the lock from what is in the file now; after the owner's answer, only if the file is
+            // still the one they were told about (an `auto disable` made meanwhile is not undone).
+            const next = await store.modify(
+              (latest) => build(latest ?? defaultAutoConfig()),
+              app.appMode ? seen : undefined,
+            );
             if (app.appMode) {
               await recordAppAction(runtime.context().paths, clock, {
                 action: "auto-enable",
-                reason: "auto-swap turned on",
-                message: "Auto-swap turned on from the app",
+                reason: `auto-swap on, wake ${next.wake.mode}`,
+                message: `Auto-swap turned on from the app (threshold ${next.thresholdPercent}%, wake ${next.wake.mode})`,
                 ...(confirmation === undefined ? {} : { confirmation }),
               });
             }
@@ -756,7 +765,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
           io.out("Auto-swap was already off (there is no auto.json).");
           return;
         }
-        await store.save({ ...current, enabled: false, unattended: false });
+        await store.modify((latest) => ({ ...(latest ?? current), enabled: false, unattended: false }));
         io.out("Auto-swap turned OFF. The schedule, if there is one, keeps running but swaps nothing.");
         io.out("To remove the schedule: cca auto uninstall-schedule");
       } catch (error) {

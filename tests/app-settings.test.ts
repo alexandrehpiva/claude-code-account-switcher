@@ -383,3 +383,129 @@ describe("cca policy set", () => {
     expect(await readFile(lab.paths.eventsFile, "utf8")).toContain("policy-set");
   });
 });
+
+describe("review fixes: lost updates, what the button says, what the log keeps", () => {
+  const LONG_PROMPT = `continue the work and ${"keep going ".repeat(40)}done`;
+
+  it("given auto-swap on and the owner deciding on wake.mode=resume, when an auto disable happens meanwhile, then the answer is state-changed and the disable is NOT undone", async () => {
+    // Given
+    const lab = await newLab();
+    await run(lab, ["auto", "enable", "--json"], new AppDriver());
+    const driver = new AppDriver(async (question) => {
+      await run(lab, ["auto", "disable", "--json"], new AppDriver());
+      return approve(question);
+    });
+    // When
+    await run(lab, ["settings", "set", "wake.mode", "resume", "--events", "jsonl"], driver);
+    // Then
+    expect(driver.error()?.code).toBe("state-changed");
+    expect(await readAuto(lab)).toMatchObject({
+      enabled: false,
+      unattended: false,
+      wake: { mode: "notify" },
+    });
+  });
+
+  it("given the owner deciding on auto enable, when another setting changes meanwhile, then it is state-changed and that change is kept", async () => {
+    // Given
+    const lab = await newLab();
+    await run(lab, ["settings", "set", "thresholdPercent", "80", "--json"], new AppDriver());
+    const driver = new AppDriver(async (question) => {
+      await run(lab, ["settings", "set", "thresholdPercent", "60", "--json"], new AppDriver());
+      return approve(question);
+    });
+    // When
+    await run(lab, ["auto", "enable", "--events", "jsonl"], driver);
+    // Then
+    expect(driver.error()?.code).toBe("state-changed");
+    expect(await readAuto(lab)).toMatchObject({ enabled: false, thresholdPercent: 60 });
+  });
+
+  it("given a change made while nobody was asked, when two settings are set one after the other, then both are kept (read, change, write under the lock)", async () => {
+    // Given
+    const lab = await newLab();
+    // When
+    await Promise.all([
+      run(lab, ["settings", "set", "thresholdPercent", "70", "--json"], new AppDriver()),
+      run(lab, ["settings", "set", "minMinutesBetweenSwaps", "15", "--json"], new AppDriver()),
+    ]);
+    // Then
+    expect(await readAuto(lab)).toMatchObject({ thresholdPercent: 70, minMinutesBetweenSwaps: 15 });
+  });
+
+  it("given wake.mode=resume with a prompt and a threshold, when auto enable asks, then the button text says the limit, the resume and the whole prompt", async () => {
+    // Given
+    const lab = await newLab();
+    const driver = new AppDriver();
+    // When
+    await run(
+      lab,
+      [
+        "auto",
+        "enable",
+        "--threshold",
+        "70",
+        "--wake-mode",
+        "resume",
+        "--wake-prompt",
+        LONG_PROMPT,
+        "--events",
+        "jsonl",
+      ],
+      driver,
+    );
+    // Then
+    const summary = String(driver.lines.find((line) => line.event === "confirm-required")?.summary);
+    expect(summary).toContain("70%");
+    expect(summary).toContain("resume");
+    expect(summary).toContain(LONG_PROMPT);
+    expect(driver.result()).toMatchObject({ enabled: true });
+  });
+
+  it("given wake.mode=resume already set, when autoSwap=true is set, then the button text also says what the resume will type", async () => {
+    // Given
+    const lab = await newLab();
+    await run(lab, ["settings", "set", "wake.mode", "resume", "--events", "jsonl"], new AppDriver(approve));
+    await run(
+      lab,
+      ["settings", "set", "wake.prompt", "carry on", "--events", "jsonl"],
+      new AppDriver(approve),
+    );
+    const driver = new AppDriver();
+    // When
+    await run(lab, ["settings", "set", "autoSwap", "true", "--events", "jsonl"], driver);
+    // Then
+    const summary = String(driver.lines.find((line) => line.event === "confirm-required")?.summary);
+    expect(summary).toContain("resume");
+    expect(summary).toContain("carry on");
+  });
+
+  it("given a 500 character prompt, when wake.prompt is set in the app mode, then the button shows all of it and the log keeps only its length and hash", async () => {
+    // Given
+    const lab = await newLab();
+    const prompt = LONG_PROMPT.padEnd(480, "x");
+    const driver = new AppDriver();
+    // When
+    await run(lab, ["settings", "set", "wake.prompt", prompt, "--events", "jsonl"], driver);
+    // Then
+    const summary = String(driver.lines.find((line) => line.event === "confirm-required")?.summary);
+    expect(summary).toContain(prompt);
+    const events = await readFile(lab.paths.eventsFile, "utf8");
+    expect(events).not.toContain("keep going");
+    expect(events).toContain(`length ${prompt.length}`);
+    expect(events).toMatch(/sha256 [0-9a-f]{12}/u);
+  });
+
+  it("given auto enable with a prompt in the app mode, when it finishes, then the log does not hold the prompt", async () => {
+    // Given
+    const lab = await newLab();
+    // When
+    await run(
+      lab,
+      ["auto", "enable", "--wake-mode", "resume", "--wake-prompt", LONG_PROMPT, "--events", "jsonl"],
+      new AppDriver(),
+    );
+    // Then
+    expect(await readFile(lab.paths.eventsFile, "utf8")).not.toContain("keep going");
+  });
+});
