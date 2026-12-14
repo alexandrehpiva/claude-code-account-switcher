@@ -28,6 +28,8 @@ import type { AccountChooser } from "../launcher/ports.js";
 import { createNotifier } from "../notify/create-notifier.js";
 import { stderrTerminalWriter } from "../notify/fallback-notifier.js";
 import type { Notifier } from "../notify/notifier.js";
+import { osChannelFor } from "../notify/os-real.js";
+import { resolveNotifySettings } from "../notify/settings.js";
 import { WA_PROGRAM } from "../notify/whatsapp-notifier.js";
 import { UserFacingError } from "../registry/user-error.js";
 import { checkRouter } from "../router/router-check.js";
@@ -98,6 +100,7 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
     extensionsDirs.at(-1) ?? join(env.CCA_USER_HOME ?? homedir(), ".vscode", "extensions");
   const resolveExecutable = deps.resolveExecutable ?? executableFinder(searchPathOf(env));
   const fileExists = deps.fileExists ?? fileExistsAt;
+  const osChannel = osChannelFor(deps.os, process.env, resolveExecutable);
 
   async function loadConfig(authFile: string): Promise<AutoConfig | null> {
     try {
@@ -125,7 +128,8 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
       createNotifier({
         runner: commands,
         resolveExecutable,
-        customCommand: config?.notify?.command ?? null,
+        settings: resolveNotifySettings(config?.notify),
+        ...(osChannel === undefined ? {} : { os: osChannel }),
         writeTerminal: deps.writeTerminal === undefined ? stderrTerminalWriter() : deps.writeTerminal,
         log: stamp,
       });
@@ -154,6 +158,7 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
         commands,
         resolveExecutable,
         config,
+        ...(osChannel === undefined ? {} : { os: osChannel }),
         uid,
         platform,
         plistExists,
@@ -488,8 +493,8 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
         const config = await loadConfig(paths.autoConfigFile);
         const result = await installGuardSchedule(await scheduleContext(), {
           claudeProgram: deps.claudeCommand ?? "claude",
-          notifyProgram: config?.notify?.command[0] ?? null,
-          optionalPrograms: config?.notify == null ? [WA_PROGRAM] : [],
+          notifyProgram: config?.notify?.command?.[0] ?? null,
+          optionalPrograms: config?.notify?.command === undefined ? [WA_PROGRAM] : [],
         });
         for (const message of result.messages) (result.ok ? io.out : io.err)(message);
         setExitCode(result.ok ? 0 : 1);

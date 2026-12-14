@@ -20,7 +20,9 @@ import {
 import type { ClockPort } from "../core/types.js";
 import { appendGuardEvent } from "../integration/events.js";
 import { raiseAlarm } from "../notify/alarm.js";
+import { alarmRouteOf } from "../notify/alarm-route.js";
 import type { ExecutableResolver } from "../notify/notifier.js";
+import type { OsChannelDeps } from "../notify/os-channel.js";
 import { GUARD_INTERVAL_SECONDS, GUARD_LAUNCH_AGENT_LABEL, GuardEventType } from "./constants.js";
 import {
   type GuardState,
@@ -230,6 +232,8 @@ export interface WatchdogDeps {
   readonly commands: CommandRunner;
   readonly resolveExecutable: ExecutableResolver;
   readonly config: AutoConfig;
+  /** The desktop notification channel; absent = none. */
+  readonly os?: OsChannelDeps;
   readonly uid: number;
   /** Default: macOS. On Linux the jobs are systemd user units. */
   readonly platform?: PlatformName;
@@ -372,6 +376,7 @@ export async function runWatchdog(deps: WatchdogDeps): Promise<WatchdogReport> {
       runner: deps.commands,
       resolveExecutable: deps.resolveExecutable,
       sessionId: deps.config.alarmSessionId,
+      route: alarmRouteOf(deps.config.notify, deps.os),
       text,
     });
     // An alert that could not go out is retried on the next run; only a sent one counts as told.
@@ -463,6 +468,8 @@ export interface GuardHeartbeatDeps {
   readonly commands: CommandRunner;
   readonly resolveExecutable: ExecutableResolver;
   readonly config: AutoConfig;
+  /** The desktop notification channel; absent = none. */
+  readonly os?: OsChannelDeps;
   readonly uid: number;
   readonly platform?: PlatformName;
   readonly guardPlistExists: boolean;
@@ -509,6 +516,7 @@ export async function checkGuardHeartbeat(deps: GuardHeartbeatDeps): Promise<"ok
     runner: deps.commands,
     resolveExecutable: deps.resolveExecutable,
     sessionId: deps.config.alarmSessionId,
+    route: alarmRouteOf(deps.config.notify, deps.os),
     text: `Alerta cca: o guard (${jobName(deps.platform ?? Platform.Macos, ScheduledJob.Guard)}), que vigia o monitor das contas, está sem rodar há ${describeSilence(guard.silentSeconds ?? 0)}. ${outcome} O monitor continua medindo; só perdeu o vigia dele.`,
   });
   deps.log(`watchdog: the guard has been silent for ${guard.silentSeconds} s; ${outcome}`);

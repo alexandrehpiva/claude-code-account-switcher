@@ -9,6 +9,7 @@ import { type CcaEnv, type CcaPaths, searchPathOf } from "../core/paths.js";
 import { type PlatformName, platformOf } from "../core/platform.js";
 import { type ClockPort, systemClock } from "../core/types.js";
 import { createKeychain } from "../keychain/factory.js";
+import { osChannelFor } from "../notify/os-real.js";
 import { UserFacingError } from "../registry/user-error.js";
 import { ClaudeCapacityJudge } from "./claude-capacity.js";
 import { ANTHROPIC_UPSTREAM_URL, RouterReason, RouterRoute } from "./constants.js";
@@ -122,6 +123,7 @@ function buildGate(
         config: new AutoConfigStore(paths.autoConfigFile),
         runner: commands,
         resolveExecutable: executableFinder(searchPathOf(env)),
+        ...osOptionOf(osChannelFor(undefined, process.env, executableFinder(searchPathOf(env)))),
       }),
     activeAccount: () => capacity.activeAccountId(),
     invalidate: () => credentials.invalidate(),
@@ -154,4 +156,8 @@ export function createRouterServer(paths: CcaPaths, overrides: RouterServerOverr
     state: new RouterStateFile(paths.routerStateFile),
     ...(gate === undefined ? {} : { interceptor: gate }),
   });
+}
+
+function osOptionOf<T>(os: T | undefined): { os?: T } {
+  return os === undefined ? {} : { os };
 }

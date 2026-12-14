@@ -9,6 +9,7 @@ import { type PlatformName, platformOf } from "../core/platform.js";
 import { type ClockPort, systemClock } from "../core/types.js";
 import { createKeychain } from "../keychain/factory.js";
 import { NodeProcessRunner } from "../launcher/node-process-runner.js";
+import type { OsChannelDeps } from "../notify/os-channel.js";
 import { RegistryStore } from "../registry/store.js";
 import { registerVaultAccount } from "../registry/vault-registration.js";
 import { SourceKind, SwapOutcome } from "../swap/constants.js";
@@ -30,6 +31,8 @@ export interface SwapCliDeps {
   readonly env?: CcaEnv;
   /** Default: the platform this process runs on. Picks the login store and the scheduler (tests inject either). */
   readonly platform?: PlatformName;
+  /** Desktop notification channel. Absent = this machine's real one (unless `CCA_NOTIFY_OS=off`); null = none (tests). */
+  readonly os?: OsChannelDeps | null;
   readonly io?: SwapCliIo;
   readonly clock?: ClockPort;
   /** Interactive question to the user. Defaults to readline on the terminal. */

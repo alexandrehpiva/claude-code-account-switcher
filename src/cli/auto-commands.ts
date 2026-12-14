@@ -93,8 +93,11 @@ import { realProcessRunner } from "../meter/process-runner.js";
 import { DEFAULT_TIME_ZONE } from "../meter/time.js";
 import type { ProcessRunner } from "../meter/usage-source.js";
 import { raiseAlarm } from "../notify/alarm.js";
+import { alarmRouteOf } from "../notify/alarm-route.js";
 import { stderrTerminalWriter } from "../notify/fallback-notifier.js";
 import type { Notifier } from "../notify/notifier.js";
+import { osChannelFor } from "../notify/os-real.js";
+import { describeNotifyConfig } from "../notify/status.js";
 import { WA_PROGRAM } from "../notify/whatsapp-notifier.js";
 import { PolicyStore } from "../policy/policy-store.js";
 import { RESERVATION_HOLDERS, ReservationStore } from "../registry/reservations.js";
@@ -592,6 +595,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
   /** The environment as a plain map: `CcaEnv` lists only the paths variables, and cca also reads CCA_AUTO_BURN_EXPIRING. */
   const env = (): Readonly<Record<string, string | undefined>> =>
     (deps.env ?? process.env) as Readonly<Record<string, string | undefined>>;
+  const osChannel = osChannelFor(deps.os, process.env, resolveExecutable);
   const configStore = (): AutoConfigStore => new AutoConfigStore(runtime.context().paths.autoConfigFile);
 
   /**
@@ -678,6 +682,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
             runner: commands,
             resolveExecutable,
             sessionId: due.config.alarmSessionId,
+            route: alarmRouteOf(due.config.notify, osChannel),
             text: `ALARM cca: ${gapLine(gap)} The active account may have reached its limit meanwhile; check cca_status and the job (${inspectHint(platform, ScheduledJob.Auto)}).`,
           });
         }
@@ -696,6 +701,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
             commands,
             resolveExecutable,
             config: due.config,
+            ...(osChannel === undefined ? {} : { os: osChannel }),
             uid,
             platform,
             guardPlistExists: await fileExistsAt(installedMarkerFile(paths, platform, ScheduledJob.Guard)),
@@ -726,6 +732,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       commands,
       platform,
       resolveExecutable,
+      ...(osChannel === undefined ? {} : { os: osChannel }),
       writeTerminal: deps.writeTerminal === undefined ? stderrTerminalWriter() : deps.writeTerminal,
       ...(deps.notifier === undefined ? {} : { notifier: deps.notifier }),
       ...(deps.wakeLauncher === undefined ? {} : { wakeLauncher: deps.wakeLauncher }),
@@ -1114,8 +1121,8 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
         const config = await configStore().load();
         const result = await installSchedule(scheduleContext(), {
           intervalSeconds: seconds,
-          notifyProgram: config?.notify?.command[0] ?? null,
-          optionalPrograms: config?.notify == null ? [WA_PROGRAM] : [],
+          notifyProgram: config?.notify?.command?.[0] ?? null,
+          optionalPrograms: config?.notify?.command === undefined ? [WA_PROGRAM] : [],
           claudeProgram: deps.claudeCommand ?? "claude",
         });
         for (const message of result.messages) (result.ok ? io.out : io.err)(message);
@@ -1225,11 +1232,9 @@ function describeConfig(config: AutoConfig, env: Readonly<Record<string, string 
     `Worst-window threshold (5 h or week): ${config.thresholdPercent}% (default ${DEFAULT_THRESHOLD_PERCENT}%)`,
     `Minimum interval between swaps: ${config.minMinutesBetweenSwaps} min (no effect when the active account is blocked)`,
     `Preferred class: ${config.preferClass}; goes back to it with ${config.returnMarginPercent}% headroom below the threshold`,
-    `Notification: ${
-      config.notify === null
-        ? "WhatsApp Agent Assistant when it is installed, fallback terminal/log"
-        : `custom command ${config.notify.command.join(" ")}`
-    }`,
+    ...describeNotifyConfig(config.notify).map((line, index) =>
+      index === 0 ? `Notification: ${line}` : line,
+    ),
     `Near reset: 5 h window within ${config.nearResetFiveHourMinutes} min (default ${DEFAULT_NEAR_RESET_FIVE_HOUR_MINUTES}) or week within ${config.nearResetWeekHours} h (default ${DEFAULT_NEAR_RESET_WEEK_HOURS}); the active account stays until ${config.nearResetCeilingPercent}% (default ${DEFAULT_NEAR_RESET_CEILING_PERCENT}%)`,
     `Minimum headroom of a destination account: ${config.minCandidateSlackPercent}% (default ${DEFAULT_MIN_CANDIDATE_SLACK_PERCENT}%); with the active account blocked, at 99% or about to overflow: ${config.emergencySlackPercent}% (default ${DEFAULT_EMERGENCY_SLACK_PERCENT}%)`,
     `Minimum gain of a destination above the threshold: ${config.minDestinationGainPercent} points lighter than the active account (default ${DEFAULT_MIN_DESTINATION_GAIN_PERCENT}; an emergency takes any lighter one)`,

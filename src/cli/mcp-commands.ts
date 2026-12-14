@@ -12,6 +12,9 @@ import { DEFAULT_TIME_ZONE } from "../meter/time.js";
 import type { ProcessRunner } from "../meter/usage-source.js";
 import { createNotifier } from "../notify/create-notifier.js";
 import type { ExecutableResolver } from "../notify/notifier.js";
+import { OsChannel } from "../notify/os-channel.js";
+import { osChannelFor } from "../notify/os-real.js";
+import { resolveNotifySettings } from "../notify/settings.js";
 import { createSwapRuntime, type SwapCliDeps } from "./swap-commands.js";
 
 /** Version of the installed package (`dist/cli` and `src/cli` both sit two folders below `package.json`). */
@@ -52,12 +55,15 @@ export function registerMcpCommands(program: Command, deps: McpCliDeps = {}): vo
       const clock = deps.clock ?? systemClock;
       const configStore = new AutoConfigStore(paths.autoConfigFile);
       const config = await configStore.load().catch(() => null);
+      const resolveExecutable = deps.resolveExecutable ?? executableFinder(searchPathOf(deps.env));
+      const osChannel = osChannelFor(deps.os, process.env, resolveExecutable);
       const notifier = createNotifier({
         runner: deps.commandRunner ?? realCommandRunner,
-        customCommand: config?.notify?.command ?? null,
+        settings: resolveNotifySettings(config?.notify),
+        ...(osChannel === undefined ? {} : { os: osChannel }),
         writeTerminal: null,
         log: () => undefined,
-        resolveExecutable: deps.resolveExecutable ?? executableFinder(searchPathOf(deps.env)),
+        resolveExecutable,
       });
       const tools = createCcaTools({
         paths,
@@ -69,6 +75,7 @@ export function registerMcpCommands(program: Command, deps: McpCliDeps = {}): vo
         configStore,
         notifier,
         env: (deps.env ?? process.env) as Readonly<Record<string, string | undefined>>,
+        ...(osChannel === undefined ? {} : { ask: (request) => new OsChannel(osChannel).ask(request) }),
       });
       const server = new McpServer(tools, deps.version ?? packageVersion(), (line) =>
         process.stdout.write(`${line}\n`),
