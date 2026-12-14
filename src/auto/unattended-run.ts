@@ -12,8 +12,11 @@ import { bothWindowsMeasured, headroomPercent } from "../meter/usage-math.js";
 import { MeterOrigin } from "../meter/usage-meter.js";
 import type { ProcessRunner } from "../meter/usage-source.js";
 import { raiseAlarm } from "../notify/alarm.js";
+import { alarmRouteOf } from "../notify/alarm-route.js";
 import { createNotifier } from "../notify/create-notifier.js";
 import { type ExecutableResolver, type Notifier, NotifyChannel } from "../notify/notifier.js";
+import type { OsChannelDeps } from "../notify/os-channel.js";
+import { NotifyKind, resolveNotifySettings } from "../notify/settings.js";
 import { PolicyStore } from "../policy/policy-store.js";
 import { ReservationStore } from "../registry/reservations.js";
 import { SwapOutcome } from "../swap/constants.js";
@@ -113,6 +116,8 @@ export interface UnattendedContext {
   readonly commands: CommandRunner;
   /** Tests only: replaces the notification sending. Default: `notify.command` from auto.json, else WhatsApp with fallback. */
   readonly notifier?: Notifier;
+  /** The desktop notification channel of this machine; absent = none (tests). */
+  readonly os?: OsChannelDeps;
   /** Finds `wa` (and any program) on the PATH. Absent = `wa` counts as not installed. */
   readonly resolveExecutable?: ExecutableResolver;
   /** Terminal for the fallback notification; null/absent = no terminal. */
@@ -491,15 +496,16 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
     context.notifier ??
     createNotifier({
       runner: context.commands,
-      customCommand: config.notify?.command ?? null,
+      settings: resolveNotifySettings(config.notify),
+      ...(context.os === undefined ? {} : { os: context.os }),
       writeTerminal: context.writeTerminal ?? null,
       log,
       ...(context.resolveExecutable === undefined ? {} : { resolveExecutable: context.resolveExecutable }),
     });
   /** Sends the notification. `true` = handled (delivered or shown by the fallback): the situation is not retried. */
-  const notify = async (text: string): Promise<boolean> => {
+  const notify = async (text: string, kind: NotifyKind = NotifyKind.Refusal): Promise<boolean> => {
     try {
-      const channel = await notifier.send(text);
+      const channel = await notifier.send(text, kind);
       const action = channel === NotifyChannel.Fallback ? NOTIFY_FALLBACK : NOTIFY_SENT;
       await events.append(notifyEvent(config, clock.now(), decision, action, text, origin, channel));
       return true;
@@ -569,6 +575,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
       runner: context.commands,
       ...(context.resolveExecutable === undefined ? {} : { resolveExecutable: context.resolveExecutable }),
       sessionId: config.alarmSessionId,
+      route: alarmRouteOf(config.notify, context.os),
       text: recoveredAlarmText(
         snapshot.views,
         activeId,
@@ -732,6 +739,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
     const notified = await notify(
       swapDoneText(snapshot.views, decision, context.timeZone) +
         (slow ? slowSwapSuffix(delivery.elapsedMs, delivery.attempts) : ""),
+      NotifyKind.Swap,
     );
     if (!allSpent) await announceRecovery(decision.to);
     await wakeSessions(WakeTrigger.Swap, decision.to, false);
@@ -941,6 +949,7 @@ async function alarmIfStuck(
             ? {}
             : { resolveExecutable: context.resolveExecutable }),
           sessionId: null,
+          route: alarmRouteOf(context.config.notify, context.os),
           text: measurementRecoveredText(views, activeId),
         });
       }
@@ -953,6 +962,7 @@ async function alarmIfStuck(
     runner: context.commands,
     ...(context.resolveExecutable === undefined ? {} : { resolveExecutable: context.resolveExecutable }),
     sessionId: config.alarmSessionId,
+    route: alarmRouteOf(context.config.notify, context.os),
     text,
   });
   context.log(

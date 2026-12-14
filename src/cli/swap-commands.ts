@@ -7,6 +7,7 @@ import { type CcaEnv, resolvePaths } from "../core/paths.js";
 import { type ClockPort, systemClock } from "../core/types.js";
 import { createKeychain } from "../keychain/factory.js";
 import { NodeProcessRunner } from "../launcher/node-process-runner.js";
+import type { OsChannelDeps } from "../notify/os-channel.js";
 import { RegistryStore } from "../registry/store.js";
 import { registerVaultAccount } from "../registry/vault-registration.js";
 import { SourceKind, SwapOutcome } from "../swap/constants.js";
@@ -26,6 +27,8 @@ export interface SwapCliIo {
 
 export interface SwapCliDeps {
   readonly env?: CcaEnv;
+  /** Desktop notification channel. Absent = this machine's real one (unless `CCA_NOTIFY_OS=off`); null = none (tests). */
+  readonly os?: OsChannelDeps | null;
   readonly io?: SwapCliIo;
   readonly clock?: ClockPort;
   /** Interactive question to the user. Defaults to readline on the terminal. */

@@ -7,6 +7,8 @@ import { systemClock } from "../core/types.js";
 import { createNotifier } from "../notify/create-notifier.js";
 import { stderrTerminalWriter } from "../notify/fallback-notifier.js";
 import type { Notifier } from "../notify/notifier.js";
+import { osChannelFor } from "../notify/os-real.js";
+import { resolveNotifySettings } from "../notify/settings.js";
 import { UserFacingError } from "../registry/user-error.js";
 import { systemProcessAlive } from "../swap/lock.js";
 import { DetachedClaudeLauncher, type WakeLauncher } from "../wake/detached-launcher.js";
@@ -153,6 +155,7 @@ export function registerWakeCommands(program: Command, deps: WakeCliDeps = {}): 
       const paths = resolvePaths(deps.env);
       const commands = deps.commandRunner ?? realCommandRunner;
       const resolveExecutable = deps.resolveExecutable ?? executableFinder(searchPathOf(deps.env));
+      const osChannel = osChannelFor(deps.os, process.env, resolveExecutable);
       const claude = (await resolveExecutable("claude")) ?? deps.claudeCommand ?? "claude";
       const stamp = (line: string): void => io.out(`[${clock.now().toISOString()}] ${line}`);
       const result = await runWake({
@@ -163,7 +166,8 @@ export function registerWakeCommands(program: Command, deps: WakeCliDeps = {}): 
           deps.notifier ??
           createNotifier({
             runner: commands,
-            customCommand: config.notify?.command ?? null,
+            settings: resolveNotifySettings(config.notify),
+            ...(osChannel === undefined ? {} : { os: osChannel }),
             writeTerminal: deps.writeTerminal === undefined ? stderrTerminalWriter() : deps.writeTerminal,
             log: stamp,
             resolveExecutable,

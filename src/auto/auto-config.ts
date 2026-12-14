@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { notifySchema } from "../notify/settings.js";
 import { readJsonIfExists, writeJsonAtomic } from "../registry/atomic-file.js";
 import { accountClassSchema } from "../registry/schema.js";
 import { UserFacingError } from "../registry/user-error.js";
@@ -85,12 +86,6 @@ export const DEFAULT_URGENT_RECENT_WRITE_MS = 2000;
 export const DEFAULT_RUN_LOCK_WAIT_SECONDS = 30;
 /** An urgent swap that needed at least this many seconds is mentioned in the notification. */
 export const DEFAULT_SWAP_SLOW_NOTIFY_SECONDS = 30;
-
-/**
- * Advanced override: a custom notification program (argv, no shell; the text goes through stdin). When absent
- * (the default), notifications go through the WhatsApp Agent Assistant when it is installed.
- */
-const notifySchema = z.strictObject({ command: z.array(z.string().min(1)).min(1) });
 
 /**
  * `off`: never wake. `notify`: one message listing the stopped sessions. `resume`: also resume, with `claude --resume`,
