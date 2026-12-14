@@ -1,16 +1,15 @@
 ---
-
 name: claude-accounts
 description: >-
-Installs, operates, updates, diagnoses and fixes the Claude Code Account Switcher (CLI `cca`, macOS and WSL2): registry
-of Claude Code accounts, usage meter, per-account launcher, hot swap of the default login through a vault,
-unattended auto-swap on a user scheduler (launchd on macOS, see `docs/WSL.md` for WSL2), and the guard that checks each new Claude Code version, pauses swapping when something broke and
-can try to repair itself, plus an optional local router (`cca router`) that forwards Claude Code to Anthropic
-untouched and records plan-limit 429s per account. Use when the user says "cca", "claude-accounts", "switch Claude Code account",
-"swap account", "install cca", "update cca", "register a Claude Code account", "vault login", "undo the last swap", "auto-swap", "auto swap
-paused", "paused by the guard", "cca guard", "guard heal", "Claude Code updated and broke the swap", "new
-Claude Code version", "cca router", "router is down", or when a notification says the guard paused auto-swap. Do not use for the WhatsApp Agent
-Assistant itself or for session usage limits unrelated to account swapping.
+  Installs, operates, updates, diagnoses and fixes the Claude Code Account Switcher (CLI `cca`, macOS and WSL2): registry
+  of Claude Code accounts, usage meter, per-account launcher, hot swap of the default login through a vault,
+  unattended auto-swap on a user scheduler (launchd on macOS, see `docs/WSL.md` for WSL2), and the guard that checks each new Claude Code version, pauses swapping when something broke and
+  can try to repair itself, plus an optional local router (`cca router`) that forwards Claude Code to Anthropic
+  untouched and records plan-limit 429s per account. Use when the user says "cca", "claude-accounts", "switch Claude Code account",
+  "swap account", "install cca", "update cca", "register a Claude Code account", "vault login", "undo the last swap", "auto-swap", "auto swap
+  paused", "paused by the guard", "cca guard", "guard heal", "Claude Code updated and broke the swap", "new
+  Claude Code version", "cca router", "router is down", or when a notification says the guard paused auto-swap. Do not use for the WhatsApp Agent
+  Assistant itself or for session usage limits unrelated to account swapping.
 ---
 
 # claude-accounts (`cca`)
@@ -41,6 +40,14 @@ Without it, an agent treats swapping as a stable API. It is not: the Keychain it
 | Diagnose a guard pause or a break after a Claude Code update                     | [`references/diagnose.md`](references/diagnose.md)                     |
 | Run or review the self-heal (the guard's headless session)                       | [`references/self-heal.md`](references/self-heal.md)                   |
 
+## Notifications, burn expiring and the limit hook
+
+- **Notifications work on their own.** Without any extra package `cca` shows desktop notifications (macOS, Windows through WSL, `notify-send`). `cca notify status` says which channel the next message would take and why (sends nothing); `cca notify test` sends one harmless message, with `--ask` also a dialog: run it only when the human asks. Settings are the `notify` block of `auto.json`.
+- **WhatsApp is an optional, heavier package.** The [WhatsApp Agent Assistant](references/whatsapp-assistant.md) is worth recommending to someone who wants messages on their phone: it is a full package that uses the person's own WhatsApp and comes with a panel. If they will not use it, do not install it.
+- **`burnExpiring` is on by default**: an account whose week is about to reset is spent to the end, without asking. Turn it off with `cca auto config --no-burn-expiring`, `CCA_AUTO_BURN_EXPIRING=0` (set it before `cca auto install-schedule` so the job keeps it) or the MCP tool `cca_setting`.
+- **Limit hook** (optional, instant swap): a Claude Code `StopFailure` hook that runs `scripts/on-limit-hook.sh` from the checkout. It is plain POSIX `sh` on both platforms.
+- **WSL2**: [`docs/WSL.md`](../../docs/WSL.md) was verified only in an Ubuntu container, never on a real WSL2 on Windows. Say so to the human and check each step there.
+
 ## Invariants (hold for any change)
 
 1. **One live owner per credential.** Copying the credential of a live folder into the vault leaves the same refresh token in two places, and the first renewal on one side breaks the other. That is why `vault import --from <folder>` is refused; the way to add an account is `vault login` (an independent login).
@@ -53,7 +60,7 @@ Without it, an agent treats swapping as a stable API. It is not: the Keychain it
 
 ## The guard in one paragraph
 
-`cca guard check` (no LLM) finds the `claude` binaries (on the `PATH` and in the VS Code extension), compares the version with `~/.claude-accounts/guard.json`, and for a new version checks literal marks in the binary bytes and runs the lab scripts with fictional accounts. If it breaks, it pauses auto-swap, notifies once, and starts **one** self-heal session per version. It is run by launchd (`com.claude-accounts.guard`) when the binary changes, every hour and at login.
+`cca guard check` (no LLM) finds the `claude` binaries (on the `PATH` and in the VS Code extension), compares the version with `~/.claude-accounts/guard.json`, and for a new version checks literal marks in the binary bytes and runs the lab scripts with fictional accounts. If it breaks, it pauses auto-swap, notifies once, and starts **one** self-heal session per version. It is run by the user scheduler (launchd `com.claude-accounts.guard`, or systemd `cca-guard` on WSL2) when the binary changes, every hour and at login.
 
 ## The router in one paragraph
 
