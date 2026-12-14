@@ -14,9 +14,11 @@ export interface StaticMark {
 }
 
 const MACOS_ONLY: readonly PlatformName[] = [Platform.Macos];
+const LINUX_ONLY: readonly PlatformName[] = [Platform.Linux];
 
 /**
- * Marks verified against the bytes of the `claude` binary (checked on versions 2.1.332 and 2.1.339).
+ * Marks verified against the bytes of the `claude` binary (checked on versions 2.1.332 and 2.1.339 for macOS, and on
+ * 2.1.346 for Linux arm64, where `.credentials.json` is present and `keychainOverflow` is not).
  *
  * Not included: `Claude Code-credentials` and the `"-credentials"` suffix. Claude Code builds the item name at
  * runtime (`Claude Code` + suffix + folder hash) and, from 2.1.339 on, the suffix no longer exists as a literal
@@ -57,6 +59,13 @@ export const STATIC_MARKS: readonly StaticMark[] = [
     id: "oauth-account-key",
     literal: "oauthAccount",
     reason: "key of .claude.json holding the account identity; the swap rewrites only this key",
+  },
+  {
+    id: "credentials-file",
+    literal: ".credentials.json",
+    reason:
+      "name of the login file Claude Code keeps on Linux (~/.claude/.credentials.json); the swap rewrites it",
+    platforms: LINUX_ONLY,
   },
   {
     id: "config-dir-env",

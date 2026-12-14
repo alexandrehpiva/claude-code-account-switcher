@@ -17,7 +17,7 @@ export class SystemdUnavailableError extends UserFacingError {}
 
 /** What to do when `systemctl --user` does not answer. Shown before anything is written. */
 export const SYSTEMD_UNAVAILABLE_MESSAGE = [
-  "systemd user services are not available here, so cca cannot schedule this job. Nothing was written.",
+  "systemd user services are not available here, so cca cannot schedule this job. No unit was written and no setting was changed.",
   "On WSL2 (Ubuntu), turn systemd on once:",
   "  1. In Ubuntu, edit /etc/wsl.conf as root (sudo nano /etc/wsl.conf) so it contains these two lines, keeping any other section:",
   "       [boot]",
@@ -269,7 +269,11 @@ export async function removeUnits(
     await rm(file, { force: true });
     removed.push(file);
   }
-  if (available) await systemctl(commands, ["daemon-reload"]).catch(() => "");
+  if (available) {
+    await systemctl(commands, ["daemon-reload"]).catch(() => "");
+    // A unit whose last run failed would otherwise stay listed as failed after its file is gone.
+    for (const name of names) await systemctl(commands, ["reset-failed", name]).catch(() => "");
+  }
   return { unloaded, available, removed };
 }
 

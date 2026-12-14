@@ -702,7 +702,9 @@ describe("guard: launchd scheduling (fakes)", () => {
 });
 
 describe("guard: Linux and WSL2 (systemd user units and no Keychain)", () => {
-  const MACOS_ONLY_MARKS = STATIC_MARKS.filter((mark) => mark.platforms !== undefined).map((mark) => mark.id);
+  const MACOS_ONLY_MARKS = STATIC_MARKS.filter((mark) => mark.platforms?.includes("macos") === true).map(
+    (mark) => mark.id,
+  );
 
   it("given install-schedule on Linux, when it runs, then it writes the service, the timer and a path unit that watches the binary and both VS Code folders, and enables them", async () => {
     // Given
@@ -785,6 +787,19 @@ describe("guard: Linux and WSL2 (systemd user units and no Keychain)", () => {
     // Then
     expect(run.exitCode).not.toBe(0);
     expect((await readState(env)).paused).not.toBeNull();
+  });
+
+  it("given a binary without the .credentials.json mark, when checking, then Linux pauses on it and macOS does not ask for it", async () => {
+    // Given
+    const env = await setupEnv({ extension: false });
+    await env.writeBinary(join(env.lab.root, "path-bin", PATH_VERSION), ["credentials-file"]);
+    // When
+    const mac = await runGuard(env, ["check"]);
+    const linux = await runGuard(env, ["check", "--force"], { platform: "linux", extensionsDir: undefined });
+    // Then
+    expect(mac.exitCode).toBe(0);
+    expect(linux.exitCode).not.toBe(0);
+    expect(linux.out.join("\n")).toContain("credentials-file");
   });
 
   it("given guard status on Linux, when it prints, then it says which checks are skipped and why; on macOS there is no such line", async () => {

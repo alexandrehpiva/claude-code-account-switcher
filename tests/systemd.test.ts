@@ -249,7 +249,8 @@ describe("writing and removing units", () => {
     // Then
     expect(outcome.unloaded).toBe(true);
     expect(commands.verbs).toContain("--user disable --now cca-x.timer");
-    expect(commands.verbs.at(-1)).toBe("--user daemon-reload");
+    expect(commands.verbs).toContain("--user daemon-reload");
+    expect(commands.verbs.at(-1)).toBe("--user reset-failed cca-x.timer");
     await expect(stat(join(dir, "user", "cca-x.timer"))).rejects.toThrow();
   });
 

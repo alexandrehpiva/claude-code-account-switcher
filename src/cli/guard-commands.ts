@@ -306,6 +306,7 @@ export function registerGuardCommands(program: Command, deps: GuardCliDeps = {})
 
   /** Checks that only make sense on macOS, skipped on the other platform (ids, for the status line). */
   function skippedChecks(forPlatform: PlatformName): readonly string[] {
+    if (forPlatform !== Platform.Linux) return [];
     const applicable = new Set(marksFor(forPlatform).map((mark) => mark.id));
     const marks = STATIC_MARKS.filter((mark) => !applicable.has(mark.id)).map((mark) => mark.id);
     const labs = LAB_SCRIPTS.filter(
