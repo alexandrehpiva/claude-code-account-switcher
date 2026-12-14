@@ -14,7 +14,8 @@ const temporaryDirs: string[] = [];
 afterEach(async () => {
   while (temporaryDirs.length > 0) {
     const dir = temporaryDirs.pop();
-    if (dir !== undefined) await rm(dir, { recursive: true, force: true });
+    // The hook leaves detached children that may still be writing here, so the removal is retried.
+    if (dir !== undefined) await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });
 
