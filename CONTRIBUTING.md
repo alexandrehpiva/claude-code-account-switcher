@@ -4,7 +4,7 @@ Thanks for your interest in Claude Code Account Switcher (`cca`). Issues and pul
 
 ## Setup
 
-Requirements: macOS (the product's runtime target), Node.js 24 or newer (`.nvmrc`), and [pnpm](https://pnpm.io).
+Requirements: macOS or Linux (including WSL2), Node.js 24 or newer (`.nvmrc`), and [pnpm](https://pnpm.io).
 
 ```sh
 git clone <your-fork-url>
@@ -37,6 +37,8 @@ pnpm build           # compile to dist/
 pnpm check           # all of the above
 pnpm smoke           # smoke test of the built package, in full isolation
 ```
+
+Platform code takes the platform as a parameter. Test both paths on whichever system you have: pass `platform: "linux"` or `platform: "macos"` explicitly, and never call the real `launchctl` or `systemctl`.
 
 `pnpm smoke` (`scripts/smoke-test.sh`) builds the package, runs `npm pack`, installs the tarball in a temporary prefix and runs the installed `cca` with `HOME`, `CCA_HOME` and `CCA_USER_HOME` inside a temporary folder, `CCA_KEYCHAIN_BACKEND=file` and a `PATH` with no real `claude` or `wa`. It walks the whole command tree (`--help`), registers fictitious accounts, runs `status` and every `auto simulate` scenario, enables auto-swap, and then swaps an account at 95% while a background process keeps rewriting the default login, and fires ten simultaneous runs to check that exactly one swap commits. It never runs a schedule command and compares a read-only listing of your real `~/.claude-accounts` before and after. It needs network access to install the two runtime dependencies. Stop any scheduled `cca` job of your own while it runs (the real-state check would see its writes). `SMOKE_KEEP=1` keeps the temporary folder and `SMOKE_OUT_DIR=<dir>` chooses where the captured outputs go; `scripts/command-tree.sh <cli> [help-dir]` prints a CLI's recursive command tree from `--help` alone.
 
