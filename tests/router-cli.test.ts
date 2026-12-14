@@ -22,6 +22,8 @@ class FakeCommands implements CommandRunner {
   failBootout = false;
   /** `systemctl --user` does not answer (no systemd user manager). */
   failSystemctl = false;
+  /** One `systemctl --user` verb is refused while the manager answers. */
+  failSystemctlVerb: string | null = null;
   async run(command: string, args: readonly string[], input?: string): Promise<string> {
     this.calls.push({ command, args, input });
     if (command === "launchctl" && args[0] === "kickstart" && this.failKickstart) {
@@ -34,6 +36,7 @@ class FakeCommands implements CommandRunner {
       throw new CommandError("refused", "");
     }
     if (command === "systemctl" && this.failSystemctl) throw new CommandError("refused", "");
+    if (command === "systemctl" && args[1] === this.failSystemctlVerb) throw new CommandError("refused", "");
     return "";
   }
   systemctlVerbs(): string[] {
@@ -335,6 +338,28 @@ describe("cca router on Linux (systemd user service)", () => {
     expect(commands.systemctlVerbs()).toContain("--user disable --now cca-router.service");
     await expect(stat(unitFile())).rejects.toThrow();
     expect(await readSettings()).toEqual(original);
+  });
+
+  it("given systemctl refuses each step, when installing, stopping and uninstalling on Linux, then settings stay safe and each message says what happened", async () => {
+    // Given
+    commands.failSystemctlVerb = "enable";
+    // When
+    const install = await runLinuxRouter(["install"]);
+    commands.failSystemctlVerb = null;
+    await runLinuxRouter(["install"]);
+    commands.failSystemctlVerb = "stop";
+    const stop = await runLinuxRouter(["stop"]);
+    commands.failSystemctlVerb = "disable";
+    const uninstall = await runLinuxRouter(["uninstall"]);
+    commands.failSystemctlVerb = null;
+    commands.failSystemctl = true;
+    const without = await runLinuxRouter(["uninstall"]);
+    // Then
+    expect(install.exitCode).toBe(1);
+    expect(install.err.join("\n")).toContain("systemctl --user enable --now cca-router.service");
+    expect(stop.out.join("\n")).toContain("nothing to stop");
+    expect(uninstall.out.join("\n")).toContain("systemctl --user status cca-router.service");
+    expect(without.out.join("\n")).toContain("systemd is not running");
   });
 
   it("given status, start and stop on Linux, when they run, then they talk to systemd and say systemd, not launchd", async () => {

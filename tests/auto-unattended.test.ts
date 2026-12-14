@@ -794,6 +794,31 @@ describe("systemd user schedule on Linux (all with fakes)", () => {
     await expect(stat(lab.paths.systemdUserDir)).rejects.toThrow();
   });
 
+  it("given systemctl refuses to enable, when it schedules on Linux, then it exits 1 and says how to enable by hand", async () => {
+    // Given
+    const lab = await setup([{ id: "a", cls: "work" }]);
+    const commands = new FakeCommands();
+    commands.failSystemctlVerb = "enable";
+    // When
+    const run = await runCca(lab, commands, ["install-schedule"], linuxDeps());
+    // Then
+    expect(run.exitCode).toBe(1);
+    expect(run.err.join("\n")).toContain("systemctl --user enable --now cca-auto.timer");
+  });
+
+  it("given systemd refuses to stop the timer, when uninstalling on Linux, then it says how to check", async () => {
+    // Given
+    const lab = await setup([{ id: "a", cls: "work" }]);
+    const commands = new FakeCommands();
+    await runCca(lab, commands, ["install-schedule"], linuxDeps());
+    commands.failSystemctlVerb = "disable";
+    // When
+    const run = await runCca(lab, commands, ["uninstall-schedule"], linuxDeps());
+    // Then
+    expect(run.exitCode).toBe(0);
+    expect(run.out.join("\n")).toContain("systemctl --user status cca-auto.timer");
+  });
+
   it("given a missing dist/cli/main.js, when it schedules on Linux, then it refuses before touching systemctl", async () => {
     // Given
     const lab = await setup([{ id: "a", cls: "work" }]);

@@ -33,6 +33,8 @@ class FakeCommands implements CommandRunner {
   failGit = false;
   /** `systemctl --user` does not answer (WSL without systemd). */
   failSystemctl = false;
+  /** One `systemctl --user` verb is refused while the manager answers. */
+  failSystemctlVerb: string | null = null;
   /** The notify call of `wa` fails (status keeps answering). */
   failNotify = false;
   /** `wa status --json` answer. */
@@ -45,6 +47,7 @@ class FakeCommands implements CommandRunner {
     if (command === PATH_CLAUDE) return this.pathVersionOutput;
     if (command === "git" && this.failGit) throw new CommandError("failed", "");
     if (command === "systemctl" && this.failSystemctl) throw new CommandError("failed", "");
+    if (command === "systemctl" && args[1] === this.failSystemctlVerb) throw new CommandError("failed", "");
     if (command === WA_PATH && args[0] === "--version") return "wa 1.0.0";
     if (command === WA_PATH && args[0] === "status") return this.waStatus;
     if (command === WA_PATH && args[0] === "notify" && args[1] === "--help")
@@ -755,6 +758,25 @@ describe("guard: Linux and WSL2 (systemd user units and no Keychain)", () => {
     const verbs = env.commands.of("systemctl").map((call) => call.args.join(" "));
     expect(verbs).toContain("--user disable --now cca-guard.path");
     expect(verbs).toContain("--user disable --now cca-guard.timer");
+  });
+
+  it("given systemctl refuses to enable or to stop, when installing and uninstalling on Linux, then each says what to do", async () => {
+    // Given
+    const env = await setupEnv();
+    const linux = { platform: "linux" as const, extensionsDir: undefined };
+    env.commands.failSystemctlVerb = "enable";
+    // When
+    const installed = await runGuard(env, ["install-schedule"], linux);
+    env.commands.failSystemctlVerb = "disable";
+    const removed = await runGuard(env, ["uninstall-schedule"], linux);
+    env.commands.failSystemctlVerb = null;
+    env.commands.failSystemctl = true;
+    const without = await runGuard(env, ["uninstall-schedule"], linux);
+    // Then
+    expect(installed.exitCode).toBe(1);
+    expect(installed.err.join("\n")).toContain("systemctl --user enable --now cca-guard.timer");
+    expect(removed.out.join("\n")).toContain("systemctl --user status");
+    expect(without.out.join("\n")).toContain("systemd is not running");
   });
 
   it("given a Claude binary in the VS Code server folder, when checking on Linux, then it is found and verified, and a binary without the macOS Keychain marks still passes", async () => {

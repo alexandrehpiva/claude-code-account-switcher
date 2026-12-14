@@ -34,6 +34,8 @@ export class FakeCommands implements CommandRunner {
   failLaunchctl = false;
   /** `systemctl --user` does not answer (no systemd user manager, as on WSL without systemd). */
   failSystemctl = false;
+  /** One `systemctl --user` verb (for example `enable`) is refused while the manager answers. */
+  failSystemctlVerb: string | null = null;
   /** What `loginctl show-user ... --property=Linger --value` answers. */
   linger = "yes";
   /** A custom notification program (`my-notifier`) fails. */
@@ -51,6 +53,7 @@ export class FakeCommands implements CommandRunner {
     if (command === "my-notifier" && this.failCustom) throw new CommandError("failed", "");
     if (command === "launchctl" && this.failLaunchctl) throw new CommandError("failed", "");
     if (command === "systemctl" && this.failSystemctl) throw new CommandError("failed", "");
+    if (command === "systemctl" && args[1] === this.failSystemctlVerb) throw new CommandError("failed", "");
     if (command === "loginctl") return `${this.linger}\n`;
     return "";
   }
