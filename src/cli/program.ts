@@ -1,6 +1,7 @@
 import { Command, CommanderError } from "commander";
 import { AppError, type FailureSink, reportFailure } from "../app/errors.js";
 import { ErrorCode } from "../core/error-codes.js";
+import { packageVersion } from "../core/version.js";
 import { registerAppCommands } from "./app-commands.js";
 import { registerAutoCommands } from "./auto-commands.js";
 import { registerGuardCommands } from "./guard-commands.js";
@@ -19,6 +20,7 @@ export function buildProgram(): Command {
   // Usage mistakes throw instead of exiting, so `runCli` can report them in the shape the caller asked for.
   const program = new Command("cca")
     .description("Claude Code accounts: registry, usage, launcher and hot swap.")
+    .version(packageVersion(), "-V, --version", "prints the version of cca and exits")
     .exitOverride();
   registerRegistryCommands(program);
   registerLauncherCommands(program);
