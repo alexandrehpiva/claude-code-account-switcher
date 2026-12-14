@@ -8,7 +8,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- App protocol for graphical apps (`docs/APP-PROTOCOL.md`): `cca capabilities [--json]` (version, protocol, features); `--json` on `cca swap [--undo] [--dry-run]` (outcome, from, to, journalId, messages); the app mode `--events jsonl` with a structured, single-use confirmation (`confirm-required` with a nonce and a `method`, answered on standard input) on `swap`, `account add|rename|set-class|remove`, `settings set`, `auto enable|disable` and `policy set`; `cca account add <id> --class <c> --label <n> --events jsonl [--replace]` (both browser sign-ins, with `started`, `browser-url`, `code-required`, `measurement-login`, `stored` and `failed` events, never a password), `account rename`, `set-class` and `remove` (only what `cca` owns); `cca settings get|set|schema`; `cca policy set`; and `--json` on `auto|guard install-schedule|uninstall-schedule` and `router install|uninstall`. The terminal lock is unchanged, the app mode is not the default of any command and is never used by hooks, schedulers, the router or `cca mcp`. Changes made in the app mode are recorded in `events.jsonl` as `app.action` and swaps are journaled with origin `app`. The confirmation model and its limits are in `docs/adr/0001-app-mode-confirmation.md`. The live behaviour of `claude auth login` without a terminal is not verified; the login runs behind a port and is tested with a simulation.
+- Stable error codes (`docs/APP-PROTOCOL.md`) for every failure of a command with `--json` or `--events`.
 - `cca usage tokens [--from <day>] [--to <day>] [--timezone <zone>] [--no-scan] [--json]`: tokens per day, model, speed, region and account, counted from the local Claude Code session records (input, output, cache write in 5 minute and 1 hour classes, cache read, web searches). It reads only metadata and counters, streams large files, keeps an incremental cache (`usage-tokens.json`) so repeat runs read only what was appended and the totals of deleted history remain, and counts each response once across files. The account of each response is `recorded` (measured: the session wrote the account hash, or the file is in the account's folder), `timeline` (estimated from the swap journal) or `unknown`, with the share of each in the `--json` output.
+
+### Changed
+
+- A failure of a command run with `--json` is now the error envelope `{"version":1,"error":{"code","message"}}` on stdout (it used to be a plain message on stderr). The exit code is unchanged for the commands that already set one; output without `--json` is unchanged.
+- Origin `app` joins the origins of the swap journal and of `events.jsonl`, and `app.action` joins the event types.
 
 ## [0.5.0] - 2026-12-14
 

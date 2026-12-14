@@ -40,6 +40,10 @@ Without it, an agent treats swapping as a stable API. It is not: the Keychain it
 | Diagnose a guard pause or a break after a Claude Code update                     | [`references/diagnose.md`](references/diagnose.md)                     |
 | Run or review the self-heal (the guard's headless session)                       | [`references/self-heal.md`](references/self-heal.md)                   |
 
+## App protocol (for a graphical app)
+
+If the task is to build or debug an app that drives `cca`, read `docs/APP-PROTOCOL.md` in the repository: `cca capabilities --json` first, `--json` for one document, `--events jsonl` (the app mode) for events and a structured confirmation. Never use `--events jsonl` yourself to confirm an action on the owner's behalf: it exists for an app window the owner presses; the terminal rules and the MCP rules stay the ones for agents. Errors are `{"version":1,"error":{"code","message"}}`; branch on `code`, never on the message. `cca account add` never asks for a password (the person signs in in the browser), and what `claude auth login` does without a terminal is not verified live.
+
 ## Notifications, burn expiring and the limit hook
 
 - **Notifications work on their own.** Without any extra package `cca` shows desktop notifications (macOS, Windows through WSL, `notify-send`). `cca notify status` says which channel the next message would take and why (sends nothing); `cca notify test` sends one harmless message, with `--ask` also a dialog: run it only when the human asks. Settings are the `notify` block of `auto.json`.
