@@ -5,15 +5,15 @@ Keep several Claude Code accounts, see how much of each is used, and move the ma
 [![CI](https://github.com/alexandrehpiva/claude-code-account-switcher/actions/workflows/ci.yml/badge.svg)](https://github.com/alexandrehpiva/claude-code-account-switcher/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Node >= 24](https://img.shields.io/badge/node-%3E%3D24-brightgreen.svg)](package.json)
-[![Platform: macOS](https://img.shields.io/badge/platform-macOS-lightgrey.svg)](#requirements)
+[![Platform: macOS and WSL2](https://img.shields.io/badge/platform-macOS%20%7C%20WSL2-lightgrey.svg)](#requirements)
 
 ## What it is and why
 
 Claude Code accounts hit usage limits: a 5 hour window and a weekly window. If you have more than one account (for example two work accounts and a personal one), you end up logging out and in by hand, or waiting for a reset while another account sits idle.
 
-`cca` is a small macOS command line tool that:
+`cca` is a small command line tool for macOS and Linux (WSL2) that:
 
-- registers your accounts and keeps a private copy of each login in the macOS Keychain (the "vault");
+- registers your accounts and keeps a private copy of each login in the vault (the macOS Keychain; on Linux see [docs/WSL.md](docs/WSL.md));
 - measures how much of each account's 5 hour and weekly limits is used;
 - opens `claude` in the account you pick, or in the one with the most headroom;
 - swaps the account behind the default Claude Code login (terminal, VS Code panel, any `claude` started without special settings) in one step, with a journal, a backup and an undo;
@@ -40,13 +40,22 @@ It never needs your password or token typed anywhere: every login happens in you
 
 ## Requirements
 
-- macOS (the vault uses the Keychain through `/usr/bin/security`, schedules use launchd)
+- macOS (the vault uses the Keychain through `/usr/bin/security`, schedules use launchd) or Linux through WSL2 with Ubuntu (see [docs/WSL.md](docs/WSL.md) for what is implemented). Native Linux and native Windows are not supported.
 - Node.js 24 or newer
+- git
 - [pnpm](https://pnpm.io) 11 (only to build from source)
 - [Claude Code](https://docs.claude.com/en/docs/claude-code) (`claude` on your `PATH`)
 - Optional: the [WhatsApp Agent Assistant](docs/INTEGRATIONS.md) (`wa` on your `PATH`) for notifications
 
 ## Install
+
+One command (macOS and WSL2). It clones into `~/.local/share/claude-code-account-switcher`, builds, puts `cca` in `~/.local/bin` and links the Claude Code skill; it never logs in or touches your Keychain:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/alexandrehpiva/claude-code-account-switcher/main/scripts/install.sh | sh
+```
+
+Settings: `CCA_REPO_URL` (install a fork), `CCA_INSTALL_DIR`, `CCA_BIN_DIR`, `CCA_SKILLS_DIR`, `--no-skill`. Check for new releases with `cca update check` and update with `cca update apply` (nothing updates by itself; the check is cached, silent offline and sends nothing anywhere).
 
 From source:
 
@@ -66,7 +75,7 @@ npm i -g ./claude-code-account-switcher-<version>.tgz
 cca --help
 ```
 
-Auto-swap and the guard run from the built `dist/` folder, so run `pnpm build` again after you update the sources.
+Auto-swap and the guard run from the built `dist/` folder (`cca update apply` rebuilds it), so run `pnpm build` again after you update the sources.
 
 ## Quick start
 
@@ -169,7 +178,7 @@ cca auto install-schedule        # launchd tick every 60 seconds; --every change
 cca auto config                  # shows the authorization and parameters
 cca auto status                  # last scheduled tick, next check; warns when the monitor is silent
 cca auto simulate                # what it would do now and why; changes nothing
-cca auto simulate --scenario parallel-agents   # also: near-ceiling, blocked, incident-90-to-100, pro-exhausting, rising-43, incident-all-blocked-then-restore, candidate-ignored-before-block, pro-burst-after-swap (fictional accounts)
+cca auto simulate --scenario parallel-agents   # also: burn-expiring, near-ceiling, blocked, incident-90-to-100, pro-exhausting, rising-43, incident-all-blocked-then-restore, candidate-ignored-before-block, pro-burst-after-swap (fictional accounts)
 ```
 
 Turn it off with `cca auto disable` (the schedule keeps running but does nothing) and remove the job with `cca auto uninstall-schedule`. Undo the last swap with `cca swap --undo --live`.
@@ -181,6 +190,8 @@ The goal is to swap before the limit is hit, not after:
 - **Capacity.** Percentages of different plans are not the same number of tokens, so the destination is chosen by how long it would last under the current load (its runway), not by percentage alone. A destination that would run out in under 15 minutes is passed over for one that lasts; if none does, the longest is used and the notification says how long it will last. An exit at the threshold, or an account about to run out, is not held by the minimum interval between swaps.
 - **Blocked.** A blocked active account is swapped immediately, skipping the minimum interval between swaps and the wait for the next check, as soon as an account with headroom exists. If the blocked account no longer answers the usage command, the last measurement that showed it at the ceiling is used.
 - **Adaptive checks.** launchd ticks every 60 seconds; each run decides from `nextCheckAt` in `auto-state.json` whether to measure or exit at once. The wait is 30 seconds near an exit or when usage rises fast, and up to 300 seconds when idle; a scheduled run measures for real but never twice within 30 seconds. Frequent measurement runs `claude -p /usage` more often, so `--check-min-seconds`, `--min-measure-seconds` and `--every` let you trade reaction time for load.
+
+- **Burn expiring.** On by default: an account whose week resets within 12 hours is used to its limit, ignoring the threshold. When its 5 hour window blocks, another account takes over, and it comes back when the window reopens, until the week resets. It never asks you anything. Turn it off with `cca auto enable --no-burn-expiring`, `cca auto config --no-burn-expiring`, `CCA_AUTO_BURN_EXPIRING=0` or the `cca_setting` MCP tool.
 
 Each of these has a flag on `cca auto enable` (`--ceiling`, `--safety-margin`, `--projection-safety-factor`, `--check-min-seconds`, `--check-max-seconds`, and more) and is shown by `cca auto config`. The formulas, defaults and examples are in [docs/SMART-SWAP.md](docs/SMART-SWAP.md).
 
@@ -280,6 +291,7 @@ If `wa` is missing, not connected, too old for `--source` or fails, `cca` works 
 - `cca_recommend` names the best destination.
 - `cca_swap` (`requestedBy` required, optional `to`, `dryRun`, `waitSeconds`) swaps only to a registered account measured now in **both** windows with real headroom. It makes the same backup and identity check as the terminal, retries while open sessions write the slot, writes `requestedBy` into the journal, tells the owner through `wa notify` on every swap, and allows at most three swaps in ten minutes.
 - `cca_undo` goes back to the account that was left.
+- `cca_setting` reads or changes one auto-swap setting, `burnExpiring` (`requestedBy` required to change it; journaled and told to the owner; it cannot authorize auto-swap or change anything else).
 
 Register it with `claude mcp add cca -s user -- cca mcp`.
 
@@ -366,26 +378,28 @@ Full guide: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md). The most common 
 
 ## For AI agents
 
+Give your agent this prompt to install everything (it follows the steps below and stops to ask you where a step says so):
+
+> Install the Claude Code Account Switcher from https://github.com/alexandrehpiva/claude-code-account-switcher: check my platform (macOS or WSL2), run its `scripts/install.sh`, install the `claude-accounts` skill, register `cca mcp`, then read the skill's `references/install.md` and walk me through registering my accounts (I log in in the browser; never ask me for a password or token), the folder policy, auto-swap and the guard. Check `cca update check` first. Do not swap a real account without me.
+
 Follow these steps in order. Stop and ask the human whenever a step says so.
 
-1. Install the CLI:
+1. Check the platform (macOS or WSL2 only; see `skills/claude-accounts/references/platform.md`) and the cheap update check if `cca` already exists: `cca update check`.
+
+2. Install the CLI and the skill (the installer links the skill into `~/.claude/skills`, so it stays current with the checkout):
 
    ```sh
-   git clone https://github.com/alexandrehpiva/claude-code-account-switcher.git
-   cd claude-code-account-switcher
-   pnpm install --frozen-lockfile
-   pnpm build
-   npm link
+   curl -fsSL https://raw.githubusercontent.com/alexandrehpiva/claude-code-account-switcher/main/scripts/install.sh | sh
    cca --help
    ```
 
-2. Install the skill so future sessions know how to operate `cca`:
+3. Register the MCP server so agents can swap in an emergency:
 
    ```sh
-   mkdir -p ~/.claude/skills && cp -R skills/claude-accounts ~/.claude/skills/
+   claude mcp add cca -s user -- cca mcp
    ```
 
-3. Register the accounts. The login happens in the human's browser: run the command, tell the human which account to sign in with, and wait. The human types the confirmation word where the prompt asks for it. Use ids the human chooses.
+4. Register the accounts. The login happens in the human's browser: run the command, tell the human which account to sign in with, and wait. The human types the confirmation word where the prompt asks for it. Use ids the human chooses.
 
    ```sh
    cca vault import <id-of-logged-in-account> --from slot --live
@@ -397,13 +411,13 @@ Follow these steps in order. Stop and ask the human whenever a step says so.
    These commands refuse to run without an interactive terminal; ask the human to run them in theirs if needed.
    For auto-swap, each parked account also needs a measurement folder (Quick start, step 4): run `CLAUDE_CONFIG_DIR=<folder> claude auth login` for the human to sign in, then `cca discover --folder <folder> --save`.
 
-4. Rehearse, never swap alone:
+5. Rehearse, never swap alone:
 
    ```sh
    cca swap <id> --dry-run
    ```
 
-5. Enable unattended swapping only if the human asks for it, then schedule it:
+6. Enable unattended swapping only if the human asks for it, then schedule it (tell the human that `burnExpiring` is on by default and how to turn it off):
 
    ```sh
    cca auto enable --authorized-by "<who asked, where>"
@@ -411,7 +425,7 @@ Follow these steps in order. Stop and ask the human whenever a step says so.
    cca guard install-schedule
    ```
 
-6. Verify:
+7. Verify:
 
    ```sh
    cca status
@@ -419,6 +433,8 @@ Follow these steps in order. Stop and ask the human whenever a step says so.
    cca guard status
    pnpm check          # inside the repository: lint, typecheck, tests
    ```
+
+If something breaks on this machine and the cause is in the tool, fork the repository, install from the fork, fix it with tests and offer a pull request to `develop` only with the human's yes (`skills/claude-accounts/references/contribute-fix.md`).
 
 **NEVER do:**
 

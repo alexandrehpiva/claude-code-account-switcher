@@ -111,6 +111,7 @@ export async function seedUsage(
   five: number,
   week: number | null = 0,
   resetEpoch = 1798588800,
+  weekResetEpoch = 1798588800,
 ): Promise<void> {
   await mkdir(join(lab.paths.home, "meter-input"), { recursive: true });
   const lines = [
@@ -120,7 +121,7 @@ export async function seedUsage(
   if (week !== null) {
     lines.push(
       `anthropic-ratelimit-unified-7d-utilization: ${(week / 100).toFixed(2)}`,
-      "anthropic-ratelimit-unified-7d-reset: 1798588800",
+      `anthropic-ratelimit-unified-7d-reset: ${weekResetEpoch}`,
     );
   }
   await writeFile(join(lab.paths.home, "meter-input", `${id}.txt`), `${lines.join("\n")}\n`);

@@ -23,6 +23,8 @@ export const EventType = {
   AutoNotify: "auto.notify",
   /** The scheduled monitor was silent for longer than its limit (`gapSeconds`, `previousTickAt`). */
   AutoGap: "auto.gap",
+  /** An auto-swap setting was changed through the MCP server (`reason` = `<setting>=<value>`, `message` says who asked). */
+  ConfigChange: "config.change",
 } as const;
 export type EventType = (typeof EventType)[keyof typeof EventType];
 

@@ -10,7 +10,7 @@ import { UsageCache } from "../meter/usage-cache.js";
 import { PolicyStore } from "../policy/policy-store.js";
 import { readJsonIfExists } from "../registry/atomic-file.js";
 import { UserFacingError } from "../registry/user-error.js";
-import { type AutoConfig, AutoConfigStore, defaultAutoConfig } from "./auto-config.js";
+import { type AutoConfig, AutoConfigStore, defaultAutoConfig, withEnvOverrides } from "./auto-config.js";
 import { AutoStateStore } from "./auto-state.js";
 import { describeRunwayMinutes, LoadSource, type RunwayEstimate } from "./capacity.js";
 import type { CommandRunner } from "./command-runner.js";
@@ -42,6 +42,8 @@ export interface SimulationContext {
   /** `ps`/`lsof`, read-only. */
   readonly commands: CommandRunner;
   readonly timeZone: string;
+  /** Environment overrides of auto.json (CCA_AUTO_BURN_EXPIRING); absent = none. */
+  readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
 /** Age of an account's latest measurement (the one the decision used). */
@@ -101,7 +103,7 @@ export async function simulateUnattended(context: SimulationContext): Promise<Si
   const { paths, clock, commands, timeZone } = context;
   const now = clock.now();
   const stored = await new AutoConfigStore(paths.autoConfigFile).load();
-  const config: AutoConfig = stored ?? defaultAutoConfig();
+  const config: AutoConfig = withEnvOverrides(stored ?? defaultAutoConfig(), context.env ?? {});
   const snapshot = await new AccountSource(paths).load();
   const state = await new AutoStateStore(paths.autoStateFile).load();
   const usage = applyObservedRejections(
@@ -251,12 +253,12 @@ export interface ScenarioSimulation {
 
 /** Runs a synthetic scenario with the parameters of `auto.json` (or the defaults). Touches nothing but a read of auto.json. */
 export async function simulateScenario(
-  context: Pick<SimulationContext, "paths" | "clock">,
+  context: Pick<SimulationContext, "paths" | "clock" | "env">,
   name: ScenarioName,
   outcome?: SwapOutcomeFn,
 ): Promise<ScenarioSimulation> {
   const stored = await new AutoConfigStore(context.paths.autoConfigFile).load();
-  const config = stored ?? defaultAutoConfig();
+  const config = withEnvOverrides(stored ?? defaultAutoConfig(), context.env ?? {});
   return {
     version: 1,
     simulated: true,

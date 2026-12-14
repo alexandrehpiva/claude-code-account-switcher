@@ -1,0 +1,2825 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`the decision grid, unchanged > given a grid of active and other accounts, when each is decided with the legacy rule, then every decision is the recorded one 1`] = `
+"5h 10/20m wk 10/3h other calm swap - => keep active-within-limit - 3a6a0e87
+5h 10/20m wk 10/3h other calm swap 5 => keep active-within-limit - 3a6a0e87
+5h 10/20m wk 10/3h other harvest swap - => keep active-within-limit - 3a6a0e87
+5h 10/20m wk 10/3h other harvest swap 5 => keep active-within-limit - 3a6a0e87
+5h 10/20m wk 10/3h other heavier swap - => keep active-within-limit - 3a6a0e87
+5h 10/20m wk 10/3h other heavier swap 5 => keep active-within-limit - 3a6a0e87
+5h 10/20m wk 10/3h other blocked swap - => keep active-within-limit - 3a6a0e87
+5h 10/20m wk 10/3h other blocked swap 5 => keep active-within-limit - 3a6a0e87
+5h 10/180m wk 10/3h other calm swap - => keep active-within-limit - 3a6a0e87
+5h 10/180m wk 10/3h other calm swap 5 => keep active-within-limit - 3a6a0e87
+5h 10/180m wk 10/3h other harvest swap - => keep active-within-limit - 3a6a0e87
+5h 10/180m wk 10/3h other harvest swap 5 => keep active-within-limit - 3a6a0e87
+5h 10/180m wk 10/3h other heavier swap - => keep active-within-limit - 3a6a0e87
+5h 10/180m wk 10/3h other heavier swap 5 => keep active-within-limit - 3a6a0e87
+5h 10/180m wk 10/3h other blocked swap - => keep active-within-limit - 3a6a0e87
+5h 10/180m wk 10/3h other blocked swap 5 => keep active-within-limit - 3a6a0e87
+5h 10/20m wk 10/72h other calm swap - => keep active-within-limit - c3a61bb1
+5h 10/20m wk 10/72h other calm swap 5 => keep active-within-limit - c3a61bb1
+5h 10/20m wk 10/72h other harvest swap - => swap harvest-expiring b f62ee717
+5h 10/20m wk 10/72h other harvest swap 5 => keep min-interval - d7c9b0cd
+5h 10/20m wk 10/72h other heavier swap - => keep active-within-limit - c3a61bb1
+5h 10/20m wk 10/72h other heavier swap 5 => keep active-within-limit - c3a61bb1
+5h 10/20m wk 10/72h other blocked swap - => keep active-within-limit - c3a61bb1
+5h 10/20m wk 10/72h other blocked swap 5 => keep active-within-limit - c3a61bb1
+5h 10/180m wk 10/72h other calm swap - => keep active-within-limit - c3a61bb1
+5h 10/180m wk 10/72h other calm swap 5 => keep active-within-limit - c3a61bb1
+5h 10/180m wk 10/72h other harvest swap - => swap harvest-expiring b f62ee717
+5h 10/180m wk 10/72h other harvest swap 5 => keep min-interval - d7c9b0cd
+5h 10/180m wk 10/72h other heavier swap - => keep active-within-limit - c3a61bb1
+5h 10/180m wk 10/72h other heavier swap 5 => keep active-within-limit - c3a61bb1
+5h 10/180m wk 10/72h other blocked swap - => keep active-within-limit - c3a61bb1
+5h 10/180m wk 10/72h other blocked swap 5 => keep active-within-limit - c3a61bb1
+5h 10/20m wk 88/3h other calm swap - => keep stay-near-reset - 00437620
+5h 10/20m wk 88/3h other calm swap 5 => keep stay-near-reset - 00437620
+5h 10/20m wk 88/3h other harvest swap - => keep stay-near-reset - 00437620
+5h 10/20m wk 88/3h other harvest swap 5 => keep stay-near-reset - 00437620
+5h 10/20m wk 88/3h other heavier swap - => keep stay-near-reset - 00437620
+5h 10/20m wk 88/3h other heavier swap 5 => keep stay-near-reset - 00437620
+5h 10/20m wk 88/3h other blocked swap - => keep stay-near-reset - 00437620
+5h 10/20m wk 88/3h other blocked swap 5 => keep stay-near-reset - 00437620
+5h 10/180m wk 88/3h other calm swap - => keep stay-near-reset - 00437620
+5h 10/180m wk 88/3h other calm swap 5 => keep stay-near-reset - 00437620
+5h 10/180m wk 88/3h other harvest swap - => keep stay-near-reset - 00437620
+5h 10/180m wk 88/3h other harvest swap 5 => keep stay-near-reset - 00437620
+5h 10/180m wk 88/3h other heavier swap - => keep stay-near-reset - 00437620
+5h 10/180m wk 88/3h other heavier swap 5 => keep stay-near-reset - 00437620
+5h 10/180m wk 88/3h other blocked swap - => keep stay-near-reset - 00437620
+5h 10/180m wk 88/3h other blocked swap 5 => keep stay-near-reset - 00437620
+5h 10/20m wk 88/72h other calm swap - => swap exit-threshold b f25cb0c7
+5h 10/20m wk 88/72h other calm swap 5 => swap exit-threshold b f25cb0c7
+5h 10/20m wk 88/72h other harvest swap - => swap exit-threshold b b747bd0f
+5h 10/20m wk 88/72h other harvest swap 5 => swap exit-threshold b b747bd0f
+5h 10/20m wk 88/72h other heavier swap - => keep no-lighter - 326a0b33
+5h 10/20m wk 88/72h other heavier swap 5 => keep no-lighter - 326a0b33
+5h 10/20m wk 88/72h other blocked swap - => keep no-lighter - 7366708c
+5h 10/20m wk 88/72h other blocked swap 5 => keep no-lighter - 7366708c
+5h 10/180m wk 88/72h other calm swap - => swap exit-threshold b f25cb0c7
+5h 10/180m wk 88/72h other calm swap 5 => swap exit-threshold b f25cb0c7
+5h 10/180m wk 88/72h other harvest swap - => swap exit-threshold b b747bd0f
+5h 10/180m wk 88/72h other harvest swap 5 => swap exit-threshold b b747bd0f
+5h 10/180m wk 88/72h other heavier swap - => keep no-lighter - 326a0b33
+5h 10/180m wk 88/72h other heavier swap 5 => keep no-lighter - 326a0b33
+5h 10/180m wk 88/72h other blocked swap - => keep no-lighter - 7366708c
+5h 10/180m wk 88/72h other blocked swap 5 => keep no-lighter - 7366708c
+5h 10/20m wk 96/3h other calm swap - => keep stay-near-reset - 3d89e800
+5h 10/20m wk 96/3h other calm swap 5 => keep stay-near-reset - 3d89e800
+5h 10/20m wk 96/3h other harvest swap - => keep stay-near-reset - 3d89e800
+5h 10/20m wk 96/3h other harvest swap 5 => keep stay-near-reset - 3d89e800
+5h 10/20m wk 96/3h other heavier swap - => keep stay-near-reset - 3d89e800
+5h 10/20m wk 96/3h other heavier swap 5 => keep stay-near-reset - 3d89e800
+5h 10/20m wk 96/3h other blocked swap - => keep stay-near-reset - 3d89e800
+5h 10/20m wk 96/3h other blocked swap 5 => keep stay-near-reset - 3d89e800
+5h 10/180m wk 96/3h other calm swap - => keep stay-near-reset - 3d89e800
+5h 10/180m wk 96/3h other calm swap 5 => keep stay-near-reset - 3d89e800
+5h 10/180m wk 96/3h other harvest swap - => keep stay-near-reset - 3d89e800
+5h 10/180m wk 96/3h other harvest swap 5 => keep stay-near-reset - 3d89e800
+5h 10/180m wk 96/3h other heavier swap - => keep stay-near-reset - 3d89e800
+5h 10/180m wk 96/3h other heavier swap 5 => keep stay-near-reset - 3d89e800
+5h 10/180m wk 96/3h other blocked swap - => keep stay-near-reset - 3d89e800
+5h 10/180m wk 96/3h other blocked swap 5 => keep stay-near-reset - 3d89e800
+5h 10/20m wk 96/72h other calm swap - => swap exit-threshold b 26ad0d40
+5h 10/20m wk 96/72h other calm swap 5 => swap exit-threshold b 26ad0d40
+5h 10/20m wk 96/72h other harvest swap - => swap exit-threshold b a81626ce
+5h 10/20m wk 96/72h other harvest swap 5 => swap exit-threshold b a81626ce
+5h 10/20m wk 96/72h other heavier swap - => keep no-lighter - 4a92ae40
+5h 10/20m wk 96/72h other heavier swap 5 => keep no-lighter - 4a92ae40
+5h 10/20m wk 96/72h other blocked swap - => keep no-lighter - c8bd5eb8
+5h 10/20m wk 96/72h other blocked swap 5 => keep no-lighter - c8bd5eb8
+5h 10/180m wk 96/72h other calm swap - => swap exit-threshold b 26ad0d40
+5h 10/180m wk 96/72h other calm swap 5 => swap exit-threshold b 26ad0d40
+5h 10/180m wk 96/72h other harvest swap - => swap exit-threshold b a81626ce
+5h 10/180m wk 96/72h other harvest swap 5 => swap exit-threshold b a81626ce
+5h 10/180m wk 96/72h other heavier swap - => keep no-lighter - 4a92ae40
+5h 10/180m wk 96/72h other heavier swap 5 => keep no-lighter - 4a92ae40
+5h 10/180m wk 96/72h other blocked swap - => keep no-lighter - c8bd5eb8
+5h 10/180m wk 96/72h other blocked swap 5 => keep no-lighter - c8bd5eb8
+5h 86/20m wk 10/3h other calm swap - => keep stay-near-reset - 7eda1082
+5h 86/20m wk 10/3h other calm swap 5 => keep stay-near-reset - 7eda1082
+5h 86/20m wk 10/3h other harvest swap - => keep stay-near-reset - 7eda1082
+5h 86/20m wk 10/3h other harvest swap 5 => keep stay-near-reset - 7eda1082
+5h 86/20m wk 10/3h other heavier swap - => keep stay-near-reset - 7eda1082
+5h 86/20m wk 10/3h other heavier swap 5 => keep stay-near-reset - 7eda1082
+5h 86/20m wk 10/3h other blocked swap - => keep stay-near-reset - 7eda1082
+5h 86/20m wk 10/3h other blocked swap 5 => keep stay-near-reset - 7eda1082
+5h 86/180m wk 10/3h other calm swap - => swap exit-threshold b 23e6f73c
+5h 86/180m wk 10/3h other calm swap 5 => swap exit-threshold b 23e6f73c
+5h 86/180m wk 10/3h other harvest swap - => swap exit-threshold b b7be4b5c
+5h 86/180m wk 10/3h other harvest swap 5 => swap exit-threshold b b7be4b5c
+5h 86/180m wk 10/3h other heavier swap - => keep no-lighter - 692e8e8e
+5h 86/180m wk 10/3h other heavier swap 5 => keep no-lighter - 692e8e8e
+5h 86/180m wk 10/3h other blocked swap - => keep no-lighter - 1d6de1fa
+5h 86/180m wk 10/3h other blocked swap 5 => keep no-lighter - 1d6de1fa
+5h 86/20m wk 10/72h other calm swap - => keep stay-near-reset - 7eda1082
+5h 86/20m wk 10/72h other calm swap 5 => keep stay-near-reset - 7eda1082
+5h 86/20m wk 10/72h other harvest swap - => keep stay-near-reset - 7eda1082
+5h 86/20m wk 10/72h other harvest swap 5 => keep stay-near-reset - 7eda1082
+5h 86/20m wk 10/72h other heavier swap - => keep stay-near-reset - 7eda1082
+5h 86/20m wk 10/72h other heavier swap 5 => keep stay-near-reset - 7eda1082
+5h 86/20m wk 10/72h other blocked swap - => keep stay-near-reset - 7eda1082
+5h 86/20m wk 10/72h other blocked swap 5 => keep stay-near-reset - 7eda1082
+5h 86/180m wk 10/72h other calm swap - => swap exit-threshold b 23e6f73c
+5h 86/180m wk 10/72h other calm swap 5 => swap exit-threshold b 23e6f73c
+5h 86/180m wk 10/72h other harvest swap - => swap exit-threshold b b7be4b5c
+5h 86/180m wk 10/72h other harvest swap 5 => swap exit-threshold b b7be4b5c
+5h 86/180m wk 10/72h other heavier swap - => keep no-lighter - 692e8e8e
+5h 86/180m wk 10/72h other heavier swap 5 => keep no-lighter - 692e8e8e
+5h 86/180m wk 10/72h other blocked swap - => keep no-lighter - 1d6de1fa
+5h 86/180m wk 10/72h other blocked swap 5 => keep no-lighter - 1d6de1fa
+5h 86/20m wk 88/3h other calm swap - => keep stay-near-reset - 00437620
+5h 86/20m wk 88/3h other calm swap 5 => keep stay-near-reset - 00437620
+5h 86/20m wk 88/3h other harvest swap - => keep stay-near-reset - 00437620
+5h 86/20m wk 88/3h other harvest swap 5 => keep stay-near-reset - 00437620
+5h 86/20m wk 88/3h other heavier swap - => keep stay-near-reset - 00437620
+5h 86/20m wk 88/3h other heavier swap 5 => keep stay-near-reset - 00437620
+5h 86/20m wk 88/3h other blocked swap - => keep stay-near-reset - 00437620
+5h 86/20m wk 88/3h other blocked swap 5 => keep stay-near-reset - 00437620
+5h 86/180m wk 88/3h other calm swap - => keep stay-near-reset - 00437620
+5h 86/180m wk 88/3h other calm swap 5 => keep stay-near-reset - 00437620
+5h 86/180m wk 88/3h other harvest swap - => keep stay-near-reset - 00437620
+5h 86/180m wk 88/3h other harvest swap 5 => keep stay-near-reset - 00437620
+5h 86/180m wk 88/3h other heavier swap - => keep stay-near-reset - 00437620
+5h 86/180m wk 88/3h other heavier swap 5 => keep stay-near-reset - 00437620
+5h 86/180m wk 88/3h other blocked swap - => keep stay-near-reset - 00437620
+5h 86/180m wk 88/3h other blocked swap 5 => keep stay-near-reset - 00437620
+5h 86/20m wk 88/72h other calm swap - => swap exit-threshold b f25cb0c7
+5h 86/20m wk 88/72h other calm swap 5 => swap exit-threshold b f25cb0c7
+5h 86/20m wk 88/72h other harvest swap - => swap exit-threshold b b747bd0f
+5h 86/20m wk 88/72h other harvest swap 5 => swap exit-threshold b b747bd0f
+5h 86/20m wk 88/72h other heavier swap - => keep no-lighter - 326a0b33
+5h 86/20m wk 88/72h other heavier swap 5 => keep no-lighter - 326a0b33
+5h 86/20m wk 88/72h other blocked swap - => keep no-lighter - 7366708c
+5h 86/20m wk 88/72h other blocked swap 5 => keep no-lighter - 7366708c
+5h 86/180m wk 88/72h other calm swap - => swap exit-threshold b f25cb0c7
+5h 86/180m wk 88/72h other calm swap 5 => swap exit-threshold b f25cb0c7
+5h 86/180m wk 88/72h other harvest swap - => swap exit-threshold b b747bd0f
+5h 86/180m wk 88/72h other harvest swap 5 => swap exit-threshold b b747bd0f
+5h 86/180m wk 88/72h other heavier swap - => keep no-lighter - 326a0b33
+5h 86/180m wk 88/72h other heavier swap 5 => keep no-lighter - 326a0b33
+5h 86/180m wk 88/72h other blocked swap - => keep no-lighter - 7366708c
+5h 86/180m wk 88/72h other blocked swap 5 => keep no-lighter - 7366708c
+5h 86/20m wk 96/3h other calm swap - => keep stay-near-reset - 3d89e800
+5h 86/20m wk 96/3h other calm swap 5 => keep stay-near-reset - 3d89e800
+5h 86/20m wk 96/3h other harvest swap - => keep stay-near-reset - 3d89e800
+5h 86/20m wk 96/3h other harvest swap 5 => keep stay-near-reset - 3d89e800
+5h 86/20m wk 96/3h other heavier swap - => keep stay-near-reset - 3d89e800
+5h 86/20m wk 96/3h other heavier swap 5 => keep stay-near-reset - 3d89e800
+5h 86/20m wk 96/3h other blocked swap - => keep stay-near-reset - 3d89e800
+5h 86/20m wk 96/3h other blocked swap 5 => keep stay-near-reset - 3d89e800
+5h 86/180m wk 96/3h other calm swap - => keep stay-near-reset - 3d89e800
+5h 86/180m wk 96/3h other calm swap 5 => keep stay-near-reset - 3d89e800
+5h 86/180m wk 96/3h other harvest swap - => keep stay-near-reset - 3d89e800
+5h 86/180m wk 96/3h other harvest swap 5 => keep stay-near-reset - 3d89e800
+5h 86/180m wk 96/3h other heavier swap - => keep stay-near-reset - 3d89e800
+5h 86/180m wk 96/3h other heavier swap 5 => keep stay-near-reset - 3d89e800
+5h 86/180m wk 96/3h other blocked swap - => keep stay-near-reset - 3d89e800
+5h 86/180m wk 96/3h other blocked swap 5 => keep stay-near-reset - 3d89e800
+5h 86/20m wk 96/72h other calm swap - => swap exit-threshold b 26ad0d40
+5h 86/20m wk 96/72h other calm swap 5 => swap exit-threshold b 26ad0d40
+5h 86/20m wk 96/72h other harvest swap - => swap exit-threshold b a81626ce
+5h 86/20m wk 96/72h other harvest swap 5 => swap exit-threshold b a81626ce
+5h 86/20m wk 96/72h other heavier swap - => keep no-lighter - 4a92ae40
+5h 86/20m wk 96/72h other heavier swap 5 => keep no-lighter - 4a92ae40
+5h 86/20m wk 96/72h other blocked swap - => keep no-lighter - c8bd5eb8
+5h 86/20m wk 96/72h other blocked swap 5 => keep no-lighter - c8bd5eb8
+5h 86/180m wk 96/72h other calm swap - => swap exit-threshold b 26ad0d40
+5h 86/180m wk 96/72h other calm swap 5 => swap exit-threshold b 26ad0d40
+5h 86/180m wk 96/72h other harvest swap - => swap exit-threshold b a81626ce
+5h 86/180m wk 96/72h other harvest swap 5 => swap exit-threshold b a81626ce
+5h 86/180m wk 96/72h other heavier swap - => keep no-lighter - 4a92ae40
+5h 86/180m wk 96/72h other heavier swap 5 => keep no-lighter - 4a92ae40
+5h 86/180m wk 96/72h other blocked swap - => keep no-lighter - c8bd5eb8
+5h 86/180m wk 96/72h other blocked swap 5 => keep no-lighter - c8bd5eb8
+5h 97/20m wk 10/3h other calm swap - => keep stay-near-reset - cdc0734f
+5h 97/20m wk 10/3h other calm swap 5 => keep stay-near-reset - cdc0734f
+5h 97/20m wk 10/3h other harvest swap - => keep stay-near-reset - cdc0734f
+5h 97/20m wk 10/3h other harvest swap 5 => keep stay-near-reset - cdc0734f
+5h 97/20m wk 10/3h other heavier swap - => keep stay-near-reset - cdc0734f
+5h 97/20m wk 10/3h other heavier swap 5 => keep stay-near-reset - cdc0734f
+5h 97/20m wk 10/3h other blocked swap - => keep stay-near-reset - cdc0734f
+5h 97/20m wk 10/3h other blocked swap 5 => keep stay-near-reset - cdc0734f
+5h 97/180m wk 10/3h other calm swap - => swap exit-threshold b 1587c438
+5h 97/180m wk 10/3h other calm swap 5 => swap exit-threshold b 1587c438
+5h 97/180m wk 10/3h other harvest swap - => swap exit-threshold b 49322a3f
+5h 97/180m wk 10/3h other harvest swap 5 => swap exit-threshold b 49322a3f
+5h 97/180m wk 10/3h other heavier swap - => keep no-lighter - a6876cef
+5h 97/180m wk 10/3h other heavier swap 5 => keep no-lighter - a6876cef
+5h 97/180m wk 10/3h other blocked swap - => keep no-lighter - ac2e5e6e
+5h 97/180m wk 10/3h other blocked swap 5 => keep no-lighter - ac2e5e6e
+5h 97/20m wk 10/72h other calm swap - => keep stay-near-reset - cdc0734f
+5h 97/20m wk 10/72h other calm swap 5 => keep stay-near-reset - cdc0734f
+5h 97/20m wk 10/72h other harvest swap - => keep stay-near-reset - cdc0734f
+5h 97/20m wk 10/72h other harvest swap 5 => keep stay-near-reset - cdc0734f
+5h 97/20m wk 10/72h other heavier swap - => keep stay-near-reset - cdc0734f
+5h 97/20m wk 10/72h other heavier swap 5 => keep stay-near-reset - cdc0734f
+5h 97/20m wk 10/72h other blocked swap - => keep stay-near-reset - cdc0734f
+5h 97/20m wk 10/72h other blocked swap 5 => keep stay-near-reset - cdc0734f
+5h 97/180m wk 10/72h other calm swap - => swap exit-threshold b 1587c438
+5h 97/180m wk 10/72h other calm swap 5 => swap exit-threshold b 1587c438
+5h 97/180m wk 10/72h other harvest swap - => swap exit-threshold b 49322a3f
+5h 97/180m wk 10/72h other harvest swap 5 => swap exit-threshold b 49322a3f
+5h 97/180m wk 10/72h other heavier swap - => keep no-lighter - a6876cef
+5h 97/180m wk 10/72h other heavier swap 5 => keep no-lighter - a6876cef
+5h 97/180m wk 10/72h other blocked swap - => keep no-lighter - ac2e5e6e
+5h 97/180m wk 10/72h other blocked swap 5 => keep no-lighter - ac2e5e6e
+5h 97/20m wk 88/3h other calm swap - => keep stay-near-reset - dcf3d85a
+5h 97/20m wk 88/3h other calm swap 5 => keep stay-near-reset - dcf3d85a
+5h 97/20m wk 88/3h other harvest swap - => keep stay-near-reset - dcf3d85a
+5h 97/20m wk 88/3h other harvest swap 5 => keep stay-near-reset - dcf3d85a
+5h 97/20m wk 88/3h other heavier swap - => keep stay-near-reset - dcf3d85a
+5h 97/20m wk 88/3h other heavier swap 5 => keep stay-near-reset - dcf3d85a
+5h 97/20m wk 88/3h other blocked swap - => keep stay-near-reset - dcf3d85a
+5h 97/20m wk 88/3h other blocked swap 5 => keep stay-near-reset - dcf3d85a
+5h 97/180m wk 88/3h other calm swap - => keep stay-near-reset - dcf3d85a
+5h 97/180m wk 88/3h other calm swap 5 => keep stay-near-reset - dcf3d85a
+5h 97/180m wk 88/3h other harvest swap - => keep stay-near-reset - dcf3d85a
+5h 97/180m wk 88/3h other harvest swap 5 => keep stay-near-reset - dcf3d85a
+5h 97/180m wk 88/3h other heavier swap - => keep stay-near-reset - dcf3d85a
+5h 97/180m wk 88/3h other heavier swap 5 => keep stay-near-reset - dcf3d85a
+5h 97/180m wk 88/3h other blocked swap - => keep stay-near-reset - dcf3d85a
+5h 97/180m wk 88/3h other blocked swap 5 => keep stay-near-reset - dcf3d85a
+5h 97/20m wk 88/72h other calm swap - => swap exit-threshold b c312d436
+5h 97/20m wk 88/72h other calm swap 5 => swap exit-threshold b c312d436
+5h 97/20m wk 88/72h other harvest swap - => swap exit-threshold b f9421339
+5h 97/20m wk 88/72h other harvest swap 5 => swap exit-threshold b f9421339
+5h 97/20m wk 88/72h other heavier swap - => keep no-lighter - e286a341
+5h 97/20m wk 88/72h other heavier swap 5 => keep no-lighter - e286a341
+5h 97/20m wk 88/72h other blocked swap - => keep no-lighter - f5cbcece
+5h 97/20m wk 88/72h other blocked swap 5 => keep no-lighter - f5cbcece
+5h 97/180m wk 88/72h other calm swap - => swap exit-threshold b c312d436
+5h 97/180m wk 88/72h other calm swap 5 => swap exit-threshold b c312d436
+5h 97/180m wk 88/72h other harvest swap - => swap exit-threshold b f9421339
+5h 97/180m wk 88/72h other harvest swap 5 => swap exit-threshold b f9421339
+5h 97/180m wk 88/72h other heavier swap - => keep no-lighter - e286a341
+5h 97/180m wk 88/72h other heavier swap 5 => keep no-lighter - e286a341
+5h 97/180m wk 88/72h other blocked swap - => keep no-lighter - f5cbcece
+5h 97/180m wk 88/72h other blocked swap 5 => keep no-lighter - f5cbcece
+5h 97/20m wk 96/3h other calm swap - => keep stay-near-reset - dcf3d85a
+5h 97/20m wk 96/3h other calm swap 5 => keep stay-near-reset - dcf3d85a
+5h 97/20m wk 96/3h other harvest swap - => keep stay-near-reset - dcf3d85a
+5h 97/20m wk 96/3h other harvest swap 5 => keep stay-near-reset - dcf3d85a
+5h 97/20m wk 96/3h other heavier swap - => keep stay-near-reset - dcf3d85a
+5h 97/20m wk 96/3h other heavier swap 5 => keep stay-near-reset - dcf3d85a
+5h 97/20m wk 96/3h other blocked swap - => keep stay-near-reset - dcf3d85a
+5h 97/20m wk 96/3h other blocked swap 5 => keep stay-near-reset - dcf3d85a
+5h 97/180m wk 96/3h other calm swap - => keep stay-near-reset - dcf3d85a
+5h 97/180m wk 96/3h other calm swap 5 => keep stay-near-reset - dcf3d85a
+5h 97/180m wk 96/3h other harvest swap - => keep stay-near-reset - dcf3d85a
+5h 97/180m wk 96/3h other harvest swap 5 => keep stay-near-reset - dcf3d85a
+5h 97/180m wk 96/3h other heavier swap - => keep stay-near-reset - dcf3d85a
+5h 97/180m wk 96/3h other heavier swap 5 => keep stay-near-reset - dcf3d85a
+5h 97/180m wk 96/3h other blocked swap - => keep stay-near-reset - dcf3d85a
+5h 97/180m wk 96/3h other blocked swap 5 => keep stay-near-reset - dcf3d85a
+5h 97/20m wk 96/72h other calm swap - => swap exit-threshold b c312d436
+5h 97/20m wk 96/72h other calm swap 5 => swap exit-threshold b c312d436
+5h 97/20m wk 96/72h other harvest swap - => swap exit-threshold b f9421339
+5h 97/20m wk 96/72h other harvest swap 5 => swap exit-threshold b f9421339
+5h 97/20m wk 96/72h other heavier swap - => keep no-lighter - e286a341
+5h 97/20m wk 96/72h other heavier swap 5 => keep no-lighter - e286a341
+5h 97/20m wk 96/72h other blocked swap - => keep no-lighter - f5cbcece
+5h 97/20m wk 96/72h other blocked swap 5 => keep no-lighter - f5cbcece
+5h 97/180m wk 96/72h other calm swap - => swap exit-threshold b c312d436
+5h 97/180m wk 96/72h other calm swap 5 => swap exit-threshold b c312d436
+5h 97/180m wk 96/72h other harvest swap - => swap exit-threshold b f9421339
+5h 97/180m wk 96/72h other harvest swap 5 => swap exit-threshold b f9421339
+5h 97/180m wk 96/72h other heavier swap - => keep no-lighter - e286a341
+5h 97/180m wk 96/72h other heavier swap 5 => keep no-lighter - e286a341
+5h 97/180m wk 96/72h other blocked swap - => keep no-lighter - f5cbcece
+5h 97/180m wk 96/72h other blocked swap 5 => keep no-lighter - f5cbcece
+5h 100/20m wk 10/3h other calm swap - => swap exit-blocked b 574d3cf4
+5h 100/20m wk 10/3h other calm swap 5 => swap exit-blocked b 574d3cf4
+5h 100/20m wk 10/3h other harvest swap - => swap exit-blocked b 47901f80
+5h 100/20m wk 10/3h other harvest swap 5 => swap exit-blocked b 47901f80
+5h 100/20m wk 10/3h other heavier swap - => swap exit-blocked b 5d38986b
+5h 100/20m wk 10/3h other heavier swap 5 => swap exit-blocked b 5d38986b
+5h 100/20m wk 10/3h other blocked swap - => wait no-candidate - a7b8809a
+5h 100/20m wk 10/3h other blocked swap 5 => wait no-candidate - a7b8809a
+5h 100/180m wk 10/3h other calm swap - => swap exit-blocked b 574d3cf4
+5h 100/180m wk 10/3h other calm swap 5 => swap exit-blocked b 574d3cf4
+5h 100/180m wk 10/3h other harvest swap - => swap exit-blocked b 47901f80
+5h 100/180m wk 10/3h other harvest swap 5 => swap exit-blocked b 47901f80
+5h 100/180m wk 10/3h other heavier swap - => swap exit-blocked b 5d38986b
+5h 100/180m wk 10/3h other heavier swap 5 => swap exit-blocked b 5d38986b
+5h 100/180m wk 10/3h other blocked swap - => wait no-candidate - c63ddffe
+5h 100/180m wk 10/3h other blocked swap 5 => wait no-candidate - c63ddffe
+5h 100/20m wk 10/72h other calm swap - => swap exit-blocked b 574d3cf4
+5h 100/20m wk 10/72h other calm swap 5 => swap exit-blocked b 574d3cf4
+5h 100/20m wk 10/72h other harvest swap - => swap exit-blocked b 47901f80
+5h 100/20m wk 10/72h other harvest swap 5 => swap exit-blocked b 47901f80
+5h 100/20m wk 10/72h other heavier swap - => swap exit-blocked b 5d38986b
+5h 100/20m wk 10/72h other heavier swap 5 => swap exit-blocked b 5d38986b
+5h 100/20m wk 10/72h other blocked swap - => wait no-candidate - a7b8809a
+5h 100/20m wk 10/72h other blocked swap 5 => wait no-candidate - a7b8809a
+5h 100/180m wk 10/72h other calm swap - => swap exit-blocked b 574d3cf4
+5h 100/180m wk 10/72h other calm swap 5 => swap exit-blocked b 574d3cf4
+5h 100/180m wk 10/72h other harvest swap - => swap exit-blocked b 47901f80
+5h 100/180m wk 10/72h other harvest swap 5 => swap exit-blocked b 47901f80
+5h 100/180m wk 10/72h other heavier swap - => swap exit-blocked b 5d38986b
+5h 100/180m wk 10/72h other heavier swap 5 => swap exit-blocked b 5d38986b
+5h 100/180m wk 10/72h other blocked swap - => wait no-candidate - c63ddffe
+5h 100/180m wk 10/72h other blocked swap 5 => wait no-candidate - c63ddffe
+5h 100/20m wk 88/3h other calm swap - => swap exit-blocked b 574d3cf4
+5h 100/20m wk 88/3h other calm swap 5 => swap exit-blocked b 574d3cf4
+5h 100/20m wk 88/3h other harvest swap - => swap exit-blocked b 47901f80
+5h 100/20m wk 88/3h other harvest swap 5 => swap exit-blocked b 47901f80
+5h 100/20m wk 88/3h other heavier swap - => swap exit-blocked b 5d38986b
+5h 100/20m wk 88/3h other heavier swap 5 => swap exit-blocked b 5d38986b
+5h 100/20m wk 88/3h other blocked swap - => wait no-candidate - c63ddffe
+5h 100/20m wk 88/3h other blocked swap 5 => wait no-candidate - c63ddffe
+5h 100/180m wk 88/3h other calm swap - => swap exit-blocked b 574d3cf4
+5h 100/180m wk 88/3h other calm swap 5 => swap exit-blocked b 574d3cf4
+5h 100/180m wk 88/3h other harvest swap - => swap exit-blocked b 47901f80
+5h 100/180m wk 88/3h other harvest swap 5 => swap exit-blocked b 47901f80
+5h 100/180m wk 88/3h other heavier swap - => swap exit-blocked b 5d38986b
+5h 100/180m wk 88/3h other heavier swap 5 => swap exit-blocked b 5d38986b
+5h 100/180m wk 88/3h other blocked swap - => wait no-candidate - c63ddffe
+5h 100/180m wk 88/3h other blocked swap 5 => wait no-candidate - c63ddffe
+5h 100/20m wk 88/72h other calm swap - => swap exit-blocked b 574d3cf4
+5h 100/20m wk 88/72h other calm swap 5 => swap exit-blocked b 574d3cf4
+5h 100/20m wk 88/72h other harvest swap - => swap exit-blocked b 47901f80
+5h 100/20m wk 88/72h other harvest swap 5 => swap exit-blocked b 47901f80
+5h 100/20m wk 88/72h other heavier swap - => swap exit-blocked b 5d38986b
+5h 100/20m wk 88/72h other heavier swap 5 => swap exit-blocked b 5d38986b
+5h 100/20m wk 88/72h other blocked swap - => wait no-candidate - 8ae61f26
+5h 100/20m wk 88/72h other blocked swap 5 => wait no-candidate - 8ae61f26
+5h 100/180m wk 88/72h other calm swap - => swap exit-blocked b 574d3cf4
+5h 100/180m wk 88/72h other calm swap 5 => swap exit-blocked b 574d3cf4
+5h 100/180m wk 88/72h other harvest swap - => swap exit-blocked b 47901f80
+5h 100/180m wk 88/72h other harvest swap 5 => swap exit-blocked b 47901f80
+5h 100/180m wk 88/72h other heavier swap - => swap exit-blocked b 5d38986b
+5h 100/180m wk 88/72h other heavier swap 5 => swap exit-blocked b 5d38986b
+5h 100/180m wk 88/72h other blocked swap - => wait no-candidate - 8ae61f26
+5h 100/180m wk 88/72h other blocked swap 5 => wait no-candidate - 8ae61f26
+5h 100/20m wk 96/3h other calm swap - => swap exit-blocked b 574d3cf4
+5h 100/20m wk 96/3h other calm swap 5 => swap exit-blocked b 574d3cf4
+5h 100/20m wk 96/3h other harvest swap - => swap exit-blocked b 47901f80
+5h 100/20m wk 96/3h other harvest swap 5 => swap exit-blocked b 47901f80
+5h 100/20m wk 96/3h other heavier swap - => swap exit-blocked b 5d38986b
+5h 100/20m wk 96/3h other heavier swap 5 => swap exit-blocked b 5d38986b
+5h 100/20m wk 96/3h other blocked swap - => wait no-candidate - c63ddffe
+5h 100/20m wk 96/3h other blocked swap 5 => wait no-candidate - c63ddffe
+5h 100/180m wk 96/3h other calm swap - => swap exit-blocked b 574d3cf4
+5h 100/180m wk 96/3h other calm swap 5 => swap exit-blocked b 574d3cf4
+5h 100/180m wk 96/3h other harvest swap - => swap exit-blocked b 47901f80
+5h 100/180m wk 96/3h other harvest swap 5 => swap exit-blocked b 47901f80
+5h 100/180m wk 96/3h other heavier swap - => swap exit-blocked b 5d38986b
+5h 100/180m wk 96/3h other heavier swap 5 => swap exit-blocked b 5d38986b
+5h 100/180m wk 96/3h other blocked swap - => wait no-candidate - c63ddffe
+5h 100/180m wk 96/3h other blocked swap 5 => wait no-candidate - c63ddffe
+5h 100/20m wk 96/72h other calm swap - => swap exit-blocked b 574d3cf4
+5h 100/20m wk 96/72h other calm swap 5 => swap exit-blocked b 574d3cf4
+5h 100/20m wk 96/72h other harvest swap - => swap exit-blocked b 47901f80
+5h 100/20m wk 96/72h other harvest swap 5 => swap exit-blocked b 47901f80
+5h 100/20m wk 96/72h other heavier swap - => swap exit-blocked b 5d38986b
+5h 100/20m wk 96/72h other heavier swap 5 => swap exit-blocked b 5d38986b
+5h 100/20m wk 96/72h other blocked swap - => wait no-candidate - 8ae61f26
+5h 100/20m wk 96/72h other blocked swap 5 => wait no-candidate - 8ae61f26
+5h 100/180m wk 96/72h other calm swap - => swap exit-blocked b 574d3cf4
+5h 100/180m wk 96/72h other calm swap 5 => swap exit-blocked b 574d3cf4
+5h 100/180m wk 96/72h other harvest swap - => swap exit-blocked b 47901f80
+5h 100/180m wk 96/72h other harvest swap 5 => swap exit-blocked b 47901f80
+5h 100/180m wk 96/72h other heavier swap - => swap exit-blocked b 5d38986b
+5h 100/180m wk 96/72h other heavier swap 5 => swap exit-blocked b 5d38986b
+5h 100/180m wk 96/72h other blocked swap - => wait no-candidate - 8ae61f26
+5h 100/180m wk 96/72h other blocked swap 5 => wait no-candidate - 8ae61f26"
+`;
+
+exports[`the synthetic scenarios, unchanged > given blocked with the defaults and the legacy rule, when it runs, then the run is the recorded one 1`] = `
+"{
+ "scenario": "blocked",
+ "title": "Active account blocked at 100%, 1 minute after the last swap",
+ "now": "2026-12-09T12:00:00.000Z",
+ "lastSwapAt": "2026-12-09T11:59:00.000Z",
+ "points": [
+  {
+   "at": "2026-12-09T12:00:00.000Z",
+   "fiveHourPercent": 100
+  }
+ ],
+ "activeAccountId": "work-a",
+ "decision": {
+  "from": "work-a",
+  "to": "work-b",
+  "fromWorst": {
+   "percent": 100,
+   "window": "blocked"
+  },
+  "toWorst": {
+   "percent": 20,
+   "window": "week"
+  },
+  "excluded": [],
+  "rejected": [
+   {
+    "accountId": "personal",
+    "reason": "lower-ranked"
+   }
+  ],
+  "comebackAt": null,
+  "comebackAccountId": null,
+  "situationKey": null,
+  "waitingAccountIds": [],
+  "plan": {
+   "limitingWindow": "blocked",
+   "resetAt": null,
+   "nearReset": false,
+   "exitAtPercent": 85,
+   "projectedPercent": null,
+   "projectionExceeds": false,
+   "ratePerMinute": null,
+   "minutesToLimit": null,
+   "ceilingPercent": 97
+  },
+  "ranking": [
+   {
+    "accountId": "work-b",
+    "class": "work",
+    "worst": {
+     "percent": 20,
+     "window": "week"
+    },
+    "slackPercent": 88,
+    "effectivePoints": 88,
+    "slackExpiresAt": "2026-12-13T12:00:00.000Z",
+    "tier": "below-threshold",
+    "runway": null
+   },
+   {
+    "accountId": "personal",
+    "class": "personal",
+    "worst": {
+     "percent": 60,
+     "window": "week"
+    },
+    "slackPercent": 60,
+    "effectivePoints": 60,
+    "slackExpiresAt": "2026-12-14T12:00:00.000Z",
+    "tier": "below-threshold",
+    "runway": null
+   }
+  ],
+  "action": "swap",
+  "reason": "exit-blocked",
+  "toRunway": null,
+  "followUpSoon": false,
+  "message": "The active account (work-a) is blocked. Swapping to work-b: headroom of 88% that expires in 4 days (2026-12-13 12:00 UTC)."
+ },
+ "projection": null
+}"
+`;
+
+exports[`the synthetic scenarios, unchanged > given candidate-ignored-before-block with the defaults and the legacy rule, when it runs, then the run is the recorded one 1`] = `
+"{
+ "scenario": "candidate-ignored-before-block",
+ "title": "Active account at 92% of the 5 h window, rising 3 points per minute with agents in parallel, its reset far away; work-b has 33% of the week and 1% of the window (plenty of headroom) and must receive the slot before the block",
+ "now": "2026-12-09T12:00:00.000Z",
+ "lastSwapAt": "2026-12-09T11:15:00.000Z",
+ "points": [
+  {
+   "at": "2026-12-09T12:00:00.000Z",
+   "fiveHourPercent": 92
+  }
+ ],
+ "activeAccountId": "work-a",
+ "decision": {
+  "from": "work-a",
+  "to": "work-b",
+  "fromWorst": {
+   "percent": 92,
+   "window": "five-hour"
+  },
+  "toWorst": {
+   "percent": 33,
+   "window": "week"
+  },
+  "excluded": [
+   {
+    "accountId": "work-c",
+    "reason": "blocked by a usage limit"
+   }
+  ],
+  "rejected": [
+   {
+    "accountId": "work-c",
+    "reason": "blocked-until 2026-12-09T13:30:00.000Z"
+   },
+   {
+    "accountId": "personal",
+    "reason": "projected-short-runway"
+   }
+  ],
+  "comebackAt": null,
+  "comebackAccountId": null,
+  "situationKey": null,
+  "waitingAccountIds": [],
+  "plan": {
+   "limitingWindow": "five-hour",
+   "resetAt": "2026-12-09T14:30:00.000Z",
+   "nearReset": false,
+   "exitAtPercent": 85,
+   "lookaheadMinutes": 1.0333333333333334,
+   "reachesExitBeforeNextCheck": false,
+   "projectedPercent": 129.5,
+   "projectionExceeds": true,
+   "ratePerMinute": 3.75,
+   "minutesToLimit": 2.1333333333333333,
+   "ceilingPercent": 97
+  },
+  "ranking": [
+   {
+    "accountId": "work-b",
+    "class": "work",
+    "worst": {
+     "percent": 33,
+     "window": "week"
+    },
+    "slackPercent": 99,
+    "effectivePoints": 99,
+    "slackExpiresAt": "2026-12-13T12:00:00.000Z",
+    "tier": "below-threshold",
+    "runway": {
+     "minutes": 26.4,
+     "window": "five-hour",
+     "loadPerMinute": 3.75,
+     "ratio": 1,
+     "source": "plan-prior",
+     "loadSource": "measured"
+    }
+   },
+   {
+    "accountId": "personal",
+    "class": "personal",
+    "worst": {
+     "percent": 60,
+     "window": "five-hour"
+    },
+    "slackPercent": 40,
+    "effectivePoints": 40,
+    "slackExpiresAt": "2026-12-09T14:00:00.000Z",
+    "tier": "below-threshold",
+    "runway": {
+     "minutes": 2.1333333333333333,
+     "window": "five-hour",
+     "loadPerMinute": 18.75,
+     "ratio": 5,
+     "source": "plan-prior",
+     "loadSource": "measured"
+    }
+   }
+  ],
+  "action": "swap",
+  "reason": "exit-threshold",
+  "toRunway": {
+   "minutes": 26.4,
+   "window": "five-hour",
+   "loadPerMinute": 3.75,
+   "ratio": 1,
+   "source": "plan-prior",
+   "loadSource": "measured"
+  },
+  "followUpSoon": false,
+  "message": "The active account (work-a) reached 92%; reset of the 5 h window far away (2026-12-09 14:30 UTC): leaving at 85%. Swapping to work-b: headroom of 99% that expires in 4 days (2026-12-13 12:00 UTC). It should last about 26 min under the current load. Skipped for a short runway under the current load: personal (about 2 min)."
+ },
+ "timeline": {
+  "title": "Active account at 92% of the 5 h window, rising 3 points per minute with agents in parallel, its reset far away; work-b has 33% of the week and 1% of the window (plenty of headroom) and must receive the slot before the block",
+  "now": "2026-12-09T12:00:00.000Z",
+  "steps": [
+   {
+    "minute": 0,
+    "at": "2026-12-09T12:00:00.000Z",
+    "activeId": "work-a",
+    "percents": {
+     "work-a": 92,
+     "work-b": 1,
+     "work-c": 100,
+     "personal": 60
+    },
+    "decision": {
+     "from": "work-a",
+     "to": "work-b",
+     "fromWorst": {
+      "percent": 92,
+      "window": "five-hour"
+     },
+     "toWorst": {
+      "percent": 33,
+      "window": "week"
+     },
+     "excluded": [
+      {
+       "accountId": "work-c",
+       "reason": "blocked by a usage limit"
+      }
+     ],
+     "rejected": [
+      {
+       "accountId": "work-c",
+       "reason": "blocked-until 2026-12-09T13:30:00.000Z"
+      },
+      {
+       "accountId": "personal",
+       "reason": "projected-short-runway"
+      }
+     ],
+     "comebackAt": null,
+     "comebackAccountId": null,
+     "situationKey": null,
+     "waitingAccountIds": [],
+     "plan": {
+      "limitingWindow": "five-hour",
+      "resetAt": "2026-12-09T14:30:00.000Z",
+      "nearReset": false,
+      "exitAtPercent": 85,
+      "lookaheadMinutes": 1.0333333333333334,
+      "reachesExitBeforeNextCheck": false,
+      "projectedPercent": 129.5,
+      "projectionExceeds": true,
+      "ratePerMinute": 3.75,
+      "minutesToLimit": 2.1333333333333333,
+      "ceilingPercent": 97
+     },
+     "ranking": [
+      {
+       "accountId": "work-b",
+       "class": "work",
+       "worst": {
+        "percent": 33,
+        "window": "week"
+       },
+       "slackPercent": 99,
+       "effectivePoints": 99,
+       "slackExpiresAt": "2026-12-13T12:00:00.000Z",
+       "tier": "below-threshold",
+       "runway": {
+        "minutes": 26.4,
+        "window": "five-hour",
+        "loadPerMinute": 3.75,
+        "ratio": 1,
+        "source": "plan-prior",
+        "loadSource": "measured"
+       }
+      },
+      {
+       "accountId": "personal",
+       "class": "personal",
+       "worst": {
+        "percent": 60,
+        "window": "five-hour"
+       },
+       "slackPercent": 40,
+       "effectivePoints": 40,
+       "slackExpiresAt": "2026-12-09T14:00:00.000Z",
+       "tier": "below-threshold",
+       "runway": {
+        "minutes": 2.1333333333333333,
+        "window": "five-hour",
+        "loadPerMinute": 18.75,
+        "ratio": 5,
+        "source": "plan-prior",
+        "loadSource": "measured"
+       }
+      }
+     ],
+     "action": "swap",
+     "reason": "exit-threshold",
+     "toRunway": {
+      "minutes": 26.4,
+      "window": "five-hour",
+      "loadPerMinute": 3.75,
+      "ratio": 1,
+      "source": "plan-prior",
+      "loadSource": "measured"
+     },
+     "followUpSoon": false,
+     "message": "The active account (work-a) reached 92%; reset of the 5 h window far away (2026-12-09 14:30 UTC): leaving at 85%. Swapping to work-b: headroom of 99% that expires in 4 days (2026-12-13 12:00 UTC). It should last about 26 min under the current load. Skipped for a short runway under the current load: personal (about 2 min)."
+    },
+    "committed": true
+   }
+  ]
+ },
+ "projection": null
+}"
+`;
+
+exports[`the synthetic scenarios, unchanged > given incident-90-to-100 with the defaults and the legacy rule, when it runs, then the run is the recorded one 1`] = `
+"{
+ "scenario": "incident-90-to-100",
+ "title": "Fifteen agents on a small-window account: 90% now, rising 2 points per minute; if the swap does not commit, it is blocked at 100% five minutes later",
+ "now": "2026-12-09T12:00:00.000Z",
+ "lastSwapAt": "2026-12-09T11:20:00.000Z",
+ "points": [
+  {
+   "at": "2026-12-09T12:00:00.000Z",
+   "fiveHourPercent": 90
+  },
+  {
+   "at": "2026-12-09T12:01:00.000Z",
+   "fiveHourPercent": 92
+  },
+  {
+   "at": "2026-12-09T12:02:00.000Z",
+   "fiveHourPercent": 94
+  },
+  {
+   "at": "2026-12-09T12:03:00.000Z",
+   "fiveHourPercent": 96
+  },
+  {
+   "at": "2026-12-09T12:04:00.000Z",
+   "fiveHourPercent": 98
+  },
+  {
+   "at": "2026-12-09T12:05:00.000Z",
+   "fiveHourPercent": 100
+  },
+  {
+   "at": "2026-12-09T12:06:00.000Z",
+   "fiveHourPercent": 100
+  }
+ ],
+ "activeAccountId": "work-a",
+ "decision": {
+  "from": "work-a",
+  "to": "personal",
+  "fromWorst": {
+   "percent": 90,
+   "window": "five-hour"
+  },
+  "toWorst": {
+   "percent": 40,
+   "window": "five-hour"
+  },
+  "excluded": [],
+  "rejected": [
+   {
+    "accountId": "work-b",
+    "reason": "lower-ranked"
+   }
+  ],
+  "comebackAt": null,
+  "comebackAccountId": null,
+  "situationKey": null,
+  "waitingAccountIds": [],
+  "plan": {
+   "limitingWindow": "five-hour",
+   "resetAt": "2026-12-09T14:00:00.000Z",
+   "nearReset": false,
+   "exitAtPercent": 85,
+   "lookaheadMinutes": 1.0333333333333334,
+   "reachesExitBeforeNextCheck": false,
+   "projectedPercent": 115,
+   "projectionExceeds": true,
+   "ratePerMinute": 2.5,
+   "minutesToLimit": 4,
+   "ceilingPercent": 97
+  },
+  "ranking": [
+   {
+    "accountId": "personal",
+    "class": "personal",
+    "worst": {
+     "percent": 40,
+     "window": "five-hour"
+    },
+    "slackPercent": 60,
+    "effectivePoints": 60,
+    "slackExpiresAt": "2026-12-09T16:00:00.000Z",
+    "tier": "below-threshold",
+    "runway": {
+     "minutes": 24,
+     "window": "five-hour",
+     "loadPerMinute": 2.5,
+     "ratio": 1,
+     "source": "plan-prior",
+     "loadSource": "measured"
+    }
+   },
+   {
+    "accountId": "work-b",
+    "class": "work",
+    "worst": {
+     "percent": 30,
+     "window": "week"
+    },
+    "slackPercent": 70,
+    "effectivePoints": 70,
+    "slackExpiresAt": "2026-12-13T12:00:00.000Z",
+    "tier": "below-threshold",
+    "runway": {
+     "minutes": 140,
+     "window": "five-hour",
+     "loadPerMinute": 0.5,
+     "ratio": 0.2,
+     "source": "plan-prior",
+     "loadSource": "measured"
+    }
+   }
+  ],
+  "action": "swap",
+  "reason": "exit-threshold",
+  "toRunway": {
+   "minutes": 24,
+   "window": "five-hour",
+   "loadPerMinute": 2.5,
+   "ratio": 1,
+   "source": "plan-prior",
+   "loadSource": "measured"
+  },
+  "followUpSoon": false,
+  "message": "The active account (work-a) reached 90%; reset of the 5 h window far away (2026-12-09 14:00 UTC): leaving at 85%. Swapping to personal: headroom of 60% that expires in 4 h (2026-12-09 16:00 UTC). It should last about 24 min under the current load."
+ },
+ "timeline": {
+  "title": "Fifteen agents on a small-window account: 90% now, rising 2 points per minute; if the swap does not commit, it is blocked at 100% five minutes later",
+  "now": "2026-12-09T12:00:00.000Z",
+  "steps": [
+   {
+    "minute": 0,
+    "at": "2026-12-09T12:00:00.000Z",
+    "activeId": "work-a",
+    "percents": {
+     "work-a": 90,
+     "work-b": 30,
+     "personal": 40
+    },
+    "decision": {
+     "from": "work-a",
+     "to": "personal",
+     "fromWorst": {
+      "percent": 90,
+      "window": "five-hour"
+     },
+     "toWorst": {
+      "percent": 40,
+      "window": "five-hour"
+     },
+     "excluded": [],
+     "rejected": [
+      {
+       "accountId": "work-b",
+       "reason": "lower-ranked"
+      }
+     ],
+     "comebackAt": null,
+     "comebackAccountId": null,
+     "situationKey": null,
+     "waitingAccountIds": [],
+     "plan": {
+      "limitingWindow": "five-hour",
+      "resetAt": "2026-12-09T14:00:00.000Z",
+      "nearReset": false,
+      "exitAtPercent": 85,
+      "lookaheadMinutes": 1.0333333333333334,
+      "reachesExitBeforeNextCheck": false,
+      "projectedPercent": 115,
+      "projectionExceeds": true,
+      "ratePerMinute": 2.5,
+      "minutesToLimit": 4,
+      "ceilingPercent": 97
+     },
+     "ranking": [
+      {
+       "accountId": "personal",
+       "class": "personal",
+       "worst": {
+        "percent": 40,
+        "window": "five-hour"
+       },
+       "slackPercent": 60,
+       "effectivePoints": 60,
+       "slackExpiresAt": "2026-12-09T16:00:00.000Z",
+       "tier": "below-threshold",
+       "runway": {
+        "minutes": 24,
+        "window": "five-hour",
+        "loadPerMinute": 2.5,
+        "ratio": 1,
+        "source": "plan-prior",
+        "loadSource": "measured"
+       }
+      },
+      {
+       "accountId": "work-b",
+       "class": "work",
+       "worst": {
+        "percent": 30,
+        "window": "week"
+       },
+       "slackPercent": 70,
+       "effectivePoints": 70,
+       "slackExpiresAt": "2026-12-13T12:00:00.000Z",
+       "tier": "below-threshold",
+       "runway": {
+        "minutes": 140,
+        "window": "five-hour",
+        "loadPerMinute": 0.5,
+        "ratio": 0.2,
+        "source": "plan-prior",
+        "loadSource": "measured"
+       }
+      }
+     ],
+     "action": "swap",
+     "reason": "exit-threshold",
+     "toRunway": {
+      "minutes": 24,
+      "window": "five-hour",
+      "loadPerMinute": 2.5,
+      "ratio": 1,
+      "source": "plan-prior",
+      "loadSource": "measured"
+     },
+     "followUpSoon": false,
+     "message": "The active account (work-a) reached 90%; reset of the 5 h window far away (2026-12-09 14:00 UTC): leaving at 85%. Swapping to personal: headroom of 60% that expires in 4 h (2026-12-09 16:00 UTC). It should last about 24 min under the current load."
+    },
+    "committed": false
+   },
+   {
+    "minute": 1,
+    "at": "2026-12-09T12:01:00.000Z",
+    "activeId": "work-a",
+    "percents": {
+     "work-a": 92,
+     "work-b": 30,
+     "personal": 40
+    },
+    "decision": {
+     "from": "work-a",
+     "to": "personal",
+     "fromWorst": {
+      "percent": 92,
+      "window": "five-hour"
+     },
+     "toWorst": {
+      "percent": 40,
+      "window": "five-hour"
+     },
+     "excluded": [],
+     "rejected": [
+      {
+       "accountId": "work-b",
+       "reason": "lower-ranked"
+      }
+     ],
+     "comebackAt": null,
+     "comebackAccountId": null,
+     "situationKey": null,
+     "waitingAccountIds": [],
+     "plan": {
+      "limitingWindow": "five-hour",
+      "resetAt": "2026-12-09T14:00:00.000Z",
+      "nearReset": false,
+      "exitAtPercent": 85,
+      "lookaheadMinutes": 1.0333333333333334,
+      "reachesExitBeforeNextCheck": false,
+      "projectedPercent": 117,
+      "projectionExceeds": true,
+      "ratePerMinute": 2.5,
+      "minutesToLimit": 3.2,
+      "ceilingPercent": 97
+     },
+     "ranking": [
+      {
+       "accountId": "personal",
+       "class": "personal",
+       "worst": {
+        "percent": 40,
+        "window": "five-hour"
+       },
+       "slackPercent": 60,
+       "effectivePoints": 60,
+       "slackExpiresAt": "2026-12-09T16:00:00.000Z",
+       "tier": "below-threshold",
+       "runway": {
+        "minutes": 24,
+        "window": "five-hour",
+        "loadPerMinute": 2.5,
+        "ratio": 1,
+        "source": "plan-prior",
+        "loadSource": "measured"
+       }
+      },
+      {
+       "accountId": "work-b",
+       "class": "work",
+       "worst": {
+        "percent": 30,
+        "window": "week"
+       },
+       "slackPercent": 70,
+       "effectivePoints": 70,
+       "slackExpiresAt": "2026-12-13T12:00:00.000Z",
+       "tier": "below-threshold",
+       "runway": {
+        "minutes": 140,
+        "window": "five-hour",
+        "loadPerMinute": 0.5,
+        "ratio": 0.2,
+        "source": "plan-prior",
+        "loadSource": "measured"
+       }
+      }
+     ],
+     "action": "swap",
+     "reason": "exit-threshold",
+     "toRunway": {
+      "minutes": 24,
+      "window": "five-hour",
+      "loadPerMinute": 2.5,
+      "ratio": 1,
+      "source": "plan-prior",
+      "loadSource": "measured"
+     },
+     "followUpSoon": false,
+     "message": "The active account (work-a) reached 92%; reset of the 5 h window far away (2026-12-09 14:00 UTC): leaving at 85%. Swapping to personal: headroom of 60% that expires in 3 h (2026-12-09 16:00 UTC). It should last about 24 min under the current load."
+    },
+    "committed": false
+   },
+   {
+    "minute": 2,
+    "at": "2026-12-09T12:02:00.000Z",
+    "activeId": "work-a",
+    "percents": {
+     "work-a": 94,
+     "work-b": 30,
+     "personal": 40
+    },
+    "decision": {
+     "from": "work-a",
+     "to": "personal",
+     "fromWorst": {
+      "percent": 94,
+      "window": "five-hour"
+     },
+     "toWorst": {
+      "percent": 40,
+      "window": "five-hour"
+     },
+     "excluded": [],
+     "rejected": [
+      {
+       "accountId": "work-b",
+       "reason": "lower-ranked"
+      }
+     ],
+     "comebackAt": null,
+     "comebackAccountId": null,
+     "situationKey": null,
+     "waitingAccountIds": [],
+     "plan": {
+      "limitingWindow": "five-hour",
+      "resetAt": "2026-12-09T14:00:00.000Z",
+      "nearReset": false,
+      "exitAtPercent": 85,
+      "lookaheadMinutes": 1.0333333333333334,
+      "reachesExitBeforeNextCheck": false,
+      "projectedPercent": 119,
+      "projectionExceeds": true,
+      "ratePerMinute": 2.5,
+      "minutesToLimit": 2.4,
+      "ceilingPercent": 97
+     },
+     "ranking": [
+      {
+       "accountId": "personal",
+       "class": "personal",
+       "worst": {
+        "percent": 40,
+        "window": "five-hour"
+       },
+       "slackPercent": 60,
+       "effectivePoints": 60,
+       "slackExpiresAt": "2026-12-09T16:00:00.000Z",
+       "tier": "below-threshold",
+       "runway": {
+        "minutes": 24,
+        "window": "five-hour",
+        "loadPerMinute": 2.5,
+        "ratio": 1,
+        "source": "plan-prior",
+        "loadSource": "measured"
+       }
+      },
+      {
+       "accountId": "work-b",
+       "class": "work",
+       "worst": {
+        "percent": 30,
+        "window": "week"
+       },
+       "slackPercent": 70,
+       "effectivePoints": 70,
+       "slackExpiresAt": "2026-12-13T12:00:00.000Z",
+       "tier": "below-threshold",
+       "runway": {
+        "minutes": 140,
+        "window": "five-hour",
+        "loadPerMinute": 0.5,
+        "ratio": 0.2,
+        "source": "plan-prior",
+        "loadSource": "measured"
+       }
+      }
+     ],
+     "action": "swap",
+     "reason": "exit-threshold",
+     "toRunway": {
+      "minutes": 24,
+      "window": "five-hour",
+      "loadPerMinute": 2.5,
+      "ratio": 1,
+      "source": "plan-prior",
+      "loadSource": "measured"
+     },
+     "followUpSoon": false,
+     "message": "The active account (work-a) reached 94%; reset of the 5 h window far away (2026-12-09 14:00 UTC): leaving at 85%. Swapping to personal: headroom of 60% that expires in 3 h (2026-12-09 16:00 UTC). It should last about 24 min under the current load."
+    },
+    "committed": false
+   },
+   {
+    "minute": 3,
+    "at": "2026-12-09T12:03:00.000Z",
+    "activeId": "work-a",
+    "percents": {
+     "work-a": 96,
+     "work-b": 30,
+     "personal": 40
+    },
+    "decision": {
+     "from": "work-a",
+     "to": "personal",
+     "fromWorst": {
+      "percent": 96,
+      "window": "five-hour"
+     },
+     "toWorst": {
+      "percent": 40,
+      "window": "five-hour"
+     },
+     "excluded": [],
+     "rejected": [
+      {
+       "accountId": "work-b",
+       "reason": "lower-ranked"
+      }
+     ],
+     "comebackAt": null,
+     "comebackAccountId": null,
+     "situationKey": null,
+     "waitingAccountIds": [],
+     "plan": {
+      "limitingWindow": "five-hour",
+      "resetAt": "2026-12-09T14:00:00.000Z",
+      "nearReset": false,
+      "exitAtPercent": 85,
+      "lookaheadMinutes": 1.0333333333333334,
+      "reachesExitBeforeNextCheck": false,
+      "projectedPercent": 121,
+      "projectionExceeds": true,
+      "ratePerMinute": 2.5,
+      "minutesToLimit": 1.6,
+      "ceilingPercent": 97
+     },
+     "ranking": [
+      {
+       "accountId": "personal",
+       "class": "personal",
+       "worst": {
+        "percent": 40,
+        "window": "five-hour"
+       },
+       "slackPercent": 60,
+       "effectivePoints": 60,
+       "slackExpiresAt": "2026-12-09T16:00:00.000Z",
+       "tier": "below-threshold",
+       "runway": {
+        "minutes": 24,
+        "window": "five-hour",
+        "loadPerMinute": 2.5,
+        "ratio": 1,
+        "source": "plan-prior",
+        "loadSource": "measured"
+       }
+      },
+      {
+       "accountId": "work-b",
+       "class": "work",
+       "worst": {
+        "percent": 30,
+        "window": "week"
+       },
+       "slackPercent": 70,
+       "effectivePoints": 70,
+       "slackExpiresAt": "2026-12-13T12:00:00.000Z",
+       "tier": "below-threshold",
+       "runway": {
+        "minutes": 140,
+        "window": "five-hour",
+        "loadPerMinute": 0.5,
+        "ratio": 0.2,
+        "source": "plan-prior",
+        "loadSource": "measured"
+       }
+      }
+     ],
+     "action": "swap",
+     "reason": "exit-threshold",
+     "toRunway": {
+      "minutes": 24,
+      "window": "five-hour",
+      "loadPerMinute": 2.5,
+      "ratio": 1,
+      "source": "plan-prior",
+      "loadSource": "measured"
+     },
+     "followUpSoon": false,
+     "message": "The active account (work-a) reached 96%; reset of the 5 h window far away (2026-12-09 14:00 UTC): leaving at 85%. Swapping to personal: headroom of 60% that expires in 3 h (2026-12-09 16:00 UTC). It should last about 24 min under the current load."
+    },
+    "committed": false
+   },
+   {
+    "minute": 4,
+    "at": "2026-12-09T12:04:00.000Z",
+    "activeId": "work-a",
+    "percents": {
+     "work-a": 98,
+     "work-b": 30,
+     "personal": 40
+    },
+    "decision": {
+     "from": "work-a",
+     "to": "personal",
+     "fromWorst": {
+      "percent": 98,
+      "window": "five-hour"
+     },
+     "toWorst": {
+      "percent": 40,
+      "window": "five-hour"
+     },
+     "excluded": [],
+     "rejected": [
+      {
+       "accountId": "work-b",
+       "reason": "lower-ranked"
+      }
+     ],
+     "comebackAt": null,
+     "comebackAccountId": null,
+     "situationKey": null,
+     "waitingAccountIds": [],
+     "plan": {
+      "limitingWindow": "five-hour",
+      "resetAt": "2026-12-09T14:00:00.000Z",
+      "nearReset": false,
+      "exitAtPercent": 85,
+      "lookaheadMinutes": 1.0333333333333334,
+      "reachesExitBeforeNextCheck": false,
+      "projectedPercent": 123,
+      "projectionExceeds": true,
+      "ratePerMinute": 2.5,
+      "minutesToLimit": 0.8,
+      "ceilingPercent": 97
+     },
+     "ranking": [
+      {
+       "accountId": "personal",
+       "class": "personal",
+       "worst": {
+        "percent": 40,
+        "window": "five-hour"
+       },
+       "slackPercent": 60,
+       "effectivePoints": 60,
+       "slackExpiresAt": "2026-12-09T16:00:00.000Z",
+       "tier": "below-threshold",
+       "runway": {
+        "minutes": 24,
+        "window": "five-hour",
+        "loadPerMinute": 2.5,
+        "ratio": 1,
+        "source": "plan-prior",
+        "loadSource": "measured"
+       }
+      },
+      {
+       "accountId": "work-b",
+       "class": "work",
+       "worst": {
+        "percent": 30,
+        "window": "week"
+       },
+       "slackPercent": 70,
+       "effectivePoints": 70,
+       "slackExpiresAt": "2026-12-13T12:00:00.000Z",
+       "tier": "below-threshold",
+       "runway": {
+        "minutes": 140,
+        "window": "five-hour",
+        "loadPerMinute": 0.5,
+        "ratio": 0.2,
+        "source": "plan-prior",
+        "loadSource": "measured"
+       }
+      }
+     ],
+     "action": "swap",
+     "reason": "exit-threshold",
+     "toRunway": {
+      "minutes": 24,
+      "window": "five-hour",
+      "loadPerMinute": 2.5,
+      "ratio": 1,
+      "source": "plan-prior",
+      "loadSource": "measured"
+     },
+     "followUpSoon": false,
+     "message": "The active account (work-a) reached 98%; reset of the 5 h window far away (2026-12-09 14:00 UTC): leaving at 85%. Swapping to personal: headroom of 60% that expires in 3 h (2026-12-09 16:00 UTC). It should last about 24 min under the current load."
+    },
+    "committed": false
+   },
+   {
+    "minute": 5,
+    "at": "2026-12-09T12:05:00.000Z",
+    "activeId": "work-a",
+    "percents": {
+     "work-a": 100,
+     "work-b": 30,
+     "personal": 40
+    },
+    "decision": {
+     "from": "work-a",
+     "to": "personal",
+     "fromWorst": {
+      "percent": 100,
+      "window": "blocked"
+     },
+     "toWorst": {
+      "percent": 40,
+      "window": "five-hour"
+     },
+     "excluded": [],
+     "rejected": [
+      {
+       "accountId": "work-b",
+       "reason": "lower-ranked"
+      }
+     ],
+     "comebackAt": null,
+     "comebackAccountId": null,
+     "situationKey": null,
+     "waitingAccountIds": [],
+     "plan": {
+      "limitingWindow": "blocked",
+      "resetAt": null,
+      "nearReset": false,
+      "exitAtPercent": 85,
+      "projectedPercent": null,
+      "projectionExceeds": false,
+      "ratePerMinute": null,
+      "minutesToLimit": null,
+      "ceilingPercent": 97
+     },
+     "ranking": [
+      {
+       "accountId": "personal",
+       "class": "personal",
+       "worst": {
+        "percent": 40,
+        "window": "five-hour"
+       },
+       "slackPercent": 60,
+       "effectivePoints": 60,
+       "slackExpiresAt": "2026-12-09T16:00:00.000Z",
+       "tier": "below-threshold",
+       "runway": {
+        "minutes": 24,
+        "window": "five-hour",
+        "loadPerMinute": 2.5,
+        "ratio": 1,
+        "source": "plan-prior",
+        "loadSource": "measured"
+       }
+      },
+      {
+       "accountId": "work-b",
+       "class": "work",
+       "worst": {
+        "percent": 30,
+        "window": "week"
+       },
+       "slackPercent": 70,
+       "effectivePoints": 70,
+       "slackExpiresAt": "2026-12-13T12:00:00.000Z",
+       "tier": "below-threshold",
+       "runway": {
+        "minutes": 140,
+        "window": "five-hour",
+        "loadPerMinute": 0.5,
+        "ratio": 0.2,
+        "source": "plan-prior",
+        "loadSource": "measured"
+       }
+      }
+     ],
+     "action": "swap",
+     "reason": "exit-blocked",
+     "toRunway": {
+      "minutes": 24,
+      "window": "five-hour",
+      "loadPerMinute": 2.5,
+      "ratio": 1,
+      "source": "plan-prior",
+      "loadSource": "measured"
+     },
+     "followUpSoon": false,
+     "message": "The active account (work-a) is blocked. Swapping to personal: headroom of 60% that expires in 3 h (2026-12-09 16:00 UTC). It should last about 24 min under the current load."
+    },
+    "committed": true
+   },
+   {
+    "minute": 6,
+    "at": "2026-12-09T12:06:00.000Z",
+    "activeId": "personal",
+    "percents": {
+     "work-a": 100,
+     "work-b": 30,
+     "personal": 42
+    },
+    "decision": {
+     "from": "personal",
+     "to": null,
+     "fromWorst": {
+      "percent": 42,
+      "window": "five-hour"
+     },
+     "toWorst": null,
+     "excluded": [
+      {
+       "accountId": "work-a",
+       "reason": "blocked by a usage limit"
+      }
+     ],
+     "rejected": [
+      {
+       "accountId": "work-a",
+       "reason": "blocked-until 2026-12-09T14:00:00.000Z"
+      }
+     ],
+     "comebackAt": null,
+     "comebackAccountId": null,
+     "situationKey": null,
+     "waitingAccountIds": [],
+     "plan": {
+      "limitingWindow": "five-hour",
+      "resetAt": "2026-12-09T16:00:00.000Z",
+      "nearReset": false,
+      "exitAtPercent": 85,
+      "lookaheadMinutes": 5.5,
+      "reachesExitBeforeNextCheck": false,
+      "projectedPercent": 54.5,
+      "projectionExceeds": false,
+      "ratePerMinute": 1.25,
+      "minutesToLimit": 46.4,
+      "ceilingPercent": 97
+     },
+     "ranking": [
+      {
+       "accountId": "work-b",
+       "class": "work",
+       "worst": {
+        "percent": 30,
+        "window": "week"
+       },
+       "slackPercent": 70,
+       "effectivePoints": 70,
+       "slackExpiresAt": "2026-12-13T12:00:00.000Z",
+       "tier": "below-threshold",
+       "runway": {
+        "minutes": null,
+        "window": null,
+        "loadPerMinute": 0.25,
+        "ratio": 0.2,
+        "source": "plan-prior",
+        "loadSource": "measured"
+       }
+      }
+     ],
+     "action": "keep",
+     "reason": "active-within-limit",
+     "message": "The active account (personal) is at 42%, below the 85% threshold; reset of the 5 h window far away (2026-12-09 16:00 UTC): leaving at 85%; keeping it."
+    },
+    "committed": null
+   }
+  ]
+ },
+ "projection": null
+}"
+`;
+
+exports[`the synthetic scenarios, unchanged > given incident-all-blocked-then-restore with the defaults and the legacy rule, when it runs, then the run is the recorded one 1`] = `
+"{
+ "scenario": "incident-all-blocked-then-restore",
+ "title": "Four accounts, all blocked at 100%; the first (work-b) returns in 10 min 15 s. The checks follow the return instead of a fixed 300 s, and the swap lands on the first check after it, less than a minute later",
+ "now": "2026-12-09T12:00:00.000Z",
+ "lastSwapAt": "2026-12-09T11:20:00.000Z",
+ "points": [
+  {
+   "at": "2026-12-09T12:00:00.000Z",
+   "fiveHourPercent": 100
+  },
+  {
+   "at": "2026-12-09T12:01:00.000Z",
+   "fiveHourPercent": 100
+  },
+  {
+   "at": "2026-12-09T12:06:00.000Z",
+   "fiveHourPercent": 100
+  },
+  {
+   "at": "2026-12-09T12:11:00.000Z",
+   "fiveHourPercent": 100
+  }
+ ],
+ "activeAccountId": "work-a",
+ "decision": {
+  "from": "work-a",
+  "to": "work-b",
+  "fromWorst": {
+   "percent": 100,
+   "window": "blocked"
+  },
+  "toWorst": {
+   "percent": 100,
+   "window": "blocked"
+  },
+  "excluded": [
+   {
+    "accountId": "work-b",
+    "reason": "blocked by a usage limit"
+   },
+   {
+    "accountId": "work-c",
+    "reason": "blocked by a usage limit"
+   },
+   {
+    "accountId": "personal",
+    "reason": "blocked by a usage limit"
+   }
+  ],
+  "rejected": [
+   {
+    "accountId": "work-b",
+    "reason": "blocked-until 2026-12-09T12:10:15.000Z"
+   },
+   {
+    "accountId": "work-c",
+    "reason": "blocked-until 2026-12-09T12:40:00.000Z"
+   },
+   {
+    "accountId": "personal",
+    "reason": "blocked-until 2026-12-09T13:00:00.000Z"
+   }
+  ],
+  "comebackAt": "2026-12-09T12:10:15.000Z",
+  "comebackAccountId": "work-b",
+  "situationKey": null,
+  "waitingAccountIds": [
+   "work-a",
+   "work-b",
+   "work-c",
+   "personal"
+  ],
+  "plan": {
+   "limitingWindow": "blocked",
+   "resetAt": null,
+   "nearReset": false,
+   "exitAtPercent": 85,
+   "projectedPercent": null,
+   "projectionExceeds": false,
+   "ratePerMinute": null,
+   "minutesToLimit": null,
+   "ceilingPercent": 97
+  },
+  "ranking": [],
+  "action": "swap",
+  "reason": "all-spent",
+  "message": "Every account is spent; work-b returns first, at 2026-12-09 12:10 UTC, so the slot moves to it now and no swap is needed when it resets."
+ },
+ "timeline": {
+  "title": "Four accounts, all blocked at 100%; the first (work-b) returns in 10 min 15 s. The checks follow the return instead of a fixed 300 s, and the swap lands on the first check after it, less than a minute later",
+  "now": "2026-12-09T12:00:00.000Z",
+  "steps": [
+   {
+    "minute": 0,
+    "at": "2026-12-09T12:00:00.000Z",
+    "activeId": "work-a",
+    "percents": {
+     "work-a": 100,
+     "work-b": 100,
+     "work-c": 100,
+     "personal": 100
+    },
+    "decision": {
+     "from": "work-a",
+     "to": "work-b",
+     "fromWorst": {
+      "percent": 100,
+      "window": "blocked"
+     },
+     "toWorst": {
+      "percent": 100,
+      "window": "blocked"
+     },
+     "excluded": [
+      {
+       "accountId": "work-b",
+       "reason": "blocked by a usage limit"
+      },
+      {
+       "accountId": "work-c",
+       "reason": "blocked by a usage limit"
+      },
+      {
+       "accountId": "personal",
+       "reason": "blocked by a usage limit"
+      }
+     ],
+     "rejected": [
+      {
+       "accountId": "work-b",
+       "reason": "blocked-until 2026-12-09T12:10:15.000Z"
+      },
+      {
+       "accountId": "work-c",
+       "reason": "blocked-until 2026-12-09T12:40:00.000Z"
+      },
+      {
+       "accountId": "personal",
+       "reason": "blocked-until 2026-12-09T13:00:00.000Z"
+      }
+     ],
+     "comebackAt": "2026-12-09T12:10:15.000Z",
+     "comebackAccountId": "work-b",
+     "situationKey": null,
+     "waitingAccountIds": [
+      "work-a",
+      "work-b",
+      "work-c",
+      "personal"
+     ],
+     "plan": {
+      "limitingWindow": "blocked",
+      "resetAt": null,
+      "nearReset": false,
+      "exitAtPercent": 85,
+      "projectedPercent": null,
+      "projectionExceeds": false,
+      "ratePerMinute": null,
+      "minutesToLimit": null,
+      "ceilingPercent": 97
+     },
+     "ranking": [],
+     "action": "swap",
+     "reason": "all-spent",
+     "message": "Every account is spent; work-b returns first, at 2026-12-09 12:10 UTC, so the slot moves to it now and no swap is needed when it resets."
+    },
+    "committed": true,
+    "nextCheckSeconds": 10
+   },
+   {
+    "minute": 1,
+    "at": "2026-12-09T12:01:00.000Z",
+    "activeId": "work-b",
+    "percents": {
+     "work-a": 100,
+     "work-b": 100,
+     "work-c": 100,
+     "personal": 100
+    },
+    "decision": {
+     "from": "work-b",
+     "to": null,
+     "fromWorst": {
+      "percent": 100,
+      "window": "blocked"
+     },
+     "toWorst": null,
+     "excluded": [
+      {
+       "accountId": "work-a",
+       "reason": "blocked by a usage limit"
+      },
+      {
+       "accountId": "work-c",
+       "reason": "blocked by a usage limit"
+      },
+      {
+       "accountId": "personal",
+       "reason": "blocked by a usage limit"
+      }
+     ],
+     "rejected": [
+      {
+       "accountId": "work-a",
+       "reason": "blocked-until 2026-12-09T12:25:00.000Z"
+      },
+      {
+       "accountId": "work-c",
+       "reason": "blocked-until 2026-12-09T12:40:00.000Z"
+      },
+      {
+       "accountId": "personal",
+       "reason": "blocked-until 2026-12-09T13:00:00.000Z"
+      }
+     ],
+     "comebackAt": "2026-12-09T12:10:15.000Z",
+     "comebackAccountId": "work-b",
+     "situationKey": "personal,work-a,work-b,work-c|2026-12-09T12:10:15.000Z",
+     "waitingAccountIds": [
+      "work-b",
+      "work-a",
+      "work-c",
+      "personal"
+     ],
+     "plan": {
+      "limitingWindow": "blocked",
+      "resetAt": null,
+      "nearReset": false,
+      "exitAtPercent": 85,
+      "projectedPercent": null,
+      "projectionExceeds": false,
+      "ratePerMinute": null,
+      "minutesToLimit": null,
+      "ceilingPercent": 97
+     },
+     "ranking": [],
+     "action": "wait",
+     "reason": "no-candidate",
+     "message": "The active account (work-b) is blocked, but no other account has permitted headroom for the open folders; the first one returns at 2026-12-09 12:10 UTC. Not chosen: work-a (blocked until 2026-12-09 12:25 UTC), work-c (blocked until 2026-12-09 12:40 UTC), personal (blocked until 2026-12-09 13:00 UTC)."
+    },
+    "committed": null,
+    "nextCheckSeconds": 300
+   },
+   {
+    "minute": 6,
+    "at": "2026-12-09T12:06:00.000Z",
+    "activeId": "work-b",
+    "percents": {
+     "work-a": 100,
+     "work-b": 100,
+     "work-c": 100,
+     "personal": 100
+    },
+    "decision": {
+     "from": "work-b",
+     "to": null,
+     "fromWorst": {
+      "percent": 100,
+      "window": "blocked"
+     },
+     "toWorst": null,
+     "excluded": [
+      {
+       "accountId": "work-a",
+       "reason": "blocked by a usage limit"
+      },
+      {
+       "accountId": "work-c",
+       "reason": "blocked by a usage limit"
+      },
+      {
+       "accountId": "personal",
+       "reason": "blocked by a usage limit"
+      }
+     ],
+     "rejected": [
+      {
+       "accountId": "work-a",
+       "reason": "blocked-until 2026-12-09T12:25:00.000Z"
+      },
+      {
+       "accountId": "work-c",
+       "reason": "blocked-until 2026-12-09T12:40:00.000Z"
+      },
+      {
+       "accountId": "personal",
+       "reason": "blocked-until 2026-12-09T13:00:00.000Z"
+      }
+     ],
+     "comebackAt": "2026-12-09T12:10:15.000Z",
+     "comebackAccountId": "work-b",
+     "situationKey": "personal,work-a,work-b,work-c|2026-12-09T12:10:15.000Z",
+     "waitingAccountIds": [
+      "work-b",
+      "work-a",
+      "work-c",
+      "personal"
+     ],
+     "plan": {
+      "limitingWindow": "blocked",
+      "resetAt": null,
+      "nearReset": false,
+      "exitAtPercent": 85,
+      "projectedPercent": null,
+      "projectionExceeds": false,
+      "ratePerMinute": null,
+      "minutesToLimit": null,
+      "ceilingPercent": 97
+     },
+     "ranking": [],
+     "action": "wait",
+     "reason": "no-candidate",
+     "message": "The active account (work-b) is blocked, but no other account has permitted headroom for the open folders; the first one returns at 2026-12-09 12:10 UTC. Not chosen: work-a (blocked until 2026-12-09 12:25 UTC), work-c (blocked until 2026-12-09 12:40 UTC), personal (blocked until 2026-12-09 13:00 UTC)."
+    },
+    "committed": null,
+    "nextCheckSeconds": 260
+   },
+   {
+    "minute": 11,
+    "at": "2026-12-09T12:11:00.000Z",
+    "activeId": "work-b",
+    "percents": {
+     "work-a": 100,
+     "work-b": 0,
+     "work-c": 100,
+     "personal": 100
+    },
+    "decision": {
+     "from": "work-b",
+     "to": null,
+     "fromWorst": {
+      "percent": 30,
+      "window": "week"
+     },
+     "toWorst": null,
+     "excluded": [
+      {
+       "accountId": "work-a",
+       "reason": "blocked by a usage limit"
+      },
+      {
+       "accountId": "work-c",
+       "reason": "blocked by a usage limit"
+      },
+      {
+       "accountId": "personal",
+       "reason": "blocked by a usage limit"
+      }
+     ],
+     "rejected": [
+      {
+       "accountId": "work-a",
+       "reason": "blocked-until 2026-12-09T12:25:00.000Z"
+      },
+      {
+       "accountId": "work-c",
+       "reason": "blocked-until 2026-12-09T12:40:00.000Z"
+      },
+      {
+       "accountId": "personal",
+       "reason": "blocked-until 2026-12-09T13:00:00.000Z"
+      }
+     ],
+     "comebackAt": null,
+     "comebackAccountId": null,
+     "situationKey": null,
+     "waitingAccountIds": [],
+     "plan": {
+      "limitingWindow": "week",
+      "resetAt": "2026-12-13T12:00:00.000Z",
+      "nearReset": false,
+      "exitAtPercent": 85,
+      "lookaheadMinutes": 5.5,
+      "reachesExitBeforeNextCheck": false,
+      "projectedPercent": 30,
+      "projectionExceeds": false,
+      "ratePerMinute": 0,
+      "minutesToLimit": null,
+      "ceilingPercent": 97
+     },
+     "ranking": [],
+     "action": "keep",
+     "reason": "active-within-limit",
+     "message": "The active account (work-b) is at 30%, below the 85% threshold; reset of the week far away (2026-12-13 12:00 UTC): leaving at 85%; keeping it."
+    },
+    "committed": null,
+    "nextCheckSeconds": 300
+   }
+  ]
+ },
+ "projection": null
+}"
+`;
+
+exports[`the synthetic scenarios, unchanged > given near-ceiling with the defaults and the legacy rule, when it runs, then the run is the recorded one 1`] = `
+"{
+ "scenario": "near-ceiling",
+ "title": "Active account at 99.6% in the 5 h window, 2 minutes after the last swap",
+ "now": "2026-12-09T12:00:00.000Z",
+ "lastSwapAt": "2026-12-09T11:58:00.000Z",
+ "points": [
+  {
+   "at": "2026-12-09T12:00:00.000Z",
+   "fiveHourPercent": 99.6
+  }
+ ],
+ "activeAccountId": "work-a",
+ "decision": {
+  "from": "work-a",
+  "to": "work-b",
+  "fromWorst": {
+   "percent": 99.6,
+   "window": "five-hour"
+  },
+  "toWorst": {
+   "percent": 20,
+   "window": "week"
+  },
+  "excluded": [],
+  "rejected": [
+   {
+    "accountId": "personal",
+    "reason": "lower-ranked"
+   }
+  ],
+  "comebackAt": null,
+  "comebackAccountId": null,
+  "situationKey": null,
+  "waitingAccountIds": [],
+  "plan": {
+   "limitingWindow": "five-hour",
+   "resetAt": "2026-12-09T14:00:00.000Z",
+   "nearReset": false,
+   "exitAtPercent": 85,
+   "lookaheadMinutes": 1.0333333333333334,
+   "reachesExitBeforeNextCheck": false,
+   "projectedPercent": null,
+   "projectionExceeds": false,
+   "ratePerMinute": null,
+   "minutesToLimit": null,
+   "ceilingPercent": 97
+  },
+  "ranking": [
+   {
+    "accountId": "work-b",
+    "class": "work",
+    "worst": {
+     "percent": 20,
+     "window": "week"
+    },
+    "slackPercent": 88,
+    "effectivePoints": 88,
+    "slackExpiresAt": "2026-12-13T12:00:00.000Z",
+    "tier": "below-threshold",
+    "runway": null
+   },
+   {
+    "accountId": "personal",
+    "class": "personal",
+    "worst": {
+     "percent": 60,
+     "window": "week"
+    },
+    "slackPercent": 60,
+    "effectivePoints": 60,
+    "slackExpiresAt": "2026-12-14T12:00:00.000Z",
+    "tier": "below-threshold",
+    "runway": null
+   }
+  ],
+  "action": "swap",
+  "reason": "exit-threshold",
+  "toRunway": null,
+  "followUpSoon": false,
+  "message": "The active account (work-a) reached 99.6%; reset of the 5 h window far away (2026-12-09 14:00 UTC): leaving at 85%. Swapping to work-b: headroom of 88% that expires in 4 days (2026-12-13 12:00 UTC)."
+ },
+ "projection": null
+}"
+`;
+
+exports[`the synthetic scenarios, unchanged > given parallel-agents with the defaults and the legacy rule, when it runs, then the run is the recorded one 1`] = `
+"{
+ "scenario": "parallel-agents",
+ "title": "Five agents in parallel on the active account, usage rising fast (about 3 points per minute)",
+ "now": "2026-12-09T12:00:00.000Z",
+ "lastSwapAt": "2026-12-09T11:40:00.000Z",
+ "points": [
+  {
+   "at": "2026-12-09T11:55:00.000Z",
+   "fiveHourPercent": 55
+  },
+  {
+   "at": "2026-12-09T11:55:30.000Z",
+   "fiveHourPercent": 56.5
+  },
+  {
+   "at": "2026-12-09T11:56:00.000Z",
+   "fiveHourPercent": 58
+  },
+  {
+   "at": "2026-12-09T11:56:30.000Z",
+   "fiveHourPercent": 59.5
+  },
+  {
+   "at": "2026-12-09T11:57:00.000Z",
+   "fiveHourPercent": 61
+  },
+  {
+   "at": "2026-12-09T11:57:30.000Z",
+   "fiveHourPercent": 62.5
+  },
+  {
+   "at": "2026-12-09T11:58:00.000Z",
+   "fiveHourPercent": 64
+  },
+  {
+   "at": "2026-12-09T11:58:30.000Z",
+   "fiveHourPercent": 65.5
+  },
+  {
+   "at": "2026-12-09T11:59:00.000Z",
+   "fiveHourPercent": 67
+  },
+  {
+   "at": "2026-12-09T11:59:30.000Z",
+   "fiveHourPercent": 68.5
+  },
+  {
+   "at": "2026-12-09T12:00:00.000Z",
+   "fiveHourPercent": 70
+  }
+ ],
+ "activeAccountId": "work-a",
+ "decision": {
+  "from": "work-a",
+  "to": "work-b",
+  "fromWorst": {
+   "percent": 70,
+   "window": "five-hour"
+  },
+  "toWorst": {
+   "percent": 20,
+   "window": "week"
+  },
+  "excluded": [],
+  "rejected": [
+   {
+    "accountId": "personal",
+    "reason": "lower-ranked"
+   }
+  ],
+  "comebackAt": null,
+  "comebackAccountId": null,
+  "situationKey": null,
+  "waitingAccountIds": [],
+  "plan": {
+   "limitingWindow": "five-hour",
+   "resetAt": "2026-12-09T14:00:00.000Z",
+   "nearReset": false,
+   "exitAtPercent": 85,
+   "lookaheadMinutes": 1.1666666666666667,
+   "reachesExitBeforeNextCheck": false,
+   "projectedPercent": 107.5,
+   "projectionExceeds": true,
+   "ratePerMinute": 3.75,
+   "minutesToLimit": 8,
+   "ceilingPercent": 97
+  },
+  "ranking": [
+   {
+    "accountId": "work-b",
+    "class": "work",
+    "worst": {
+     "percent": 20,
+     "window": "week"
+    },
+    "slackPercent": 88,
+    "effectivePoints": 88,
+    "slackExpiresAt": "2026-12-13T12:00:00.000Z",
+    "tier": "below-threshold",
+    "runway": {
+     "minutes": 23.466666666666665,
+     "window": "five-hour",
+     "loadPerMinute": 3.75,
+     "ratio": 1,
+     "source": "assumed-equal",
+     "loadSource": "measured"
+    }
+   },
+   {
+    "accountId": "personal",
+    "class": "personal",
+    "worst": {
+     "percent": 60,
+     "window": "week"
+    },
+    "slackPercent": 60,
+    "effectivePoints": 60,
+    "slackExpiresAt": "2026-12-14T12:00:00.000Z",
+    "tier": "below-threshold",
+    "runway": {
+     "minutes": 16,
+     "window": "five-hour",
+     "loadPerMinute": 3.75,
+     "ratio": 1,
+     "source": "assumed-equal",
+     "loadSource": "measured"
+    }
+   }
+  ],
+  "action": "swap",
+  "reason": "exit-projected",
+  "toRunway": {
+   "minutes": 23.466666666666665,
+   "window": "five-hour",
+   "loadPerMinute": 3.75,
+   "ratio": 1,
+   "source": "assumed-equal",
+   "loadSource": "measured"
+  },
+  "followUpSoon": false,
+  "message": "The active account (work-a) is at 70%; at the pace of the latest measurements it reaches 108% in 10 min (about 8 min to 100%): leaving before it overflows. Swapping to work-b: headroom of 88% that expires in 4 days (2026-12-13 12:00 UTC). It should last about 23 min under the current load."
+ },
+ "projection": {
+  "windows": [
+   {
+    "window": "five-hour",
+    "percent": 70,
+    "rates": {
+     "short": 3,
+     "long": 3,
+     "peak": 3,
+     "pessimistic": 3.75
+    },
+    "minutes": 10,
+    "endsAtReset": false,
+    "projected": 107.5,
+    "minutesToLimit": 8,
+    "exceeds": true
+   },
+   {
+    "window": "week",
+    "percent": 40,
+    "rates": {
+     "short": 0,
+     "long": 0,
+     "peak": 0,
+     "pessimistic": 0
+    },
+    "minutes": 10,
+    "endsAtReset": false,
+    "projected": 40,
+    "minutesToLimit": null,
+    "exceeds": false
+   }
+  ],
+  "percent": 107.5,
+  "ratePerMinute": 3.75,
+  "minutesToLimit": 8,
+  "exceeds": true
+ }
+}"
+`;
+
+exports[`the synthetic scenarios, unchanged > given pro-burst-after-swap with the defaults and the legacy rule, when it runs, then the run is the recorded one 1`] = `
+"{
+ "scenario": "pro-burst-after-swap",
+ "title": "Active Max account stopped at 97% (week at 93%) with twelve agents open; a Pro window just reset whose own burn profile is about 8 points per minute, and a Max account with its week at 70%",
+ "now": "2026-12-09T12:00:00.000Z",
+ "lastSwapAt": "2026-12-09T11:20:00.000Z",
+ "points": [
+  {
+   "at": "2026-12-09T12:00:00.000Z",
+   "fiveHourPercent": 97
+  }
+ ],
+ "activeAccountId": "work-a",
+ "decision": {
+  "from": "work-a",
+  "to": "work-b",
+  "fromWorst": {
+   "percent": 97,
+   "window": "five-hour"
+  },
+  "toWorst": {
+   "percent": 70,
+   "window": "week"
+  },
+  "excluded": [],
+  "rejected": [
+   {
+    "accountId": "personal",
+    "reason": "projected-short-runway"
+   }
+  ],
+  "comebackAt": null,
+  "comebackAccountId": null,
+  "situationKey": null,
+  "waitingAccountIds": [],
+  "plan": {
+   "limitingWindow": "week",
+   "resetAt": "2026-12-13T12:00:00.000Z",
+   "nearReset": false,
+   "exitAtPercent": 85,
+   "lookaheadMinutes": 1.0333333333333334,
+   "reachesExitBeforeNextCheck": false,
+   "projectedPercent": 97,
+   "projectionExceeds": false,
+   "ratePerMinute": 0,
+   "minutesToLimit": null,
+   "ceilingPercent": 97
+  },
+  "ranking": [
+   {
+    "accountId": "work-b",
+    "class": "work",
+    "worst": {
+     "percent": 70,
+     "window": "week"
+    },
+    "slackPercent": 80,
+    "effectivePoints": 80,
+    "slackExpiresAt": "2026-12-13T12:00:00.000Z",
+    "tier": "below-threshold",
+    "runway": {
+     "minutes": 80,
+     "window": "five-hour",
+     "loadPerMinute": 1,
+     "ratio": 1,
+     "source": "plan-prior",
+     "loadSource": "default-floor"
+    }
+   },
+   {
+    "accountId": "personal",
+    "class": "personal",
+    "worst": {
+     "percent": 20,
+     "window": "week"
+    },
+    "slackPercent": 100,
+    "effectivePoints": 100,
+    "slackExpiresAt": "2026-12-13T12:00:00.000Z",
+    "tier": "below-threshold",
+    "runway": {
+     "minutes": 12.5,
+     "window": "five-hour",
+     "loadPerMinute": 8,
+     "ratio": 5,
+     "source": "plan-prior",
+     "loadSource": "candidate-profile"
+    }
+   }
+  ],
+  "action": "swap",
+  "reason": "exit-threshold",
+  "toRunway": {
+   "minutes": 80,
+   "window": "five-hour",
+   "loadPerMinute": 1,
+   "ratio": 1,
+   "source": "plan-prior",
+   "loadSource": "default-floor"
+  },
+  "followUpSoon": false,
+  "message": "The active account (work-a) reached 97%; reset of the week far away (2026-12-13 12:00 UTC): leaving at 85%. Swapping to work-b: headroom of 80% that expires in 4 days (2026-12-13 12:00 UTC). It should last about 1 h, estimated from a conservative assumed load of 1 point per minute, because no load is known. Skipped for a short runway at the estimated load: personal (about 13 min)."
+ },
+ "timeline": {
+  "title": "Active Max account stopped at 97% (week at 93%) with twelve agents open; a Pro window just reset whose own burn profile is about 8 points per minute, and a Max account with its week at 70%",
+  "now": "2026-12-09T12:00:00.000Z",
+  "steps": [
+   {
+    "minute": 0,
+    "at": "2026-12-09T12:00:00.000Z",
+    "activeId": "work-a",
+    "percents": {
+     "work-a": 97,
+     "personal": 0,
+     "work-b": 20
+    },
+    "decision": {
+     "from": "work-a",
+     "to": "work-b",
+     "fromWorst": {
+      "percent": 97,
+      "window": "five-hour"
+     },
+     "toWorst": {
+      "percent": 70,
+      "window": "week"
+     },
+     "excluded": [],
+     "rejected": [
+      {
+       "accountId": "personal",
+       "reason": "projected-short-runway"
+      }
+     ],
+     "comebackAt": null,
+     "comebackAccountId": null,
+     "situationKey": null,
+     "waitingAccountIds": [],
+     "plan": {
+      "limitingWindow": "week",
+      "resetAt": "2026-12-13T12:00:00.000Z",
+      "nearReset": false,
+      "exitAtPercent": 85,
+      "lookaheadMinutes": 1.0333333333333334,
+      "reachesExitBeforeNextCheck": false,
+      "projectedPercent": 97,
+      "projectionExceeds": false,
+      "ratePerMinute": 0,
+      "minutesToLimit": null,
+      "ceilingPercent": 97
+     },
+     "ranking": [
+      {
+       "accountId": "work-b",
+       "class": "work",
+       "worst": {
+        "percent": 70,
+        "window": "week"
+       },
+       "slackPercent": 80,
+       "effectivePoints": 80,
+       "slackExpiresAt": "2026-12-13T12:00:00.000Z",
+       "tier": "below-threshold",
+       "runway": {
+        "minutes": 80,
+        "window": "five-hour",
+        "loadPerMinute": 1,
+        "ratio": 1,
+        "source": "plan-prior",
+        "loadSource": "default-floor"
+       }
+      },
+      {
+       "accountId": "personal",
+       "class": "personal",
+       "worst": {
+        "percent": 20,
+        "window": "week"
+       },
+       "slackPercent": 100,
+       "effectivePoints": 100,
+       "slackExpiresAt": "2026-12-13T12:00:00.000Z",
+       "tier": "below-threshold",
+       "runway": {
+        "minutes": 12.5,
+        "window": "five-hour",
+        "loadPerMinute": 8,
+        "ratio": 5,
+        "source": "plan-prior",
+        "loadSource": "candidate-profile"
+       }
+      }
+     ],
+     "action": "swap",
+     "reason": "exit-threshold",
+     "toRunway": {
+      "minutes": 80,
+      "window": "five-hour",
+      "loadPerMinute": 1,
+      "ratio": 1,
+      "source": "plan-prior",
+      "loadSource": "default-floor"
+     },
+     "followUpSoon": false,
+     "message": "The active account (work-a) reached 97%; reset of the week far away (2026-12-13 12:00 UTC): leaving at 85%. Swapping to work-b: headroom of 80% that expires in 4 days (2026-12-13 12:00 UTC). It should last about 1 h, estimated from a conservative assumed load of 1 point per minute, because no load is known. Skipped for a short runway at the estimated load: personal (about 13 min)."
+    },
+    "committed": true
+   }
+  ]
+ },
+ "projection": null
+}"
+`;
+
+exports[`the synthetic scenarios, unchanged > given pro-exhausting with the defaults and the legacy rule, when it runs, then the run is the recorded one 1`] = `
+"{
+ "scenario": "pro-exhausting",
+ "title": "Fifteen agents (6 points per minute on a Pro window); the emptiest destination by percentage has a small window, the other a window five times larger",
+ "now": "2026-12-09T12:00:00.000Z",
+ "lastSwapAt": "2026-12-09T11:15:00.000Z",
+ "points": [
+  {
+   "at": "2026-12-09T12:00:00.000Z",
+   "fiveHourPercent": 91
+  }
+ ],
+ "activeAccountId": "work-a",
+ "decision": {
+  "from": "work-a",
+  "to": "work-b",
+  "fromWorst": {
+   "percent": 91,
+   "window": "five-hour"
+  },
+  "toWorst": {
+   "percent": 40,
+   "window": "five-hour"
+  },
+  "excluded": [],
+  "rejected": [
+   {
+    "accountId": "personal",
+    "reason": "projected-short-runway"
+   }
+  ],
+  "comebackAt": null,
+  "comebackAccountId": null,
+  "situationKey": null,
+  "waitingAccountIds": [],
+  "plan": {
+   "limitingWindow": "five-hour",
+   "resetAt": "2026-12-09T14:00:00.000Z",
+   "nearReset": false,
+   "exitAtPercent": 85,
+   "lookaheadMinutes": 1.0333333333333334,
+   "reachesExitBeforeNextCheck": false,
+   "projectedPercent": 166,
+   "projectionExceeds": true,
+   "ratePerMinute": 7.5,
+   "minutesToLimit": 1.2,
+   "ceilingPercent": 97
+  },
+  "ranking": [
+   {
+    "accountId": "work-b",
+    "class": "work",
+    "worst": {
+     "percent": 40,
+     "window": "five-hour"
+    },
+    "slackPercent": 60,
+    "effectivePoints": 60,
+    "slackExpiresAt": "2026-12-09T15:00:00.000Z",
+    "tier": "below-threshold",
+    "runway": {
+     "minutes": 40,
+     "window": "five-hour",
+     "loadPerMinute": 1.5,
+     "ratio": 0.2,
+     "source": "plan-prior",
+     "loadSource": "measured"
+    }
+   },
+   {
+    "accountId": "personal",
+    "class": "personal",
+    "worst": {
+     "percent": 20,
+     "window": "five-hour"
+    },
+    "slackPercent": 80,
+    "effectivePoints": 80,
+    "slackExpiresAt": "2026-12-09T13:00:00.000Z",
+    "tier": "below-threshold",
+    "runway": {
+     "minutes": 10.666666666666666,
+     "window": "five-hour",
+     "loadPerMinute": 7.5,
+     "ratio": 1,
+     "source": "plan-prior",
+     "loadSource": "measured"
+    }
+   }
+  ],
+  "action": "swap",
+  "reason": "exit-threshold",
+  "toRunway": {
+   "minutes": 40,
+   "window": "five-hour",
+   "loadPerMinute": 1.5,
+   "ratio": 0.2,
+   "source": "plan-prior",
+   "loadSource": "measured"
+  },
+  "followUpSoon": false,
+  "message": "The active account (work-a) reached 91%; reset of the 5 h window far away (2026-12-09 14:00 UTC): leaving at 85%. Swapping to work-b: headroom of 60% that expires in 3 h (2026-12-09 15:00 UTC). It should last about 40 min under the current load. Skipped for a short runway under the current load: personal (about 11 min)."
+ },
+ "timeline": {
+  "title": "Fifteen agents (6 points per minute on a Pro window); the emptiest destination by percentage has a small window, the other a window five times larger",
+  "now": "2026-12-09T12:00:00.000Z",
+  "steps": [
+   {
+    "minute": 0,
+    "at": "2026-12-09T12:00:00.000Z",
+    "activeId": "work-a",
+    "percents": {
+     "work-a": 91,
+     "personal": 20,
+     "work-b": 40
+    },
+    "decision": {
+     "from": "work-a",
+     "to": "work-b",
+     "fromWorst": {
+      "percent": 91,
+      "window": "five-hour"
+     },
+     "toWorst": {
+      "percent": 40,
+      "window": "five-hour"
+     },
+     "excluded": [],
+     "rejected": [
+      {
+       "accountId": "personal",
+       "reason": "projected-short-runway"
+      }
+     ],
+     "comebackAt": null,
+     "comebackAccountId": null,
+     "situationKey": null,
+     "waitingAccountIds": [],
+     "plan": {
+      "limitingWindow": "five-hour",
+      "resetAt": "2026-12-09T14:00:00.000Z",
+      "nearReset": false,
+      "exitAtPercent": 85,
+      "lookaheadMinutes": 1.0333333333333334,
+      "reachesExitBeforeNextCheck": false,
+      "projectedPercent": 166,
+      "projectionExceeds": true,
+      "ratePerMinute": 7.5,
+      "minutesToLimit": 1.2,
+      "ceilingPercent": 97
+     },
+     "ranking": [
+      {
+       "accountId": "work-b",
+       "class": "work",
+       "worst": {
+        "percent": 40,
+        "window": "five-hour"
+       },
+       "slackPercent": 60,
+       "effectivePoints": 60,
+       "slackExpiresAt": "2026-12-09T15:00:00.000Z",
+       "tier": "below-threshold",
+       "runway": {
+        "minutes": 40,
+        "window": "five-hour",
+        "loadPerMinute": 1.5,
+        "ratio": 0.2,
+        "source": "plan-prior",
+        "loadSource": "measured"
+       }
+      },
+      {
+       "accountId": "personal",
+       "class": "personal",
+       "worst": {
+        "percent": 20,
+        "window": "five-hour"
+       },
+       "slackPercent": 80,
+       "effectivePoints": 80,
+       "slackExpiresAt": "2026-12-09T13:00:00.000Z",
+       "tier": "below-threshold",
+       "runway": {
+        "minutes": 10.666666666666666,
+        "window": "five-hour",
+        "loadPerMinute": 7.5,
+        "ratio": 1,
+        "source": "plan-prior",
+        "loadSource": "measured"
+       }
+      }
+     ],
+     "action": "swap",
+     "reason": "exit-threshold",
+     "toRunway": {
+      "minutes": 40,
+      "window": "five-hour",
+      "loadPerMinute": 1.5,
+      "ratio": 0.2,
+      "source": "plan-prior",
+      "loadSource": "measured"
+     },
+     "followUpSoon": false,
+     "message": "The active account (work-a) reached 91%; reset of the 5 h window far away (2026-12-09 14:00 UTC): leaving at 85%. Swapping to work-b: headroom of 60% that expires in 3 h (2026-12-09 15:00 UTC). It should last about 40 min under the current load. Skipped for a short runway under the current load: personal (about 11 min)."
+    },
+    "committed": true
+   }
+  ]
+ },
+ "projection": null
+}"
+`;
+
+exports[`the synthetic scenarios, unchanged > given rising-43 with the defaults and the legacy rule, when it runs, then the run is the recorded one 1`] = `
+"{
+ "scenario": "rising-43",
+ "title": "Active account (not of the preferred class) at 43% and rising 4 points per minute, 12 minutes after the last swap; an account of the preferred class has plenty of headroom",
+ "now": "2026-12-09T12:00:00.000Z",
+ "lastSwapAt": "2026-12-09T11:48:00.000Z",
+ "points": [
+  {
+   "at": "2026-12-09T12:00:00.000Z",
+   "fiveHourPercent": 43
+  }
+ ],
+ "activeAccountId": "personal",
+ "decision": {
+  "from": "personal",
+  "to": "work-b",
+  "fromWorst": {
+   "percent": 43,
+   "window": "five-hour"
+  },
+  "toWorst": {
+   "percent": 15,
+   "window": "five-hour"
+  },
+  "excluded": [],
+  "rejected": [
+   {
+    "accountId": "work-a",
+    "reason": "lower-ranked"
+   }
+  ],
+  "comebackAt": null,
+  "comebackAccountId": null,
+  "situationKey": null,
+  "waitingAccountIds": [],
+  "plan": {
+   "limitingWindow": "five-hour",
+   "resetAt": "2026-12-09T14:30:00.000Z",
+   "nearReset": false,
+   "exitAtPercent": 85,
+   "lookaheadMinutes": 1.9,
+   "reachesExitBeforeNextCheck": false,
+   "projectedPercent": 93,
+   "projectionExceeds": false,
+   "ratePerMinute": 5,
+   "minutesToLimit": 11.4,
+   "ceilingPercent": 97
+  },
+  "ranking": [
+   {
+    "accountId": "work-b",
+    "class": "work",
+    "worst": {
+     "percent": 15,
+     "window": "five-hour"
+    },
+    "slackPercent": 85,
+    "effectivePoints": 85,
+    "slackExpiresAt": "2026-12-09T14:30:00.000Z",
+    "tier": "below-threshold",
+    "runway": {
+     "minutes": 17,
+     "window": "five-hour",
+     "loadPerMinute": 5,
+     "ratio": 1,
+     "source": "plan-prior",
+     "loadSource": "measured"
+    }
+   },
+   {
+    "accountId": "work-a",
+    "class": "work",
+    "worst": {
+     "percent": 60,
+     "window": "five-hour"
+    },
+    "slackPercent": 40,
+    "effectivePoints": 40,
+    "slackExpiresAt": "2026-12-09T14:30:00.000Z",
+    "tier": "below-threshold",
+    "runway": {
+     "minutes": 8,
+     "window": "five-hour",
+     "loadPerMinute": 5,
+     "ratio": 1,
+     "source": "plan-prior",
+     "loadSource": "measured"
+    }
+   }
+  ],
+  "action": "swap",
+  "reason": "return-preferred",
+  "toRunway": {
+   "minutes": 17,
+   "window": "five-hour",
+   "loadPerMinute": 5,
+   "ratio": 1,
+   "source": "plan-prior",
+   "loadSource": "measured"
+  },
+  "message": "Account work-b (preferred class) is at 15%, with headroom that does not expire after the active account's; going back to it. It should last about 17 min under the current load."
+ },
+ "timeline": {
+  "title": "Active account (not of the preferred class) at 43% and rising 4 points per minute, 12 minutes after the last swap; an account of the preferred class has plenty of headroom",
+  "now": "2026-12-09T12:00:00.000Z",
+  "steps": [
+   {
+    "minute": 0,
+    "at": "2026-12-09T12:00:00.000Z",
+    "activeId": "personal",
+    "percents": {
+     "personal": 43,
+     "work-a": 60,
+     "work-b": 15
+    },
+    "decision": {
+     "from": "personal",
+     "to": "work-b",
+     "fromWorst": {
+      "percent": 43,
+      "window": "five-hour"
+     },
+     "toWorst": {
+      "percent": 15,
+      "window": "five-hour"
+     },
+     "excluded": [],
+     "rejected": [
+      {
+       "accountId": "work-a",
+       "reason": "lower-ranked"
+      }
+     ],
+     "comebackAt": null,
+     "comebackAccountId": null,
+     "situationKey": null,
+     "waitingAccountIds": [],
+     "plan": {
+      "limitingWindow": "five-hour",
+      "resetAt": "2026-12-09T14:30:00.000Z",
+      "nearReset": false,
+      "exitAtPercent": 85,
+      "lookaheadMinutes": 1.9,
+      "reachesExitBeforeNextCheck": false,
+      "projectedPercent": 93,
+      "projectionExceeds": false,
+      "ratePerMinute": 5,
+      "minutesToLimit": 11.4,
+      "ceilingPercent": 97
+     },
+     "ranking": [
+      {
+       "accountId": "work-b",
+       "class": "work",
+       "worst": {
+        "percent": 15,
+        "window": "five-hour"
+       },
+       "slackPercent": 85,
+       "effectivePoints": 85,
+       "slackExpiresAt": "2026-12-09T14:30:00.000Z",
+       "tier": "below-threshold",
+       "runway": {
+        "minutes": 17,
+        "window": "five-hour",
+        "loadPerMinute": 5,
+        "ratio": 1,
+        "source": "plan-prior",
+        "loadSource": "measured"
+       }
+      },
+      {
+       "accountId": "work-a",
+       "class": "work",
+       "worst": {
+        "percent": 60,
+        "window": "five-hour"
+       },
+       "slackPercent": 40,
+       "effectivePoints": 40,
+       "slackExpiresAt": "2026-12-09T14:30:00.000Z",
+       "tier": "below-threshold",
+       "runway": {
+        "minutes": 8,
+        "window": "five-hour",
+        "loadPerMinute": 5,
+        "ratio": 1,
+        "source": "plan-prior",
+        "loadSource": "measured"
+       }
+      }
+     ],
+     "action": "swap",
+     "reason": "return-preferred",
+     "toRunway": {
+      "minutes": 17,
+      "window": "five-hour",
+      "loadPerMinute": 5,
+      "ratio": 1,
+      "source": "plan-prior",
+      "loadSource": "measured"
+     },
+     "message": "Account work-b (preferred class) is at 15%, with headroom that does not expire after the active account's; going back to it. It should last about 17 min under the current load."
+    },
+    "committed": true
+   }
+  ]
+ },
+ "projection": null
+}"
+`;

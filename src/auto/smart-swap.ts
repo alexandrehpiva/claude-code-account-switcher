@@ -118,6 +118,7 @@ export function planExit(
   params: SmartSwapParams,
   now: Date,
   history: readonly UsageSample[],
+  burning = false,
 ): ExitPlan {
   if (worst.window === WorstWindow.Blocked) {
     return {
@@ -140,9 +141,12 @@ export function planExit(
       : params.nearResetWeekHours * MS_PER_HOUR;
   const nearReset = resetAt !== null && resetAt.getTime() - now.getTime() <= limitMs;
   const projection = projectUsage(sample, history, params, now);
-  const exitAtPercent = nearReset
-    ? Math.max(params.nearResetCeilingPercent, params.thresholdPercent)
-    : params.thresholdPercent;
+  // An account that is being spent to the end leaves only when it is blocked: nothing short of 100% is an exit.
+  const exitAtPercent = burning
+    ? FULL_PERCENT
+    : nearReset
+      ? Math.max(params.nearResetCeilingPercent, params.thresholdPercent)
+      : params.thresholdPercent;
   const lookahead = lookaheadMinutes(
     exitAtPercent - worst.percent,
     projection?.ratePerMinute ?? null,
@@ -209,6 +213,32 @@ export function weekHarvestable(sample: UsageSample, params: SmartSwapParams, no
   if (week === undefined || week.percent === null || week.resetsAt === null) return false;
   const withinHorizon = week.resetsAt.getTime() - now.getTime() <= params.harvestWeekHours * MS_PER_HOUR;
   return withinHorizon && FULL_PERCENT - week.percent >= params.harvestMinSlackPercent;
+}
+
+/**
+ * Does the week reset within `harvestWeekHours` with something left in it (below 100%)? Its leftover is about to be
+ * lost, so with `burnExpiring` the account is spent to the end instead of left at the threshold.
+ */
+export function weekExpiring(
+  sample: UsageSample,
+  params: Pick<SmartSwapParams, "harvestWeekHours">,
+  now: Date,
+): boolean {
+  const week = readingOf(sample, WorstWindow.Week, now);
+  if (week === undefined || week.percent === null || week.resetsAt === null) return false;
+  return (
+    week.percent < FULL_PERCENT &&
+    week.resetsAt.getTime() - now.getTime() <= params.harvestWeekHours * MS_PER_HOUR
+  );
+}
+
+/** Sentence for an account that stays in use because its week is about to reset. */
+export function describeBurn(sample: UsageSample, now: Date, zone: string): string {
+  const week = readingOf(sample, WorstWindow.Week, now);
+  const left =
+    week?.percent == null ? "" : `${Math.round(FULL_PERCENT - week.percent)}% of the week is left, `;
+  const reset = week?.resetsAt == null ? "" : ` at ${formatInstant(week.resetsAt, zone)}`;
+  return `${left}the week resets${reset}: spending it to the end (it leaves only when blocked and comes back when its 5 h window reopens)`;
 }
 
 /** Weekly leftover (100 minus the effective usage); null = week not measured. */

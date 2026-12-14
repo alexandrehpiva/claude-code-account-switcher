@@ -68,6 +68,7 @@ export function registerMcpCommands(program: Command, deps: McpCliDeps = {}): vo
         timeZone: deps.timeZone ?? DEFAULT_TIME_ZONE,
         configStore,
         notifier,
+        env: (deps.env ?? process.env) as Readonly<Record<string, string | undefined>>,
       });
       const server = new McpServer(tools, deps.version ?? packageVersion(), (line) =>
         process.stdout.write(`${line}\n`),
