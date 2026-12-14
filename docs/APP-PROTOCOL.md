@@ -13,7 +13,9 @@ Start with `cca capabilities --json` and look at `features` before relying on a 
 - `--events jsonl` (the **app mode**): one JSON object per line on stdout while the command runs, ending with a
   `result` event (success) or the error envelope (failure). Every line has `event` and `at` (ISO time). The app
   writes answers, one JSON object per line, on the command's standard input. Lines longer than 16 KiB are refused.
-- Without either flag a command behaves as it always did.
+- Without either flag a command behaves as it always did, with two exceptions in the terminal, both stricter and
+  both exit 2: `--recent-window-ms` now accepts only a whole number of milliseconds, zero or more (a bad value used to
+  be taken as it came), and `swap --undo --dry-run` is refused (it used to undo for real).
 - Texts in `message`, `summary` and `messages` are English sentences for people. Never parse them: use `code`,
   `event` and the other fields.
 

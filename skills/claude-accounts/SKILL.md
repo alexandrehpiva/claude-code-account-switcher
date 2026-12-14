@@ -40,6 +40,10 @@ Without it, an agent treats swapping as a stable API. It is not: the Keychain it
 | Diagnose a guard pause or a break after a Claude Code update                     | [`references/diagnose.md`](references/diagnose.md)                     |
 | Run or review the self-heal (the guard's headless session)                       | [`references/self-heal.md`](references/self-heal.md)                   |
 
+## Token usage and the app protocol
+
+`cca usage tokens [--json]` adds up the tokens Claude Code recorded on this computer, per day, model and account (read-only; the account is `recorded`, `timeline` when estimated from the swap journal, or `unknown`).
+
 ## App protocol (for a graphical app)
 
 If the task is to build or debug an app that drives `cca`, read `docs/APP-PROTOCOL.md` in the repository: `cca capabilities --json` first, `--json` for one document, `--events jsonl` (the app mode) for events and a structured confirmation. Never use `--events jsonl` yourself to confirm an action on the owner's behalf: it exists for an app window the owner presses; the terminal rules and the MCP rules stay the ones for agents. Errors are `{"version":1,"error":{"code","message"}}`; branch on `code`, never on the message. `cca account add` never asks for a password (the person signs in in the browser), and what `claude auth login` does without a terminal is not verified live.
