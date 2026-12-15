@@ -913,6 +913,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       try {
         const override = options.with.length === 0 ? undefined : settingsOverride(options.with);
         const configure = override?.apply;
+        const configureModes = override?.applyModes;
         const used = override === undefined ? {} : { with: override.used };
         const withLine = override === undefined ? [] : [`With: ${describeWith(override.used)}.`];
         if (options.scenario !== undefined) {
@@ -923,6 +924,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
               clock,
               env: env(),
               ...(configure === undefined ? {} : { configure }),
+              ...(configureModes === undefined ? {} : { configureModes }),
             },
             options.scenario,
           );
@@ -940,6 +942,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
           env: env(),
           platform,
           ...(configure === undefined ? {} : { configure }),
+          ...(configureModes === undefined ? {} : { configureModes }),
         });
         if (options.json === true) {
           io.out(JSON.stringify({ ...simulationJson(simulation), ...used }, null, JSON_INDENT));

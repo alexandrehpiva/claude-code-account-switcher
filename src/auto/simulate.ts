@@ -1,9 +1,11 @@
 import { join } from "node:path";
 import { z } from "zod";
+import { Origin } from "../core/origin.js";
 import type { CcaPaths } from "../core/paths.js";
 import type { PlatformName } from "../core/platform.js";
 import type { AccountId, ClockPort, Reservation, UsageSample } from "../core/types.js";
 import { AccountSource } from "../integration/account-source.js";
+import { EventLog } from "../integration/events.js";
 import type { AccountView } from "../integration/slot-model.js";
 import { isAnthropicMeasurable } from "../integration/slot-model.js";
 import { formatInstant } from "../meter/time.js";
@@ -17,8 +19,11 @@ import { autoModeFromEnv, decisionOf } from "./balance-decision.js";
 import { describeRunwayMinutes, LoadSource, type RunwayEstimate } from "./capacity.js";
 import type { CommandRunner } from "./command-runner.js";
 import { labelOf } from "./messages.js";
+import { type AutoModes, readAutoModes } from "./modes-store.js";
 import { applyObservedRejections } from "./observed-rejection.js";
 import { discoverOpenFolders } from "./open-folders.js";
+import { evaluatePriority, priorityStoreOf } from "./priority-run.js";
+import { type PriorityStatus, statusOf } from "./priority-status.js";
 import { runScenario, type ScenarioName, type ScenarioRun } from "./scenarios.js";
 import type { SwapOutcomeFn, TimelineStep } from "./timeline.js";
 import {
@@ -29,6 +34,7 @@ import {
 } from "./unattended-decision.js";
 import { lastSwapOf } from "./unattended-run.js";
 import { UsageHistoryStore } from "./usage-history.js";
+import type { WeekExpiryFlag } from "./week-expiry.js";
 
 /** The usage cache is read with no age limit: the simulation shows what the job last measured, with its age. */
 const ANY_AGE_MS = Number.MAX_SAFE_INTEGER;
@@ -50,6 +56,8 @@ export interface SimulationContext {
   readonly platform?: PlatformName;
   /** Applies values in memory over the configuration read from disk (`--with`); nothing is written. */
   readonly configure?: (config: AutoConfig) => AutoConfig;
+  /** The same for the values kept in `auto-modes.json` (the week switch...); nothing is written. */
+  readonly configureModes?: (modes: AutoModes) => AutoModes;
 }
 
 /** Age of an account's latest measurement (the one the decision used). */
@@ -69,6 +77,8 @@ export interface Simulation {
   readonly decision: UnattendedDecision;
   readonly measurements: readonly MeasurementAge[];
   readonly views: readonly AccountView[];
+  /** The priority in force, read-only; absent when none runs. */
+  readonly priority?: PriorityStatus;
 }
 
 const reservationsFileSchema = z.strictObject({
@@ -109,10 +119,10 @@ export async function simulateUnattended(context: SimulationContext): Promise<Si
   const { paths, clock, commands, timeZone } = context;
   const now = clock.now();
   const stored = await new AutoConfigStore(paths.autoConfigFile).load();
-  const config: AutoConfig = withEnvOverrides(
-    (context.configure ?? identity)(stored ?? defaultAutoConfig()),
-    context.env ?? {},
-  );
+  const config: AutoConfig & WeekExpiryFlag = {
+    ...withEnvOverrides((context.configure ?? identity)(stored ?? defaultAutoConfig()), context.env ?? {}),
+    weekExpiryEnabled: (await modesOf(context)).weekExpiryEnabled,
+  };
   const snapshot = await new AccountSource(paths).load();
   const state = await new AutoStateStore(paths.autoStateFile).load();
   const usage = applyObservedRejections(
@@ -124,7 +134,7 @@ export async function simulateUnattended(context: SimulationContext): Promise<Si
   );
   const open = await discoverOpenFolders(commands, context.platform);
   const { policy } = await new PolicyStore(paths.policyFile).load();
-  const decision = decisionOf(autoModeFromEnv(context.env ?? {}))({
+  const input = {
     config,
     views: snapshot.views,
     activeAccountId: snapshot.state.activeAccountId,
@@ -139,7 +149,23 @@ export async function simulateUnattended(context: SimulationContext): Promise<Si
     timeZone,
     history: await new UsageHistoryStore(paths.usageHistoryFile).load(),
     harvest: state.harvest,
-  });
+  };
+  // A priority in force sits over the rule, as in the monitor; read-only here (`apply: false` writes nothing).
+  const evaluation = await evaluatePriority(
+    {
+      paths,
+      clock,
+      events: new EventLog(paths.eventsFile),
+      apply: false,
+      origin: Origin.ManualAuto,
+      log: () => undefined,
+    },
+    input,
+    decisionOf(autoModeFromEnv(context.env ?? {}))(input),
+  );
+  const decision = evaluation.decision;
+  const priorityStore = priorityStoreOf(paths);
+  const { priority } = await priorityStore.load();
   const measurements = snapshot.views.filter(isAnthropicMeasurable).map((view): MeasurementAge => {
     const sample = usage.get(view.account.id);
     return {
@@ -159,7 +185,24 @@ export async function simulateUnattended(context: SimulationContext): Promise<Si
     decision,
     measurements,
     views: snapshot.views,
+    ...(priority === null
+      ? {}
+      : {
+          priority: statusOf({
+            priority,
+            lastEnd: await priorityStore.lastEnd(),
+            views: snapshot.views,
+            now,
+            expiringElsewhere: evaluation.outcome?.expiringElsewhere ?? null,
+          }),
+        }),
   };
+}
+
+/** `auto-modes.json` as the simulation sees it: what is saved, with the `--with` values applied in memory. */
+async function modesOf(context: Pick<SimulationContext, "paths" | "configureModes">): Promise<AutoModes> {
+  const saved = (await readAutoModes(context.paths)).modes;
+  return context.configureModes === undefined ? saved : context.configureModes(saved);
 }
 
 /** Stable JSON output: without the views (which carry the account registry); only the decision and the age of the measurements. */
@@ -171,6 +214,7 @@ export function simulationJson(simulation: Simulation): object {
     configFound: simulation.configFound,
     decision: simulation.decision,
     measurements: simulation.measurements,
+    ...(simulation.priority === undefined ? {} : { priority: simulation.priority }),
   };
 }
 
@@ -246,6 +290,12 @@ export function formatSimulation(simulation: Simulation, timeZone: string): stri
   for (const entry of decision.excluded) {
     lines.push(`Excluded: ${accountText(views, entry.accountId)}. ${entry.reason}`);
   }
+  const running = simulation.priority?.priority;
+  if (running !== undefined && running !== null) {
+    lines.push(
+      `A priority is running: ${running.label}, ${running.phase}, ends at ${formatInstant(running.until, timeZone)}.`,
+    );
+  }
   lines.push(
     `Age of the measurements: ${simulation.measurements.map((age) => `${accountText(views, age.accountId)} ${ageText(age)}`).join("; ") || "no measurable account"}.`,
   );
@@ -262,15 +312,15 @@ export interface ScenarioSimulation {
 
 /** Runs a synthetic scenario with the parameters of `auto.json` (or the defaults). Touches nothing but a read of auto.json. */
 export async function simulateScenario(
-  context: Pick<SimulationContext, "paths" | "clock" | "env" | "configure">,
+  context: Pick<SimulationContext, "paths" | "clock" | "env" | "configure" | "configureModes">,
   name: ScenarioName,
   outcome?: SwapOutcomeFn,
 ): Promise<ScenarioSimulation> {
   const stored = await new AutoConfigStore(context.paths.autoConfigFile).load();
-  const config = withEnvOverrides(
-    (context.configure ?? identity)(stored ?? defaultAutoConfig()),
-    context.env ?? {},
-  );
+  const config: AutoConfig & WeekExpiryFlag = {
+    ...withEnvOverrides((context.configure ?? identity)(stored ?? defaultAutoConfig()), context.env ?? {}),
+    weekExpiryEnabled: (await modesOf(context)).weekExpiryEnabled,
+  };
   return {
     version: 1,
     simulated: true,

@@ -1,6 +1,8 @@
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { PriorityPhase, PriorityStore } from "../src/auto/priority-store.js";
+import { Origin } from "../src/core/origin.js";
 import type { UsageSample } from "../src/core/types.js";
 import { UsageCache } from "../src/meter/usage-cache.js";
 import { enable, FakeCommands, runCca, setup } from "./auto-unattended-support.js";
@@ -176,5 +178,140 @@ describe("cca auto simulate --with", () => {
     const run = await runCca(lab, commands, ["simulate", "--with", "thresholdPercent=60"]);
     // Then
     expect(run.out[0]).toBe("With: thresholdPercent=60.");
+  });
+
+  it("given the burn-expiring scenario, when simulating with weekExpiryEnabled=false, then the week is not burned and nothing is written", async () => {
+    // Given
+    const { lab, commands } = await labAt70();
+    const before = await snapshot(lab.paths.home);
+    // When
+    const on = await runCca(lab, commands, ["simulate", "--scenario", "burn-expiring", "--json"]);
+    const off = await runCca(lab, commands, [
+      "simulate",
+      "--scenario",
+      "burn-expiring",
+      "--with",
+      "weekExpiryEnabled=false",
+      "--json",
+    ]);
+    // Then
+    expect(JSON.stringify(parse(on.out))).toContain('"reason":"burn-expiring"');
+    expect(JSON.stringify(parse(off.out))).not.toContain('"reason":"burn-expiring"');
+    expect(JSON.stringify(parse(off.out))).toContain('"reason":"exit-projected"');
+    expect(parse(off.out).with).toEqual({ weekExpiryEnabled: false });
+    expect(await snapshot(lab.paths.home)).toEqual(before);
+  });
+
+  it("given the saved switch off in auto-modes.json, when simulating the burn-expiring scenario, then it does not burn either", async () => {
+    // Given
+    const { lab, commands } = await labAt70();
+    await writeFile(lab.paths.autoModesFile, JSON.stringify({ version: 1, weekExpiryEnabled: false }));
+    // When
+    const run = await runCca(lab, commands, ["simulate", "--scenario", "burn-expiring", "--json"]);
+    // Then
+    expect(JSON.stringify(parse(run.out))).not.toContain('"reason":"burn-expiring"');
+  });
+
+  it("given an account at 92% of its week resetting in 2 h, when simulating the live state with and without the switch, then the burn is only there with the switch on", async () => {
+    // Given
+    const { lab, commands } = await labAt70();
+    const now = lab.clock.now();
+    const reading = (accountId: string, five: number, week: number): UsageSample => ({
+      accountId,
+      measuredAt: now.toISOString(),
+      source: "fixture",
+      fiveHourPercent: five,
+      fiveHourResetsAt: new Date(now.getTime() + 3 * HOUR).toISOString(),
+      weeklyPercent: week,
+      weeklyResetsAt: new Date(now.getTime() + 2 * HOUR).toISOString(),
+      blocked: false,
+    });
+    await new UsageCache(join(lab.paths.home, "usage-cache.json"), lab.clock).store([
+      reading("a", 30, 92),
+      reading("b", 0, 5),
+    ]);
+    // When
+    const on = parse((await runCca(lab, commands, ["simulate", "--json"])).out);
+    const off = parse(
+      (await runCca(lab, commands, ["simulate", "--with", "weekExpiryEnabled=false", "--json"])).out,
+    );
+    // Then
+    expect(on.decision).toMatchObject({ action: "keep", reason: "burn-expiring" });
+    expect(off.decision).toMatchObject({ action: "keep", reason: "stay-near-reset" });
+  });
+
+  it.each([
+    ["harvestWeekHours=7", "invalid-value"],
+    ["harvestWeekHours=0", "invalid-value"],
+    ["nearResetWeekHours=12", "invalid-value"],
+  ])("given --with %s, when simulating, then it is refused like settings set", async (pair, code) => {
+    // Given
+    const { lab, commands } = await labAt70();
+    // When
+    const run = await runCca(lab, commands, ["simulate", "--with", pair, "--json"]);
+    // Then
+    expect(run.exitCode).toBe(2);
+    expect(parse(run.out).error.code).toBe(code);
+  });
+
+  it("given harvestWeekHours=20, when simulating, then it is accepted and reported", async () => {
+    // Given
+    const { lab, commands } = await labAt70();
+    // When
+    const run = await runCca(lab, commands, ["simulate", "--with", "harvestWeekHours=20", "--json"]);
+    // Then
+    expect(run.exitCode).toBe(0);
+    expect(parse(run.out).with).toEqual({ harvestWeekHours: 20 });
+  });
+
+  it("given a priority holding the active account at 92%, when simulating, then the answer is priority-hold with the priority shown, and no file changes", async () => {
+    // Given
+    const { lab, commands } = await labAt70();
+    const now = lab.clock.now();
+    await new UsageCache(join(lab.paths.home, "usage-cache.json"), lab.clock).store(
+      [
+        { accountId: "a", five: 92 },
+        { accountId: "b", five: 0 },
+      ].map(({ accountId, five }) => ({
+        accountId,
+        measuredAt: now.toISOString(),
+        source: "fixture",
+        fiveHourPercent: five,
+        fiveHourResetsAt: new Date(now.getTime() + 3 * HOUR).toISOString(),
+        weeklyPercent: 10,
+        weeklyResetsAt: new Date(now.getTime() + 4 * 24 * HOUR).toISOString(),
+        blocked: false,
+      })),
+    );
+    const without = parse((await runCca(lab, commands, ["simulate", "--json"])).out);
+    await new PriorityStore(lab.paths.priorityFile, lab.paths.priorityLastEndFile).start(
+      {
+        accountId: "a",
+        startedAt: now.toISOString(),
+        until: new Date(now.getTime() + 3 * HOUR).toISOString(),
+        stopAtPercent: 100,
+        phase: PriorityPhase.Holding,
+        phaseSince: now.toISOString(),
+        waiting: null,
+        relayingTo: null,
+        returnAt: null,
+        origin: Origin.App,
+      },
+      now,
+    );
+    const before = await snapshot(lab.paths.home);
+    // When
+    const run = await runCca(lab, commands, ["simulate", "--json"]);
+    const text = await runCca(lab, commands, ["simulate"]);
+    // Then
+    expect(without.decision).toMatchObject({ action: "swap", reason: "exit-threshold" });
+    expect(without).not.toHaveProperty("priority");
+    expect(parse(run.out).decision).toMatchObject({ action: "keep", reason: "priority-hold" });
+    expect(parse(run.out).priority).toMatchObject({
+      active: true,
+      priority: { accountId: "a", phase: "holding" },
+    });
+    expect(text.out.join("\n")).toContain("A priority is running:");
+    expect(await snapshot(lab.paths.home)).toEqual(before);
   });
 });

@@ -2,6 +2,7 @@ import { AppError } from "../app/errors.js";
 import { parseSettingValue, SETTINGS, type SettingValue } from "../app/settings.js";
 import { ErrorCode } from "../core/error-codes.js";
 import { type AutoConfig, autoConfigSchema } from "./auto-config.js";
+import type { AutoModes } from "./modes-store.js";
 
 /** The settings a simulation was run with (`with` in the JSON): key to the value used. */
 export type SimulationSettings = Readonly<Record<string, SettingValue>>;
@@ -9,6 +10,8 @@ export type SimulationSettings = Readonly<Record<string, SettingValue>>;
 export interface SettingsOverride {
   /** The configuration with the values applied; nothing was written anywhere. */
   readonly apply: (config: AutoConfig) => AutoConfig;
+  /** The same for the settings that live in `auto-modes.json` (`store: "auto-modes"` in the registry). */
+  readonly applyModes: (modes: AutoModes) => AutoModes;
   readonly used: SimulationSettings;
 }
 
@@ -38,6 +41,7 @@ export function settingsOverride(pairs: readonly string[]): SettingsOverride {
   const apply = (config: AutoConfig): AutoConfig => {
     let next = config;
     for (const [key, { spec, value }] of entries) {
+      if (spec.store === "auto-modes") continue;
       const written = autoConfigSchema.safeParse(spec.write(next, value));
       if (!written.success) {
         const issue = written.error.issues[0];
@@ -47,8 +51,16 @@ export function settingsOverride(pairs: readonly string[]): SettingsOverride {
     }
     return next;
   };
+  const applyModes = (modes: AutoModes): AutoModes => {
+    let next = modes;
+    for (const { spec, value } of entries.values()) {
+      if (spec.store === "auto-modes" && spec.writeModes !== undefined) next = spec.writeModes(next, value);
+    }
+    return next;
+  };
   return {
     apply,
+    applyModes,
     used: Object.fromEntries([...entries].map(([key, { value }]) => [key, value])),
   };
 }
