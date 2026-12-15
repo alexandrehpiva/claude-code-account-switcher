@@ -254,3 +254,37 @@ describe("the week-window-migrated notice", () => {
     expect(notice).toEqual({ code: "week-window-migrated", at: "2026-12-16T10:00:00.000Z", message: "new" });
   });
 });
+
+describe("the switch reaches the monitor", () => {
+  async function runWithSwitch(switchOn: boolean | null) {
+    const lab = await setup([
+      { id: "a", cls: "work" },
+      { id: "b", cls: "work" },
+    ]);
+    const commands = new FakeCommands();
+    await enable(lab, commands);
+    const inHours = (hours: number) => Math.round(lab.clock.now().getTime() / 1000 + hours * 3600);
+    await seedUsage(lab, "a", 7, 88, inHours(3), inHours(11));
+    await seedUsage(lab, "b", 20, 20, inHours(3), inHours(120));
+    if (switchOn !== null)
+      await updateAutoModes(lab.paths, (modes) => ({ ...modes, weekExpiryEnabled: switchOn }));
+    const run = await runCca(lab, commands, [...UNATTENDED, "--json"]);
+    return (JSON.parse(run.out.at(-1) ?? "{}") as { decision: Record<string, unknown> }).decision;
+  }
+
+  it("given a week at 88% resetting in 11 h, when the switch is on (the default), then the monitor spends the account (burn-expiring)", async () => {
+    // When
+    const result = await runWithSwitch(null);
+
+    // Then
+    expect(result).toMatchObject({ reason: "burn-expiring" });
+  });
+
+  it("given the same week, when the switch is off in auto-modes.json, then there is no burn: the monitor decides by the plain rule", async () => {
+    // When
+    const result = await runWithSwitch(false);
+
+    // Then
+    expect(result.reason).not.toBe("burn-expiring");
+  });
+});
