@@ -563,7 +563,10 @@ account and the priority comes back when the window reopens; `relayingTo` is the
 `returnAt` when the window reopens, when known), `waiting` (something prevents it from taking the slot; `waiting.kind`
 is `folder`, `reserved` or `guard`, with a short `detail`). `phaseSince` is when the phase began. `origin` is the
 journal origin of the start (`app` or `manual-swap`). `priority` is `null` and `active` is `false` when there is none,
-and then `expiringElsewhere` is `null` too. `lastEnd` is the record of the last priority that ended, `null` if none;
+and then `expiringElsewhere` is `null` too. When the deadline has passed and no run has ended the priority yet, `active` is
+`false`, `expired` is `true` (the field is only there then), `priority` still holds the entry with `remainingSeconds` `0`,
+`expiringElsewhere` is `null` and the `mode` of `auto status` is the normal one. Reading never writes: the monitor ends it
+on its next run and records `lastEnd`. `lastEnd` is the record of the last priority that ended, `null` if none;
 its `reason` is one of `cancelled`, `expired`, `week-exhausted`, `login-invalid`, `replaced`, `manual-swap`,
 `account-removed`. `expiringElsewhere` is `null` or another account whose week is about to expire with leftover; it
 only informs, a priority never leaves for it.

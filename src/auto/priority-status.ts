@@ -41,6 +41,8 @@ export interface PriorityStatusEntry {
 export type PriorityStatus = {
   readonly version: typeof PRIORITY_FILE_VERSION;
   readonly active: boolean;
+  /** true (only then present) = the deadline has passed and the monitor has not ended it yet: not in force. */
+  readonly expired?: true;
   readonly priority: PriorityStatusEntry | null;
   readonly lastEnd: PriorityLastEnd | null;
   readonly expiringElsewhere: ExpiringElsewhere | null;
@@ -54,9 +56,15 @@ export interface PriorityStatusInput {
   readonly expiringElsewhere: ExpiringElsewhere | null;
 }
 
-/** Pure: the answer of `priority status --json` from what was read. */
+/** The deadline has passed: the file stays as it is until the monitor ends it and records `lastEnd`. */
+function hasExpired(priority: PriorityState, now: Date): boolean {
+  return Date.parse(priority.until) <= now.getTime();
+}
+
+/** Pure: the answer of `priority status --json` from what was read. A priority past its deadline is not active. */
 export function statusOf(input: PriorityStatusInput): PriorityStatus {
   const { priority, now } = input;
+  const expired = priority !== null && hasExpired(priority, now);
   const entry: PriorityStatusEntry | null =
     priority === null
       ? null
@@ -79,10 +87,11 @@ export function statusOf(input: PriorityStatusInput): PriorityStatus {
         };
   return {
     version: PRIORITY_FILE_VERSION,
-    active: entry !== null,
+    active: entry !== null && !expired,
+    ...(expired ? { expired: true as const } : {}),
     priority: entry,
     lastEnd: input.lastEnd,
-    expiringElsewhere: entry === null ? null : input.expiringElsewhere,
+    expiringElsewhere: entry === null || expired ? null : input.expiringElsewhere,
   };
 }
 
@@ -112,7 +121,9 @@ export async function priorityStatus(deps: {
   const { priority } = await store.load();
   const lastEnd = await store.lastEnd();
   const now = clock.now();
-  if (priority === null) return statusOf({ priority, lastEnd, views: [], now, expiringElsewhere: null });
+  if (priority === null || hasExpired(priority, now)) {
+    return statusOf({ priority, lastEnd, views: [], now, expiringElsewhere: null });
+  }
   const snapshot = await new AccountSource(paths).load();
   let usage = new Map<AccountId, UsageSample>();
   try {

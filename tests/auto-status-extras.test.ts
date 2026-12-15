@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import { priorityStatus } from "../src/auto/priority-status.js";
@@ -253,6 +254,61 @@ describe("cca auto status, explain fields", () => {
       now,
     );
   };
+
+  it("given a priority past its deadline that no run has ended, when status runs, then it reports expired, the mode is the normal one and the file is untouched", async () => {
+    // Given
+    const lab = await setup([{ id: "a", cls: "work" }]);
+    await priorityOn(lab);
+    const before = await readFile(lab.paths.priorityFile, "utf8");
+    lab.clock.advance(2 * 3_600_000 + 1_000);
+
+    // When
+    const { json } = await status(lab);
+    const alone = await priorityStatus({ paths: lab.paths, clock: lab.clock });
+
+    // Then
+    expect(alone).toMatchObject({
+      active: false,
+      expired: true,
+      priority: { accountId: "b", remainingSeconds: 0 },
+      expiringElsewhere: null,
+    });
+    expect(json.mode).toBe("default");
+    expect(json.priority).toBeNull();
+    expect(await readFile(lab.paths.priorityFile, "utf8")).toBe(before);
+    expect(existsSync(lab.paths.priorityLastEndFile)).toBe(false);
+  });
+
+  it("given a priority exactly at its deadline, when status runs, then it is expired; one second before, it is active", async () => {
+    // Given
+    const lab = await setup([{ id: "a", cls: "work" }]);
+    await priorityOn(lab);
+    lab.clock.advance(2 * 3_600_000 - 1_000);
+
+    // When
+    const before = await priorityStatus({ paths: lab.paths, clock: lab.clock });
+    lab.clock.advance(1_000);
+    const at = await priorityStatus({ paths: lab.paths, clock: lab.clock });
+
+    // Then
+    expect(before).toMatchObject({ active: true, priority: { remainingSeconds: 1 } });
+    expect(before).not.toHaveProperty("expired");
+    expect(at).toMatchObject({ active: false, expired: true });
+  });
+
+  it("given a priority past its deadline and notifyOnly on, when status runs, then the mode is notify-only", async () => {
+    // Given
+    const lab = await setup([{ id: "a", cls: "work" }]);
+    await writeFile(lab.paths.autoModesFile, JSON.stringify({ version: 1, notifyOnly: true }));
+    await priorityOn(lab);
+    lab.clock.advance(3 * 3_600_000);
+
+    // When
+    const { json } = await status(lab);
+
+    // Then
+    expect(json.mode).toBe("notify-only");
+  });
 
   it("given notifyOnly on in auto-modes.json, when status runs, then mode is notify-only over the base mode", async () => {
     // Given

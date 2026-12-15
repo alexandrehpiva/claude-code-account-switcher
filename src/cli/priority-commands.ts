@@ -54,6 +54,11 @@ export function describeStatus(status: PriorityStatus, zone: string): string[] {
         : [`The last one (${last.accountId}) ended at ${formatInstant(last.at, zone)}: ${last.reason}.`]),
     ];
   }
+  if (status.expired === true) {
+    return [
+      `The priority of ${entry.label} passed its deadline at ${formatInstant(entry.until, zone)}; it is not in force and ends on the next check.`,
+    ];
+  }
   const lines = [
     `Priority of ${entry.label}: ${entry.phase}. ${hoursMinutes(entry.remainingSeconds * MS_PER_SECOND)} left, ends at ${formatInstant(entry.until, zone)}.`,
   ];
