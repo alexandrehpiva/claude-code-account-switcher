@@ -54,11 +54,11 @@ A code never changes meaning and is never removed; new ones are added.
 | `active-account`    | The active account of the default login cannot be removed.                                                                           |
 | `identity-mismatch` | A login ended on another real account than expected.                                                                                 |
 | `state-changed`     | The state changed between the question and the action. Nothing was changed.                                                          |
-| `invalid-input`     | Wrong arguments (missing value, combination that does not exist).                                                                    |
+| `invalid-input`     | Wrong arguments (missing value, combination that does not exist, a `--with` pair that is not `key=value`).                           |
 | `invalid-value`     | A value is outside what is allowed.                                                                                                  |
 | `unknown-setting`   | The setting key does not exist.                                                                                                      |
 | `already-exists`    | Something exists and was not overwritten.                                                                                            |
-| `not-authorized`    | Unattended swapping is not authorized (`auto.json` missing or off).                                                                  |
+| `not-authorized`    | Unattended swapping is not authorized (`auto.json` missing or off); also `priority start` without it.                                |
 | `config-invalid`    | A state file is not valid; `cca` left it untouched.                                                                                  |
 | `unsupported`       | This platform or setup cannot do it.                                                                                                 |
 | `schedule-failed`   | Installing or removing a scheduler job did not work (`detail.messages`).                                                             |
@@ -75,7 +75,7 @@ A code never changes meaning and is never removed; new ones are added.
 ```json
 {
   "version": 1,
-  "cca": "0.5.0",
+  "cca": "0.7.0",
   "protocol": 1,
   "features": [
     "usage-tokens",
@@ -85,27 +85,31 @@ A code never changes meaning and is never removed; new ones are added.
     "account-events",
     "account-manage",
     "settings-json",
-    "scheduler-json"
+    "scheduler-json",
+    "auto-explain",
+    "week-expiry",
+    "auto-modes",
+    "priority"
   ]
 }
 ```
 
 `protocol` changes only on a breaking change of this document. A feature is listed only if its commands exist.
 
-| Feature          | Commands                                                                                                                   |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `usage-tokens`   | `usage tokens --json`                                                                                                      |
-| `error-json`     | every `--json` / `--events` failure is the envelope                                                                        |
-| `swap-json`      | `swap [<id>] [--undo] [--dry-run] --json`                                                                                  |
-| `app-confirm`    | the confirmation of the app mode                                                                                           |
-| `account-events` | `account add --events jsonl`                                                                                               |
-| `account-manage` | `account rename`, `account set-class`, `account remove`, `account add --replace`                                           |
-| `settings-json`  | `settings get`, `settings set`, `settings schema`, `auto enable`, `auto disable`, `policy set`                             |
-| `scheduler-json` | `--json` on `auto` and `guard` `install-schedule` and `uninstall-schedule`, and on `router install` and `router uninstall` |
-| `auto-explain`   | `auto decisions --json`, the new fields of `auto status --json`, `reasonCode` in `swap-log --json`, `auto simulate --with` |
-| `week-expiry`    | the setting `weekExpiryEnabled` and the 5-hour step of `harvestWeekHours` and `nearResetWeekHours`                         |
-| `auto-modes`     | the settings `autoMode`, `notifyOnly`, `respectManualMinutes`, `balance.*` and `account set-auto-swap`                     |
-| `priority`       | `priority start`, `stop`, `extend` and `status`                                                                            |
+| Feature          | Commands                                                                                                                                                         |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `usage-tokens`   | `usage tokens --json`                                                                                                                                            |
+| `error-json`     | every `--json` / `--events` failure is the envelope                                                                                                              |
+| `swap-json`      | `swap [<id>] [--undo] [--dry-run] --json`                                                                                                                        |
+| `app-confirm`    | the confirmation of the app mode                                                                                                                                 |
+| `account-events` | `account add --events jsonl`                                                                                                                                     |
+| `account-manage` | `account rename`, `account set-class`, `account remove`, `account add --replace`                                                                                 |
+| `settings-json`  | `settings get`, `settings set`, `settings schema`, `auto enable`, `auto disable`, `policy set`                                                                   |
+| `scheduler-json` | `--json` on `auto` and `guard` `install-schedule` and `uninstall-schedule`, and on `router install` and `router uninstall`                                       |
+| `auto-explain`   | `auto decisions --json`, the new fields of `auto status --json`, `reasonCode` in `swap-log --json`, `auto simulate --with`                                       |
+| `week-expiry`    | the setting `weekExpiryEnabled`, the 5-hour step of `harvestWeekHours` and `nearResetWeekHours` (`step` in the schema), `auto config`                            |
+| `auto-modes`     | the settings `autoMode`, `notifyOnly`, `respectManualMinutes`, `balance.*`, `account set-auto-swap`, `excludedFromAuto` in `status`, the `mode` of `auto status` |
+| `priority`       | `priority start`, `priority stop`, `priority extend` and `priority status`                                                                                       |
 
 ## The confirmation (app mode)
 
@@ -154,8 +158,14 @@ was asked (an `auto disable` or another setting changed meanwhile), nothing is w
 `state-changed`. The `summary` is never cut: what the owner is asked to allow, including the whole text of a
 `wake.prompt`, is what is written (the limit is 2000 characters; hidden and direction-changing characters are removed).
 
-The app mode is `--events jsonl`. It exists only on the commands in this document that say so, and it is never the
-default.
+The app mode is `--events jsonl`. It exists only on this closed list of commands, and it is never the default:
+`swap`, `account add|rename|set-class|set-auto-swap|remove`, `settings set`, `auto enable|disable`, `policy set`
+and `priority start|stop|extend`. Of these, only the ones with an `action` above ask a question; `account rename`,
+`account set-class`, `account set-auto-swap`, `priority stop` and `priority extend` only print their `result`, because
+they lose nothing or only narrow what `cca` does alone.
+
+A manual swap that would end a priority says so in its `summary`: the sentence of `swap` or `undo` is followed by
+"This ends the priority of Work B (02:14 left)." (the account label and the time left as `hh:mm`).
 
 ## `cca swap`
 
@@ -286,9 +296,9 @@ Read-only commands. Nothing here measures, swaps or writes.
 
 ### `cca auto decisions [--limit <n>] --json`
 
-The latest `auto.decision` events, newest first (default 20, at most 200). One entry per event; an entry repeated
-with the same action and reason is not written again for a while, so the list is a history of changes, not a tick
-log.
+The latest `auto.decision` events, newest first (default 20, 1 to 200; anything else is `invalid-value`). One entry per
+event; an entry repeated with the same action and reason is not written again for a while, so the list is a history of
+changes, not a tick log.
 
 ```json
 {
@@ -311,16 +321,49 @@ log.
 }
 ```
 
-`action` is `keep`, `swap` or `undecided`. `reason` is the stable code of the decision (`exit-threshold`,
-`exit-ceiling`, `exit-projected`, `exit-blocked`, `stay-near-reset`, `burn-expiring`, `harvest-expiring`,
-`return-preferred`, `no-lighter`, `all-spent`, `min-interval`, `guard-paused`, `active-within-limit`, and the new
-`balance-spread`, `manual-swap-respected`, `priority-hold`, `priority-enter`, `priority-return`, `priority-ended`,
-`priority-blocked-by-folder`). A code is never renamed or removed. `origin` is absent on events written by older
-versions. `message` is an English sentence for people; never parse it.
+`action` is `keep`, `swap` or `undecided`. A run that found swapping paused by the guard writes the action `paused`
+(reason `guard-paused`); the list shows it as `keep`. The repair of a vault copy is written with the action `heal`;
+it is not a decision about the slot and the list leaves it out. `applied` is `true` only for a swap that was
+requested; it is `false` for a keep and for a swap that was only announced (notify-only). `origin` is absent on events written by
+older versions. `worstPercent` is absent when it was not measured. `message` is an English sentence for people; never
+parse it.
+
+`reason` is the stable code of the decision. A code is never renamed or removed.
+
+| Reason                       | Action | Meaning                                                                                           |
+| ---------------------------- | ------ | ------------------------------------------------------------------------------------------------- |
+| `active-within-limit`        | keep   | The active account is below its limit.                                                            |
+| `stay-near-reset`            | keep   | Above the threshold, but the window that holds it resets soon.                                    |
+| `burn-expiring`              | keep   | The week of the active account is about to renew with leftover: it is spent to the end.           |
+| `no-lighter`                 | keep   | Above the threshold and no other account is lighter.                                              |
+| `min-interval`               | keep   | A swap is due but the minimum time between swaps has not passed.                                  |
+| `manual-swap-respected`      | keep   | The owner swapped by hand a moment ago (`respectManualMinutes`); a move that can wait is held.    |
+| `guard-paused`               | keep   | The guard has swapping paused.                                                                    |
+| `all-spent`                  | swap   | Every account is spent; the slot goes to the one that returns first.                              |
+| `exit-threshold`             | swap   | The worst window reached the threshold.                                                           |
+| `exit-ceiling`               | swap   | A window is at or above the absolute ceiling.                                                     |
+| `exit-projected`             | swap   | At the recent pace the account overflows before the next check.                                   |
+| `exit-blocked`               | swap   | The active account is blocked by a usage limit.                                                   |
+| `harvest-expiring`           | swap   | Another account has leftover in a week that renews soon.                                          |
+| `return-preferred`           | swap   | Back to an account of the preferred class.                                                        |
+| `balance-spread`             | swap   | Balance mode: the active account is clearly heavier than the lightest one.                        |
+| `priority-hold`              | keep   | A priority keeps its account in the slot.                                                         |
+| `priority-enter`             | swap   | A priority takes the slot.                                                                        |
+| `priority-return`            | swap   | The 5 h window of the priority account reopened and the slot goes back to it.                     |
+| `priority-ended`             | any    | The priority ended in this evaluation and the normal rule decided from the slot.                  |
+| `priority-blocked-by-folder` | keep   | The folder policy does not accept the priority account for an open folder, so the priority waits. |
+
+Other codes of the same field are `no-active-account`, `active-not-measured`, `exit-unmeasured`, `active-reserved`,
+`no-candidate` and `harvest-return`. In `rejected`, each entry says why an account was not chosen: `not-in-vault`,
+`excluded-by-owner`, `identity-mismatch`, `same-real-account`, `folders-unknown`, `folder-policy`, `reserved`,
+`not-measured`, `blocked` (or `blocked-until <ISO time>`), `vault-obsolete`, `below-min-slack`,
+`five-hour-window-above-threshold`, `week-window-above-threshold`, `projected-short-runway` and `lower-ranked`.
 
 ### `cca auto status --json`, new fields
 
-All optional for a reader; all present when the feature `auto-explain` is listed.
+Present when the feature `auto-explain` is listed. The older fields (`lastTickAt`, `sinceTickSeconds`,
+`silentLimitSeconds`, `silent`, `nextCheckAt`, `lastMeasuredAt`) are unchanged; `nextCheckAt` is when the next
+evaluation is due.
 
 ```json
 {
@@ -341,60 +384,106 @@ All optional for a reader; all present when the feature `auto-explain` is listed
 ```
 
 - `mode`: `default`, `balance`, `notify-only` or `priority`. `priority` wins while a priority is running, then
-  `notify-only`, then the base mode.
-- `priority`: the same object as `priority status` (`null` when there is none).
-- `notices`: things the owner should know. `week-window-migrated` (the one-time change of the week windows from 12 h
-  to 15 h) and `week-window-invalid` (a value in `auto.json` that is not allowed and was read as 15 h).
+  `notify-only`, then the base mode (`autoMode`, or `balance` when `CCA_AUTO_MODE=balance` is set for the process that
+  answers).
+- `lastDecision`: the newest entry of `auto decisions` without `applied`, `unattended`, `origin` and `worstPercent`;
+  `null` when there is none.
+- `weekExpiry`: what the monitor acts on. `enabled` is `false` when the switch is off or when a saved
+  `harvestWeekHours` of `0` is read as off. The two windows are shown after the rule below: a saved value that is not
+  allowed reads as 15.
+- `priority`: the same object as `priority status`; `null` when there is none.
+- `notices`: things the owner should know. `week-window-migrated` (the one-time change of the week windows from 12 h to
+  15 h, with the text that was also sent as a notification) and `week-window-invalid` (a value in `auto.json` that is
+  not allowed and is read as 15 h; it has a `field`, `harvestWeekHours` or `nearResetWeekHours`). The notice of an
+  invalid value is built from the file every time, so it stays until the value is saved again.
 
-`swap-log --json` entries gain an optional `reasonCode` with the decision code that caused a swap. Entries written
-by older versions have none.
+`swap-log --json` entries gain an optional `reasonCode` with the decision code that caused an automatic swap
+(including `priority-enter` and `priority-return`). Entries written by older versions, and swaps made by hand, have
+none.
+
+The `accounts` of `status --json` gain `excludedFromAuto` (see "Modes and variants").
 
 ### `cca auto simulate --with <key=value> --json`
 
 Repeatable. Runs the simulation with the given settings in memory, as if they were saved (`harvestWeekHours=20`,
-`thresholdPercent=80`, `weekExpiryEnabled=false`, `autoMode=balance`). The values are validated like `settings set`
-(`invalid-value` otherwise). Nothing is written. The answer is the usual simulation, plus `with`: the values used.
+`thresholdPercent=80`, `weekExpiryEnabled=false`, `autoMode=balance`). The keys are the ones of `settings schema`. A
+pair without `=` or with an empty key is `invalid-input`; a key that does not exist is `unknown-setting`; a value that
+settings set would refuse is `invalid-value`. A key given twice keeps the last value. Nothing is written. The answer is
+the usual simulation, plus `with` (key to the value used) only when `--with` was given; without it the answer has no
+`with` field.
 
 ## Week that is about to expire (`week-expiry`)
 
-`weekExpiryEnabled` (boolean, default `true`) turns the use of a week that is about to renew on and off as a
-whole: with it off there is no burn of the active account and no harvest of another one. `harvestWeekHours` and
-`nearResetWeekHours` are whole hours before the weekly reset, multiples of 5, minimum 5, no maximum, default 15.
-`0`, a value below 5 and a value that is not a multiple of 5 are `invalid-value`. In `settings schema` these two
-keys carry `"min": 5`, `"max": null` and a new optional `"step": 5`.
+`weekExpiryEnabled` (boolean, default `true`) turns the use of a week that is about to renew on and off as a whole: with
+it off there is no burn of the active account and no harvest of another one, and the accounts are ordered the common
+way. It is stored in `auto-modes.json` and it gives `cca` no power, so changing it needs no confirmation. It applies in
+every mode. `harvestWeekHours` and `nearResetWeekHours` are whole hours before the weekly reset, multiples of 5,
+minimum 5, no maximum, default 15 (it was 12). `0`, a value below 5 and a value that is not a multiple of 5 are
+`invalid-value`, from `settings set`, `auto enable` and `auto config`. In `settings schema` these two keys carry
+`"min": 5`, `"max": null` and an optional `"step": 5`. The step is a property of the schema, so an app can build a
+field that moves in steps of 5.
 
-A value that is not allowed in `auto.json` (0, 13, text) does not break the monitor: it is read as 15, the file is
-not changed, and `auto status` lists the `week-window-invalid` notice. `harvestWeekHours` 0 is read as the switch
-off with window 15. On the first run of this version a window saved as exactly 12 becomes 15, once, with the marker
-`week-window-15`, the event `config.migrated` and the `week-window-migrated` notice.
+A value that is not allowed in `auto.json` (0, 13, text) does not break the monitor: it is read as 15, the file is not
+changed, and `auto status` and `auto config` list the `week-window-invalid` notice. A `harvestWeekHours` of 0, which
+used to mean "never", is read as the switch off with a window of 15. `auto config --json` shows the file as saved,
+plus `weekExpiryEnabled` and the `notices`.
+
+On the first run of the monitor of this version a window saved as exactly 12 becomes 15, field by field, once: under
+the lock of `auto.json`, with the marker `week-window-15` in `auto-modes.json`, the event `config.migrated` and the
+`week-window-migrated` notice (also sent as a notification). A field saved as 10 or 20 is kept. Without a usable
+`auto.json` nothing is done and no marker is written, so a file that appears later is still migrated. A command that
+only reads never migrates.
 
 ## Modes and variants (`auto-modes`)
 
-Stored in `auto-modes.json` (own file, version 1, strict), next to `auto.json`, so an older `cca` keeps working.
-Missing file means the defaults below. Everything is changed with `settings set` (app mode: no confirmation, they do
-not give `cca` more power, except as noted).
+Stored in `auto-modes.json` (own file, version 1, strict), next to `auto.json`, so an older `cca` keeps working. A
+missing file means the defaults below. A file that exists but cannot be used (broken, another version) is read as the
+defaults, and `cca` never replaces it. Everything is changed with `settings set`, with no confirmation, because none of
+it gives `cca` more power.
 
 | Key                    | Kind    | Default   | Meaning                                                                                                |
 | ---------------------- | ------- | --------- | ------------------------------------------------------------------------------------------------------ |
 | `autoMode`             | enum    | `default` | `default` or `balance`. `CCA_AUTO_MODE=balance` in the environment overrides the file (`effective`).   |
 | `notifyOnly`           | boolean | `false`   | Decide as always, but send the notice of what would be swapped instead of swapping.                    |
 | `respectManualMinutes` | integer | `0`       | After a manual swap, do not undo it for this many minutes, except when the account blocks. `0` is off. |
-| `balance.spreadPoints` | number  | `25`      | Pressure difference between the active and the lightest account that moves the slot.                   |
-| `balance.floorPercent` | number  | `15`      | Pressure below which the active account is never balanced away.                                        |
-| `balance.weekWeight`   | number  | `1.5`     | Weight of the weekly use in the pressure.                                                              |
-| `minRunwayMinutes`     | integer | `15`      | A destination that would run out sooner under the current load is passed over (in `auto.json`).        |
+| `balance.spreadPoints` | number  | `25`      | Pressure difference, greater than 0, between the active and the lightest account that moves the slot.  |
+| `balance.floorPercent` | number  | `15`      | Pressure below which the active account is never balanced away (0 to 100).                             |
+| `balance.weekWeight`   | number  | `1.5`     | Weight of the weekly use in the pressure, greater than 0.                                              |
+| `weekExpiryEnabled`    | boolean | `true`    | See above.                                                                                             |
 
-`weekExpiryEnabled` and the two windows apply to every mode. Presets such as "Aproveitar ao máximo" or "Cauteloso"
-are sets of existing settings an app writes; they never write `weekExpiryEnabled` or the week windows.
+`minRunwayMinutes` (integer, 0 or more, default 15, group `smart-swap`) is a field of `auto.json` that `settings`
+now lists: a destination that would run out sooner under the current load is passed over.
 
-`account set-auto-swap <id> on|off --json` marks an account as never chosen as an automatic destination
-(`excluded-by-owner` in `rejected`). It stays usable by hand and by priority. `status --json` accounts gain the
-optional `excludedFromAuto`. No confirmation.
+`settings get` gives `effective` for `autoMode` when `CCA_AUTO_MODE=balance` forces another value than the saved one
+for the process that answers; any other value of the variable, an empty one or none changes nothing. The balance
+parameters are used only in balance mode. The maximum pressure and the interval between swaps (`minMinutesBetweenSwaps`
+of `auto.json`) are fixed to the calibrated ones.
+
+`notifyOnly`: the decision is made and recorded (`applied` is `false`), and the owner gets one notice with where the
+slot would go and why. The same decision is not announced again while it is still the newest one. A guard pause keeps
+its own behaviour. Swaps the owner asks for (`swap`, `priority start`) are not held. A preset an app offers (a cautious
+one, one that uses the week to the end) is a set of existing settings the app writes; it never writes
+`weekExpiryEnabled` or the week windows.
+
+`respectManualMinutes`: a swap counts as the owner's when its journal origin is `manual-swap` (the terminal) or `app`
+(the app's window); the newest committed swap must be one of those, so a later automatic swap ends the protection. For
+that many minutes these moves are held and reported as `manual-swap-respected` (reason of a `keep`): the exit by
+threshold or by an early projection, the return to the preferred class, the harvest and its return, and the balance
+move. These are never held: a blocked account, the absolute ceiling, a projection that overflows or is about to run
+out, and a limit just reported.
+
+`account set-auto-swap <id> on|off [--json | --events jsonl]` (app mode without a question) marks an account as never chosen as an automatic
+destination. Result `{"version":1,"id","autoSwap"}` (`false` = excluded). The id must be in the registry
+(`unknown-account` otherwise) and the value must be `on` or `off` (`invalid-value`). The account is listed in
+`rejected` with `excluded-by-owner`. It stays usable by hand and by a priority, and the MCP tool `cca_swap` refuses it
+when an agent names it. `status --json` accounts always carry `excludedFromAuto`, a
+boolean (`false` when the list is empty or the file is missing). The registry is not changed: the list lives in
+`auto-modes.json`. No confirmation, because it only narrows what `cca` may do alone.
 
 ## Priority (`priority`)
 
-A priority keeps one account in the slot for a limited time, over the normal rule. It needs unattended swapping to
-be authorized (`auto enable`); without it `priority start` is `not-authorized`.
+A priority keeps one account in the slot for a limited time, over the normal rule. It needs unattended swapping to be
+authorized (`auto enable`); without it `priority start` is `not-authorized` and nothing is done.
 
 ```
 cca priority start <id> --for <hh:mm> [--stop-at <percent>] [--events jsonl | --json]
@@ -403,15 +492,46 @@ cca priority extend --by <hh:mm> [--json | --events jsonl]
 cca priority status [--json]
 ```
 
-- `--for`: duration from now, `hh:mm`, from `00:15` to `72:00`. The end is stored as an absolute instant.
-  `--stop-at` (default 100) is the percent of the 5 h window at which the priority lets the account go.
-- `start` asks (`confirm-required`, action `priority-start`) in the app mode; with `--json` alone the terminal rule
-  applies (`--live` and an interactive terminal). If the account is not the active one it is swapped in at once,
-  under the folder policy and the reservations. If another priority runs, `start` replaces it (the summary of the
-  confirmation says so).
-- `stop` and `extend` need no confirmation. `extend` cannot take the end past 72 h from now.
-- A manual swap (`swap`, `swap --undo`, the app's Use button) ends the priority with `manual-swap`. The confirmation
-  summary of that swap says so: "... This ends the priority of <label> (<hh:mm> left)".
+- `--for`: duration from now, `hh:mm`, from `00:15` to `72:00`; anything else is `invalid-value`. The end is stored as
+  an absolute instant, so the time zone, summer time and a sleeping computer do not move it. `--stop-at` (1 to 100,
+  default 100) is the percent of the 5 h window at which the priority lets the account go.
+- `start` checks, in this order, the arguments, the authorization, the account (`unknown-account`, `no-login`,
+  `identity-mismatch`) and what would stop it from entering the slot (the guard pause, the folder policy, a
+  reservation). An obstacle does not refuse: the priority is recorded as `waiting` and the confirmation says so. In
+  the app mode it asks (`confirm-required`, action `priority-start`); the summary says when it starts and ends, that
+  the usual limit does not apply to the account, that a full 5 h window makes the normal rule use another account and
+  that the priority comes back, and that it ends at the deadline or earlier if the week runs out or the login stops
+  working. If another priority runs, the summary says it will be replaced and how long it had left. With `--json` alone
+  the terminal rule applies (`--live` and an interactive terminal) when a swap is needed. If the account is not in the
+  slot and nothing stops it, it is swapped in at once, with the journal origin `app` or `manual-swap`; the priority is recorded only
+  after that swap succeeded. Another failure (`recent-write`, `locked`, ...) leaves nothing recorded.
+- `stop` ends the priority with `cancelled`, without a confirmation and without swapping back. With nothing running it
+  is not an error: `ended` is `null`.
+- `extend` moves the end later by `--by` (more than `00:00`) with no confirmation, and never past 72 h from now
+  (`invalid-value`). With no priority, or one that already reached its end, it is `failed`.
+- A manual swap (`swap`, `swap --undo`, the app's Use button) to another account ends the priority with `manual-swap`
+  and says so in its confirmation summary, as a last sentence: "This ends the priority of <label> (<hh:mm> left)." A
+  swap to the priority's own account does not end it. A swap an agent asks for through MCP does not end it either.
+
+Results (`--json`, or the `result` event). All three have the fields of `priority status`; `start` and `stop` add one
+field:
+
+```json
+{
+  "version": 1,
+  "active": true,
+  "priority": { "...": "..." },
+  "lastEnd": null,
+  "expiringElsewhere": null,
+  "replaced": null,
+  "swap": { "outcome": "committed", "from": "work-a", "to": "work-b", "journalId": "..." }
+}
+```
+
+`start`: `replaced` is the account of the priority this one replaced, or `null`; `swap` is the swap that took the
+account into the slot, or `null` when it was already there or the priority waits. `stop`: `ended` is
+`{"accountId","reason":"cancelled"}`, or `null` when nothing was running. `extend`: the status alone. In the app
+mode `start` prints `confirm-required`, `confirmed` and the `result`; `stop` and `extend` print only the `result`.
 
 `priority status --json`:
 
@@ -438,16 +558,25 @@ cca priority status [--json]
 }
 ```
 
-`phase`: `holding` (the account is in the slot), `relaying` (its 5 h window is full; the normal rule uses another
-account and the priority comes back when the window reopens, `relayingTo` and `returnAt` say where and when),
-`waiting` (something prevents it; `waiting.kind` is `folder`, `reserved` or `guard`, with a short `detail`).
-`priority` is `null` and `active` is `false` when there is none. `lastEnd.reason` is one of `cancelled`, `expired`,
-`week-exhausted`, `login-invalid`, `replaced`, `manual-swap`, `account-removed`. `expiringElsewhere` is `null` or
-another account whose week is about to expire with leftover. Events: `priority.started`, `priority.phase`,
-`priority.ended` (with the reason).
+`phase`: `holding` (the account is in the slot), `relaying` (its 5 h window is full: the normal rule uses another
+account and the priority comes back when the window reopens; `relayingTo` is the account in the slot meanwhile and
+`returnAt` when the window reopens, when known), `waiting` (something prevents it from taking the slot; `waiting.kind`
+is `folder`, `reserved` or `guard`, with a short `detail`). `phaseSince` is when the phase began. `origin` is the
+journal origin of the start (`app` or `manual-swap`). `priority` is `null` and `active` is `false` when there is none,
+and then `expiringElsewhere` is `null` too. `lastEnd` is the record of the last priority that ended, `null` if none;
+its `reason` is one of `cancelled`, `expired`, `week-exhausted`, `login-invalid`, `replaced`, `manual-swap`,
+`account-removed`. `expiringElsewhere` is `null` or another account whose week is about to expire with leftover; it
+only informs, a priority never leaves for it.
 
-While a priority runs: the threshold, the near-reset rule, the ceiling, the projection, the minimum interval, the
-harvest and the return to the preferred class do not move the account. A blocked 5 h window gives `relaying`; a
-blocked or exhausted week (99% or more) ends it (`week-exhausted`); an invalid login ends it (`login-invalid`). The
-guard pause, the folder policy and the reservations always win. The priority state is `priority.json`; an invalid
-file is ignored.
+Events in `events.jsonl`: `priority.started` (`reason` `started` or `replaced`, with `until`), `priority.phase` (`action`
+is the new phase) and `priority.ended` (`reason` as above). A priority that ends by itself (`expired`, `week-exhausted`,
+`login-invalid`, `account-removed`) also sends one notice; one the owner ended (`cancelled`, `replaced`, `manual-swap`)
+does not.
+
+While a priority runs, the threshold, the near-reset rule, the ceiling, the projection, the minimum interval, the burn,
+the harvest and the return to the preferred class do not move the account. A blocked or full 5 h window gives `relaying`;
+a week at 99% or more ends it (`week-exhausted`); an invalid login ends it (`login-invalid`); a removed account ends
+it (`account-removed`). The guard pause, the folder policy, the reservations and the exclusion of an account always win.
+While `notifyOnly` is on, a swap that the run would make for a priority (the account entering after waiting, or coming
+back after relaying) is announced, not made. The priority state is `priority.json`, with the end of the last one in
+`priority-last-end.json`; an invalid file is ignored and the normal rule decides.
