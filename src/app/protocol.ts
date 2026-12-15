@@ -25,6 +25,8 @@ export const AppFeature = {
   SettingsJson: "settings-json",
   /** `--json` on `auto install-schedule|uninstall-schedule`, `guard install-schedule|uninstall-schedule`, `router install|uninstall`. */
   SchedulerJson: "scheduler-json",
+  /** `cca priority start|stop|extend|status`: one account kept in the slot for a limited time (docs/APP-PROTOCOL.md, "Priority"). */
+  Priority: "priority",
 } as const;
 export type AppFeatureName = (typeof AppFeature)[keyof typeof AppFeature];
 
@@ -55,6 +57,12 @@ export const FEATURE_COMMANDS: Readonly<Record<AppFeatureName, readonly (readonl
     ["guard", "uninstall-schedule"],
     ["router", "install"],
     ["router", "uninstall"],
+  ],
+  [AppFeature.Priority]: [
+    ["priority", "start"],
+    ["priority", "stop"],
+    ["priority", "extend"],
+    ["priority", "status"],
   ],
 };
 

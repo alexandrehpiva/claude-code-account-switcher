@@ -54,4 +54,20 @@ describe("cca capabilities", () => {
       }
     }
   });
+
+  it("given the priority commands, when asking for capabilities, then the feature `priority` is announced and stands on start, stop, extend and status", () => {
+    // Given
+    const program = buildProgram();
+    // When / Then
+    expect(supportedFeatures()).toContain("priority");
+    for (const path of FEATURE_COMMANDS.priority) {
+      expect(hasCommand(program, path), path.join(" ")).toBe(true);
+    }
+    expect(FEATURE_COMMANDS.priority.map((path) => path.join(" "))).toEqual([
+      "priority start",
+      "priority stop",
+      "priority extend",
+      "priority status",
+    ]);
+  });
 });
