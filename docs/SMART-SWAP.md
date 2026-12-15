@@ -25,7 +25,7 @@ The rule in short:
 ## 1. When to leave the active account (exit plan)
 
 1. **Blocked.** The active account is blocked by a usage limit: leave (`exit-blocked`). This ignores the minimum interval between swaps, a reservation and the adaptive check interval.
-2. **Reset near.** The limiting window resets within `nearResetFiveHourMinutes` (5 hour window, default 45 minutes) or `nearResetWeekHours` (weekly window, default 12 hours). The account stays until `nearResetCeilingPercent` (default 98%). Between the threshold and that ceiling it is kept (`stay-near-reset`): swapping now would only spend the headroom of another account that was not going to expire. The exit percentage is the larger of that ceiling and the threshold.
+2. **Reset near.** The limiting window resets within `nearResetFiveHourMinutes` (5 hour window, default 45 minutes) or `nearResetWeekHours` (weekly window, default 15 hours). The account stays until `nearResetCeilingPercent` (default 98%). Between the threshold and that ceiling it is kept (`stay-near-reset`): swapping now would only spend the headroom of another account that was not going to expire. The exit percentage is the larger of that ceiling and the threshold.
 3. **Reset far.** The account leaves at the threshold (`thresholdPercent`, default 85%), to keep capacity in more than one account (`exit-threshold`).
 4. **Absolute ceiling.** Any window of the active account at or above `ceilingPercent` (default 97%) is an exit, whatever the threshold says (`exit-ceiling` when the threshold alone would not have left yet, for example with a threshold of 100%). Outside a near reset it applies to every window; with a near reset the pin of rule 2 holds until its own ceiling. An exit at or above the ceiling is urgent (see below). With the defaults, an active account at 99.6% leaves for the best alternative on the very check that sees it, even right after another swap.
 5. **Projection.** See the next section. If the projected usage reaches 100% minus `safetyMarginPercent` inside `projectionHorizonMinutes`, the account leaves early (`exit-projected`), even below the threshold or the ceiling.
@@ -81,7 +81,7 @@ An account that was never measured is never a candidate.
 
 **Order**, in tiers:
 
-1. **Harvest.** The weekly window resets within `harvestWeekHours` (default 12 hours) and at least `harvestMinSlackPercent` (default 5%) is left, both in the week and in the worst window.
+1. **Harvest.** The weekly window resets within `harvestWeekHours` (default 15 hours) and at least `harvestMinSlackPercent` (default 5%) is left, both in the week and in the worst window.
 2. **Below the threshold.**
 3. **At or above the threshold.** It qualifies only if it is lighter than the active account by at least `minDestinationGainPercent` points (default 5), so with nobody below the threshold the accounts are used until all run out, but two accounts between 85% and 96% do not trade the slot back and forth for a point or two. With only such candidates the account stays (`no-lighter`) and the owner is told once per situation (`noGainKey` in `auto-state.json`).
 
@@ -149,6 +149,8 @@ Precision: `/usage` prints whole percents (checked on this machine), so 99% mean
 
 ## 3. Harvesting expiring headroom
 
+The harvest and the burn below are the use of the week that is about to expire. One switch, `weekExpiryEnabled` (on by default), turns both off, and the window of each is a multiple of 5 hours with a default of 15; see section 12.
+
 When the active account does not need to leave, and a candidate is in the harvest tier, and the active account is not itself harvesting (its own week does not reset within `harvestWeekHours`), the run swaps to that candidate (`harvest-expiring`). It respects the minimum interval and a reservation of the active account, and it is skipped when the harvested account would not last the minimum runway under the current load. The harvest is remembered in `auto-state.json`: the harvested account, the account it came from, and the reset of the harvested week.
 
 The harvest ends by itself:
@@ -160,9 +162,9 @@ There is no ping-pong: after a harvest the harvested account is either below the
 
 ### Burning an account whose week is about to reset
 
-With `burnExpiring` on (the default), an active account whose week resets within `harvestWeekHours` (default 12 hours) and is below 100% is used up to its limit: what is left of that week disappears at the reset, so the threshold, the near-reset ceiling, the absolute ceiling, the projection and the minimum interval do not move it (`burn-expiring` when it is kept above the threshold). It leaves only when blocked (`exit-blocked`), and then goes to the best other account. When its 5 hour window reopens the run comes back to it (`harvest-expiring`): while this behaviour is on, that return does not need the account to last the minimum runway and is not held by the minimum interval, and an account in the harvest tier is tried before the others whatever its runway. This repeats until the week resets, after which the normal rules apply (`return-preferred` included). The swap is unattended and never asks anyone: the owner gets the usual information message.
+With `burnExpiring` on (the default), an active account whose week resets within `harvestWeekHours` (default 15 hours; both windows are described in section 12) and is below 100% is used up to its limit: what is left of that week disappears at the reset, so the threshold, the near-reset ceiling, the absolute ceiling, the projection and the minimum interval do not move it (`burn-expiring` when it is kept above the threshold). It leaves only when blocked (`exit-blocked`), and then goes to the best other account. When its 5 hour window reopens the run comes back to it (`harvest-expiring`): while this behaviour is on, that return does not need the account to last the minimum runway and is not held by the minimum interval, and an account in the harvest tier is tried before the others whatever its runway. This repeats until the week resets, after which the normal rules apply (`return-preferred` included). The swap is unattended and never asks anyone: the owner gets the usual information message.
 
-It does not apply when the active account cannot be measured (a stale reading falls back to the rules above), nor when `burnExpiring` is off. Turn it off with `cca auto enable --no-burn-expiring` or `cca auto config --no-burn-expiring` (this one changes only that setting and never authorizes anything), with `CCA_AUTO_BURN_EXPIRING=0` (the variable wins over the file; `1` turns it on) or, for an agent, with the `cca_setting` MCP tool. The scheduled job only sees the variable if it was set when the schedule was installed. With the behaviour off, every decision is the same as before it existed.
+It does not apply when the active account cannot be measured (a stale reading falls back to the rules above), nor when `burnExpiring` or the switch `weekExpiryEnabled` is off. Turn the burn alone off with `cca auto enable --no-burn-expiring` or `cca auto config --no-burn-expiring` (this one changes only that setting and never authorizes anything), with `CCA_AUTO_BURN_EXPIRING=0` (the variable wins over the file; `1` turns it on) or, for an agent, with the `cca_setting` MCP tool. The scheduled job only sees the variable if it was set when the schedule was installed. With the behaviour off, every decision is the same as before it existed.
 
 ## 4. Return to the preferred class
 
@@ -225,9 +227,9 @@ A limit that appears is detected from what Claude Code writes, with no model in 
 
 ## 7. Explanation
 
-Every decision comes with a sentence stating the reason and the numbers (written to `auto.log` and to the `message` of the event), the exit plan (`plan`, with the ceiling, the projected percentage, the rate and the minutes to the limit) and the destination ranking (`ranking`) with each candidate's headroom and expiry. `cca auto simulate` shows this for the current state without swapping, measuring or writing anything. It reads the last stored measurements, with their age, and prints the action and reason, the exit plan, the destination ranking and the excluded accounts with the reason. Use `--json` for a stable machine readable form.
+Every decision comes with a sentence stating the reason and the numbers (written to `auto.log` and to the `message` of the event), the exit plan (`plan`, with the ceiling, the projected percentage, the rate and the minutes to the limit) and the destination ranking (`ranking`) with each candidate's headroom and expiry. `cca auto simulate` shows this for the current state without swapping, measuring or writing anything. It reads the last stored measurements, with their age, and prints the action and reason, the exit plan, the destination ranking and the excluded accounts with the reason. Use `--json` for a stable machine readable form, and `--with key=value` (repeatable) to see what the decision would be with a setting changed, as if it were saved: the values are checked like `settings set` and nothing is written. The history of what the monitor decided is `cca auto decisions`, newest first, and `cca auto status` shows the mode, the last decision, the week windows and any notice. The codes are listed in `docs/APP-PROTOCOL.md`.
 
-Every decision also carries `rejected`, a list of `{accountId, reason}` with a short stable code for each account that was not chosen: `blocked-until <ISO>` (bare `blocked` when the return is unknown), `not-measured`, `vault-obsolete`, `folder-policy`, `folders-unknown`, `reserved`, `below-min-slack`, `same-real-account`, `not-in-vault`, `five-hour-window-above-threshold`, `week-window-above-threshold`, `projected-short-runway` and, when a swap happens, `lower-ranked` for the eligible accounts that ranked below the destination. The `auto.decision` event stores the list, and the messages of `wait` and `no-lighter` name each account and why (`Not chosen: work-b (blocked until 22:10), ...`). They never carry an email.
+Every decision also carries `rejected`, a list of `{accountId, reason}` with a short stable code for each account that was not chosen: `blocked-until <ISO>` (bare `blocked` when the return is unknown), `not-measured`, `vault-obsolete`, `folder-policy`, `folders-unknown`, `reserved`, `below-min-slack`, `same-real-account`, `not-in-vault`, `excluded-by-owner`, `five-hour-window-above-threshold`, `week-window-above-threshold`, `projected-short-runway` and, when a swap happens, `lower-ranked` for the eligible accounts that ranked below the destination. The `auto.decision` event stores the list, and the messages of `wait` and `no-lighter` name each account and why (`Not chosen: work-b (blocked until 22:10), ...`). They never carry an email.
 
 ### Synthetic scenarios
 
@@ -239,7 +241,7 @@ Every decision also carries `rejected`, a list of `{accountId, reason}` with a s
 | `near-ceiling`    | 5 h window at 99.6%, reset far, last swap 2 minutes ago                                  | swaps to `work-b` (`exit-threshold`, urgent: the minimum interval does not hold it)                                                           |
 | `blocked`         | blocked at 100%, last swap 1 minute ago                                                  | swaps to `work-b` at once (`exit-blocked`)                                                                                                    |
 
-Six more scenarios play out over simulated minutes (the first decision is at minute 0, one more per minute, except the scheduled one); the output lists each minute with the percentages, the decision, whether the swap committed, and the runway of each candidate:
+Eleven more scenarios play out over simulated minutes (the first decision is at minute 0, one more per minute, except the scheduled one); the output lists each minute with the percentages, the decision, whether the swap committed, and the runway of each candidate:
 
 | Scenario                            | Setup                                                                                                                                                                                 | Result                                                                                                                                                                                                                                                       |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -250,6 +252,11 @@ Six more scenarios play out over simulated minutes (the first decision is at min
 | `rising-43`                         | the active account is not of the preferred class, at 43% rising 4 points per minute, 12 minutes after a swap; a preferred-class account is at 15%                                     | swaps to `work-b` (`return-preferred`) at once instead of waiting for the minimum interval                                                                                                                                                                   |
 | `burn-expiring`                     | `personal` (Pro) active at 88% of the week resetting in 2.5 h, 5 h window 7% resetting in 90 min, heavy load; `work-a` and `work-b` have room                                         | stays on `personal` (`burn-expiring`) until its 5 h window blocks, swaps to `work-b` (`exit-blocked`), returns to `personal` when the window reopens (`harvest-expiring`), and after the weekly reset the normal rule moves to `work-a` (`return-preferred`) |
 | `pro-burst-after-swap`              | `work-a` (Max) stopped at 97% (week 93%, 5 h reset in 30 min) with twelve agents open; `personal` (Pro, 0%, own profile about 8 points per minute); `work-b` (Max, 5 h 20%, week 70%) | `personal` would last about 13 min from its own burn and is passed over; swaps to `work-b` (about 1 h, estimated from the 1 point per minute floor)                                                                                                          |
+| `priority-hold`                     | `work-b` holds a priority and sits at 92%; the default would leave at the 85% threshold                                                                                               | every minute is a `keep` (`priority-hold`); nothing is swapped                                                                                                                                                                                               |
+| `priority-relay`                    | the 5 h window of the priority account is full, with the deadline and the week left                                                                                                   | the default swaps to another account (`exit-blocked`) and the priority waits to come back                                                                                                                                                                    |
+| `priority-return`                   | the slot is on another account while the priority relays; the window of the priority account reopens at minute 6                                                                      | at minute 6 the slot goes back to the priority account (`priority-return`), without the minimum interval, and from minute 7 it is held again                                                                                                                 |
+| `priority-week-exhausted`           | the week of the priority account is used up                                                                                                                                           | the priority ends at once and the default leaves the account                                                                                                                                                                                                 |
+| `priority-expired`                  | the deadline comes at minute 6 with the account above the threshold                                                                                                                   | held until then; at minute 6 the priority ends and the default leaves in the same evaluation (`exit-threshold`)                                                                                                                                              |
 
 `cca auto simulate --scenario` accepts an injectable swap outcome in code (`runScenario(name, config, now, outcome)` with `outcome(decision, minute)` returning whether it committed), so a higher-level test can model refusals.
 
@@ -314,12 +321,12 @@ The swap itself is still decided and executed by auto-swap (the scheduled run an
 
 ## 11. Balance mode (opt-in)
 
-Balance mode keeps the accounts at a similar load, with room left in both windows, instead of using one account up to the threshold and then the next. It is an alternative to the decision above, not a replacement: the standard decision stays the default and nothing changes unless a process runs with `CCA_AUTO_MODE=balance` (any other value, an empty one or no variable means the standard decision). The scheduled jobs only see the variable if it was set when the schedule was installed (`cca auto install-schedule`, `cca router install`). The code is `src/auto/balance-decision.ts` (`decideBalanced`): a pure function with the same input and the same output as `decideUnattended`.
+Balance mode keeps the accounts at a similar load, with room left in both windows, instead of using one account up to the threshold and then the next. It is an alternative to the decision above, not a replacement: the standard decision stays the default and nothing changes unless balance is chosen. It is chosen in two ways: the setting `autoMode` (`cca settings set autoMode balance`, kept in `auto-modes.json`; section 13), or, for one process, the environment variable `CCA_AUTO_MODE=balance`, which wins over the file (any other value, an empty one or no variable leaves the file to decide). The scheduled jobs only see the variable if it was set when the schedule was installed (`cca auto install-schedule`, `cca router install`). The code is `src/auto/balance-decision.ts` (`decideBalanced`): a pure function with the same input and the same output as `decideUnattended`.
 
 It works in three layers that never contradict each other:
 
 1. **Hard limits (unchanged).** The standard decision runs first, with the same threshold, ceiling, projection, blocked rule, unmeasured-account rule, folder policy, reservations and runway. Whenever it says to leave (`exit-threshold`, `exit-ceiling`, `exit-projected`, `exit-blocked`), balance still leaves, but the slot goes to the account with the lowest pressure instead of the first in the standard order.
-2. **The week about to expire (when on).** The burn and the harvest of section 3 are untouched: an account whose week resets within `harvestWeekHours` and has room is used first and is not part of the balance, and the active account in that state is never pulled away. Balance works on the other accounts. With the burn and the harvest off (`burnExpiring` off or `harvestWeekHours` 0) there is no expiry layer.
+2. **The week about to expire (when on).** The burn and the harvest of section 3 are untouched: an account whose week resets within `harvestWeekHours` and has room is used first and is not part of the balance, and the active account in that state is never pulled away. Balance works on the other accounts. With the burn and the harvest off (the switch `weekExpiryEnabled` off) there is no expiry layer; with only `burnExpiring` off, the harvest still applies.
 3. **Balance.** When nothing above forces a move, the slot goes to the account with the lowest pressure once the active one is `spreadPoints` heavier and above `floorPercent`, at most once per minimum interval, never from a reserved account, and never to an account the standard decision would not accept (blocked, not measured, stale vault copy, folder policy, short runway, below the minimum headroom).
 
 **Pressure** of an account is the tighter of its two windows, with the week counted `weekWeight` times: `max(5 h %, weekWeight x week %)`; a blocked account is 100. `pressureMode: mean` uses the mean of the two instead. The return to the preferred class (section 4) is off in balance mode, because it would pull load back onto one class; the class still breaks ties.
@@ -333,13 +340,153 @@ It works in three layers that never contradict each other:
 | `minMinutesBetweenSwaps` | `auto.json` (30) | minimum interval between two swaps                                                             |
 | `weekExpiryEnabled`      | on               | whether the expiry layer is active                                                             |
 
-These are code defaults (`DEFAULT_BALANCE_PARAMS`), calibrated on synthetic loads with the simulator in `tools/sim` (see `tools/sim/CALIBRATION.md`); they are not fields of `auto.json`, which an older `cca` rejects when it has fields it does not know. A balance move is not urgent: it waits for the minimum interval, and its reason is `balance-spread`.
+These defaults were calibrated on synthetic loads with the simulator in `tools/sim` (see `tools/sim/CALIBRATION.md`). `spreadPoints`, `floorPercent` and `weekWeight` are saved in `auto-modes.json` as `balance.spreadPoints`, `balance.floorPercent` and `balance.weekWeight` and changed with `settings set`; the pressure mode and the interval are not saved there (the interval is `minMinutesBetweenSwaps` of `auto.json`). They are not fields of `auto.json`, which an older `cca` rejects when it has fields it does not know. In balance mode the rule of respecting a manual swap (section 13) also holds the balance move. A balance move is not urgent: it waits for the minimum interval, and its reason is `balance-spread`.
 
 Limits. A swap costs context (the new account reads the conversation again), so balancing more tightly means more swaps; the margin and the interval are the dial. Open sessions keep working on the account they started with until the swap reaches them. Readings can be minutes old, so pressure is a little behind; the projection and the ceiling of layer 1 are the safety net, not balance. Balance cannot create capacity: when the load is above what the accounts hold together, every account fills and the hard limits decide.
 
+## 12. The week that is about to expire
+
+Capacity of a week that is not used before it renews is lost. Two rules go after it, and one switch turns both on and off:
+
+- **Burn** (section 3): the active account whose week renews within `harvestWeekHours` and is below 100% is used up to its limit, ignoring the threshold, the near-reset ceiling, the absolute ceiling, the projection and the minimum interval.
+- **Harvest** (sections 2 and 3): another account in the same situation goes first in the destination order, and the run comes back when the harvested week renews.
+
+The switch is `weekExpiryEnabled` (on by default, in `auto-modes.json`). With it off there is no burn and no harvest, and the accounts are ordered the common way, whatever the windows say. It applies in every mode: the default, balance and notify-only. The windows keep their saved value while the switch is off. `burnExpiring` (section 3) is a narrower switch: it turns off only the burn, and the harvest goes on.
+
+### The two windows
+
+| Field                | What it does                                                                                                                                                                                                 | Depends on the switch |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------- |
+| `harvestWeekHours`   | An account whose week renews within this many hours is used to the end when it is the active one, and goes first when it is another one.                                                                     | Yes                   |
+| `nearResetWeekHours` | Only when the week is the window that limits the active account: above the threshold it stays until `nearResetCeilingPercent` (98%), because what is missing comes back. It does not change the destination. | No                    |
+
+Both are whole hours before the weekly renewal, in steps of 5: 5, 10, 15, 20 and so on. The minimum is 5, 0 is not allowed (to not use the week, turn the switch off) and there is no maximum. A week has 168 hours, so a window above that means "always". The default of both is 15 h; it used to be 12 h. One step is one full 5 hour window: a window of 15 h holds three of them, which is what it takes to spend the leftover of a week before it renews. The "5 hour window resets within 45 minutes" part of the near-reset rule (`nearResetFiveHourMinutes`) is a separate field and did not change.
+
+The burn comes before the 98% band: with both windows at 15 h and the switch on, an account in the window is spent to its limit, and the band only acts when the switch or `burnExpiring` is off, or when `nearResetWeekHours` is larger than `harvestWeekHours`. Several accounts in the window are used in the order of their renewal, soonest first.
+
+`settings set`, `cca auto enable` and `cca auto config` refuse a window that is not allowed: 0 ("use a window of 5 h or more; to not use it, turn the switch off"), a value that is not a multiple of 5 ("use multiples of 5") and a value below 5 (the message gives the minimum). A value that is not allowed in a saved `auto.json` (0, 13, text, a negative number) never stops the monitor: it is read as 15, the file is left alone until you save, and `cca auto config` and `cca auto status` show a `week-window-invalid` notice. A `harvestWeekHours` of 0, which used to mean "never", is read as the switch off with a window of 15. In `nearResetWeekHours`, which has no switch, 0 is read as 15.
+
+### From 12 h to 15 h
+
+Someone who changed nothing gets the burn and the harvest 3 hours earlier, once the new version runs: the window grows from 7.1% to 8.9% of the 168 hour week. The price is more going back and forth between accounts, and more cases of an account taken to its block, which interrupts the sessions open on it when its 5 hour window runs out.
+
+On the first run of the monitor, a `harvestWeekHours` or a `nearResetWeekHours` saved as exactly 12 becomes 15, each field on its own. It is done under the lock of `auto.json`, once: the marker `week-window-15` goes into `auto-modes.json`, the event `config.migrated` is written and one notice says "The week windows changed from 12 h to 15 h". A field saved as 10, 20 or any other allowed value is kept. Without a usable `auto.json` nothing is done and no marker is written, so a file that appears later is still migrated. Commands that only read never migrate.
+
+12 h is not allowed any more. To keep a window smaller than 15 h, set 10 (or 5) after the migration; 10 h is the allowed value closest to 12 h. Setting 12 by hand is refused with "use multiples of 5".
+
+`cca auto simulate --with harvestWeekHours=10 --with weekExpiryEnabled=false` shows what a window or the switch would decide now, without saving anything.
+
+## 13. Modes
+
+The decision has a base mode, set with `autoMode` in `auto-modes.json`, and one variant that applies on top of any mode.
+
+- **Default** (`default`). The decision of sections 1 to 8. It is what runs when nothing is configured.
+- **Balance** (`balance`). The decision of section 11, selectable now with `cca settings set autoMode balance`. The values are the calibrated ones: `balance.spreadPoints` 25, `balance.floorPercent` 15, `balance.weekWeight` 1.5, pressure by the maximum of the two windows, and the minimum interval of `auto.json` (30 minutes by default). The first three can be changed with `settings set`; the pressure mode is fixed, and the interval is `minMinutesBetweenSwaps` of `auto.json`. The environment variable `CCA_AUTO_MODE=balance` still overrides the file for the process that reads it.
+- **Notify only** (`notifyOnly`, off by default). The decision is made as always and written to `events.jsonl` with `applied: false`, but the swap is not done: the owner gets one notice with where the slot would go and why ("Would swap to ..., but notify-only is on, so nothing was swapped."). The same decision is not told twice in a row; a different one is. It applies to every mode and to the swaps of the week that is about to expire, and to the swaps a priority would make on its own. It does not hold what the owner asks for: `cca swap` and `cca priority start` swap. A guard pause keeps its own behaviour. `auto status` shows the mode `notify-only`.
+
+### Respect my manual swap
+
+`respectManualMinutes` (a whole number, 0 by default, which is off). When it is above 0, the swap the owner made by hand is not undone by the schedule for that many minutes. A swap counts as the owner's when its journal origin is `manual-swap` (the terminal) or `app` (the app's window), and it must be the newest committed swap: a later automatic swap means the owner's choice is no longer the one in the slot.
+
+Within the time, every move that can wait is held and reported as a `keep` with the reason `manual-swap-respected`: the exit by threshold, the exit by an early projection, the return to the preferred class, the harvest and its return, and the balance move. Never held, because they cannot wait: a blocked account, the absolute ceiling, a projection that overflows or that is about to run out, and a limit just reported.
+
+The rule exists because the exit by threshold is urgent for delivery: it is not held by the minimum interval between swaps, so the interval cannot protect a swap made by hand. Without this rule a swap made to an account above the threshold can be undone by the next scheduled check, seconds later. The message says how long ago the owner swapped and how many minutes are left, and quotes what was held.
+
+### Excluded accounts
+
+`cca account set-auto-swap <id> off` marks an account as one that is never chosen as an automatic destination. `on` clears it. It is a narrowing, so it asks nothing. The account is listed in `rejected` with `excluded-by-owner` and it is left out wherever `cca` chooses an account by itself: the scheduled run, the manual `cca auto`, the choice service, the verdict of the router and the MCP tools (`cca_swap` refuses it when an agent names it, and `cca_recommend` does not offer it). It remains usable by hand and by a priority, and if it is the active account nothing changes. `cca status --json` lists `excludedFromAuto` (always a boolean) on each account.
+
+The list is kept in `auto-modes.json`, not in the account registry: the registry is strict, so an extra field there would make an older `cca` reject the whole file.
+
+## 14. Priority
+
+A priority keeps one account in the slot until a deadline, over the normal rule. It is for the moment you want a specific account for the next hours: a long task that should not be moved, an account you want to spend first.
+
+```sh
+cca priority start work-b --for 05:00 [--stop-at 100]
+cca priority status
+cca priority extend --by 01:00
+cca priority stop
+```
+
+The duration is `hh:mm` from now, from 00:15 to 72:00. The deadline is stored as an absolute instant. A priority needs unattended swapping to be on (`cca auto enable`): without it `start` is refused with `not-authorized`, because the priority is carried out by the unattended run, which is also the only thing that moves the slot for it. If swapping is turned off later, nothing moves the slot and the deadline goes on. One priority at a time: starting another replaces the first and says so.
+
+`start` swaps the account in at once, under the folder policy and the reservations, and records the priority only after the swap worked. If something prevents it from entering (swapping paused by the guard, the folder policy for an open folder, a reservation), the priority is recorded as waiting instead of being refused, and the confirmation says so.
+
+### What it does
+
+| Situation                                                                 | What happens                                                                                                                                                                                                                           |
+| ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The account is in the slot and its 5 hour window has room                 | Held (`priority-hold`, phase `holding`). The threshold, the near-reset rule, the ceiling, the projection, the minimum interval, the burn, the harvest and the return to the preferred class do not move it.                            |
+| Its 5 hour window is full (blocked, or at `--stop-at` percent or more)    | Relay (phase `relaying`). The normal rule uses another account, preferring the one whose week is about to expire. `relayingTo` and `returnAt` say where the slot is and when the window reopens, when known.                           |
+| The window reopens                                                        | Return (`priority-return`). The slot goes back to the priority account at once, if nothing prevents it. This repeats until the deadline.                                                                                               |
+| Its week is used up (99% or more)                                         | The priority ends (`week-exhausted`) and the owner is told: the account cannot come back before the weekly renewal.                                                                                                                    |
+| The deadline passes                                                       | The priority ends (`expired`), the owner is told, and the normal rule decides from where the slot is, in the same evaluation. If the account is above the threshold it can leave right then.                                           |
+| Its login stops working (no vault copy, or the folder is another account) | The priority ends (`login-invalid`) and the owner is told to sign in again. If the account was removed, it ends with `account-removed`.                                                                                                |
+| Another priority is started                                               | The first ends with `replaced`.                                                                                                                                                                                                        |
+| A folder policy, a reservation or the guard prevents it from entering     | Waiting (phase `waiting`, `waiting.kind` `folder`, `reserved` or `guard`). The hard limits win. When the obstacle goes away the account enters (`priority-enter`). A folder obstacle is also reported as `priority-blocked-by-folder`. |
+| The account cannot be measured                                            | Nothing is decided blindly: if it is in the slot it stays, unless the normal rule itself gives up an account it cannot measure.                                                                                                        |
+| You swap by hand to another account (`cca swap`, `--undo`, the app)       | The priority ends (`manual-swap`). The confirmation of the swap says "This ends the priority of <label> (hh:mm left)". A swap to the priority account itself does not end it, and neither does a swap an agent asks for through MCP.   |
+| `cca priority stop`                                                       | The priority ends (`cancelled`). The slot stays where it is and the normal rule decides from there.                                                                                                                                    |
+| `cca priority extend --by hh:mm`                                          | The deadline moves later, never past 72 hours from now.                                                                                                                                                                                |
+
+A priority that ends by itself (`expired`, `week-exhausted`, `login-invalid`, `account-removed`) sends one notice. One you ended (`cancelled`, `replaced`, `manual-swap`) does not.
+
+While a priority runs, `cca priority status` also says when another account has a week about to expire with leftover (`expiringElsewhere`). It only informs: a priority never leaves for it. Only in a relay does the normal rule tend to use that account first.
+
+### How it reads
+
+`cca auto status` shows the mode `priority` while one is running, and the same object as `cca priority status` in `priority`: account, deadline and time left, phase, why it waits, where the slot is during a relay and when it comes back, the stop percent and the last one that ended with its reason. The decisions in `cca auto decisions` use `priority-hold`, `priority-enter`, `priority-return`, `priority-ended` and `priority-blocked-by-folder`. The events `priority.started`, `priority.phase` and `priority.ended` are written to `events.jsonl`, and a swap made for a priority carries the same code as `reasonCode` in `swap-log`. `cca auto simulate --scenario priority-hold` (and `priority-relay`, `priority-return`, `priority-week-exhausted`, `priority-expired`) plays each case with fictional accounts.
+
+## 15. Which rule wins
+
+When two rules want different things, the one higher in this list decides.
+
+1. **Hard limits.** The guard pause, the authorization (`auto.json`), the folder policy, the reservations and the exclusion of an account always hold, above everything.
+2. **Priority.** While it holds the account, there is no burn and no harvest to leave it: the account was chosen on purpose. In a relay the normal rule picks first the accounts whose week is about to expire.
+3. **The week that is about to expire** (switch on). It goes over the threshold, the near-reset rule, the ceiling, the projection, the minimum interval and the preferred class, in every mode. In notify-only its swaps are told, not made.
+4. **Respect my manual swap.** It also holds the harvest move for the time that is set. It does not hold a block or an urgent exit.
+5. **Balance, or the rest of the default.** In balance mode, the move by difference of pressure. In the others, the threshold, the pace, the near-reset rule and the destination order.
+
+Notify-only is not a rule of this list: it changes whether the decision is carried out, not what it is.
+
+## 16. Files
+
+The modes and the priority are kept in files of their own, next to the strict `auto.json`.
+
+| File                     | Content                                                                                                                                                                                                                                         |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `auto-modes.json`        | `version` (1), `mode`, `notifyOnly`, `respectManualMinutes`, `weekExpiryEnabled`, `balance` (`spreadPoints`, `floorPercent`, `weekWeight`), `excludedAccounts` and `migrations` (markers such as `week-window-15`). Missing file: the defaults. |
+| `priority.json`          | The priority in force: account, start, deadline, stop percent, phase and since when, what it waits for, where the slot is in a relay, when it returns, who started it. Removed when the priority ends.                                          |
+| `priority-last-end.json` | How the last priority ended: account, instant and reason.                                                                                                                                                                                       |
+
+All three are written atomically with mode `0600`, under a lock. A missing file means the defaults (or no priority). `cca` never throws on them in the monitor: a broken, unreadable or newer file reads as the defaults (or no priority), and `settings set` and `account set-auto-swap` refuse to overwrite an `auto-modes.json` they cannot read, because it may belong to a newer `cca`.
+
+Why not fields in `auto.json`: that file is validated strictly, so a `cca` that does not know a field rejects the whole file as invalid, and unattended swapping stops. With the new settings in their own files, an older `cca` keeps reading `auto.json` untouched. What an older `cca` does when it finds the new files: it does not know them and never opens them. It decides with the default rule, so it ignores the mode, notify-only, the respect for a manual swap, the exclusions and a priority, and it will swap in cases the new version would hold. A priority left on disk is not touched by the older version; with the new version back, it is still in force if its deadline has not passed, and otherwise it ends as `expired` on the next run. Going back to an older version is possible; turning the new settings off first is safer.
+
+## 17. Settings and environment
+
+| Name                     | Where             | Values                   | Default   | If it is missing or wrong                                                                                                                                      |
+| ------------------------ | ----------------- | ------------------------ | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `weekExpiryEnabled`      | `auto-modes.json` | `true`, `false`          | `true`    | Missing file or field: on.                                                                                                                                     |
+| `harvestWeekHours`       | `auto.json`       | multiple of 5, 5 or more | 15        | Missing: 15. Not allowed in the file: read as 15 with a notice (0 reads as the switch off). 12 is migrated to 15 once.                                         |
+| `nearResetWeekHours`     | `auto.json`       | multiple of 5, 5 or more | 15        | Missing: 15. Not allowed in the file: read as 15 with a notice. 12 is migrated to 15 once.                                                                     |
+| `autoMode`               | `auto-modes.json` | `default`, `balance`     | `default` | Missing: `default`. A value that is not allowed makes the file unusable and the defaults apply (`config-invalid` on a write).                                  |
+| `notifyOnly`             | `auto-modes.json` | `true`, `false`          | `false`   | Missing: off.                                                                                                                                                  |
+| `respectManualMinutes`   | `auto-modes.json` | whole number, 0 or more  | 0         | Missing: 0, which is off.                                                                                                                                      |
+| `balance.spreadPoints`   | `auto-modes.json` | number above 0           | 25        | Missing: 25.                                                                                                                                                   |
+| `balance.floorPercent`   | `auto-modes.json` | number, 0 to 100         | 15        | Missing: 15.                                                                                                                                                   |
+| `balance.weekWeight`     | `auto-modes.json` | number above 0           | 1.5       | Missing: 1.5.                                                                                                                                                  |
+| excluded accounts        | `auto-modes.json` | list of account ids      | empty     | Missing: no account is excluded. An id that is no longer registered does nothing.                                                                              |
+| `minRunwayMinutes`       | `auto.json`       | whole number, 0 or more  | 15        | Missing: 15. Listed by `settings` since this version.                                                                                                          |
+| `CCA_AUTO_MODE`          | environment       | `balance`                | unset     | Unset, empty or another value: the file decides. `balance` forces balance for that process. Set it before `cca auto install-schedule` for the jobs to keep it. |
+| `CCA_AUTO_BURN_EXPIRING` | environment       | `0`, `1`                 | unset     | Unchanged (section 3).                                                                                                                                         |
+
+The duration of a priority (00:15 to 72:00) and the default `--stop-at` (100) are not settings: they are fixed in the code.
+
 ## Parameters
 
-All parameters live in `auto.json` with defaults; `cca auto enable` changes them, and an omitted option keeps the current value.
+All parameters live in `auto.json` with defaults; `cca auto enable` changes them, and an omitted option keeps the current value. The modes, the week switch, the exclusions and the priority are not in this table: they live in files of their own (section 16) and their settings are in section 17.
 
 | Option of `cca auto enable`              | Field                         | Default | Purpose                                                                                                                                                          |
 | ---------------------------------------- | ----------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -348,12 +495,12 @@ All parameters live in `auto.json` with defaults; `cca auto enable` changes them
 | `--min-destination-gain`                 | `minDestinationGainPercent`   | 5       | A destination above the threshold must be this many points lighter than the active account                                                                       |
 | `--emergency-slack`                      | `emergencySlackPercent`       | 1       | Headroom a destination needs when the active account is blocked, at 99% or about to overflow                                                                     |
 | `--near-reset-5h-min`                    | `nearResetFiveHourMinutes`    | 45      | A 5 hour reset within this many minutes counts as near                                                                                                           |
-| `--near-reset-week-h`                    | `nearResetWeekHours`          | 12      | A weekly reset within this many hours counts as near                                                                                                             |
+| `--near-reset-week-h`                    | `nearResetWeekHours`          | 15      | A weekly reset within this many hours counts as near (multiple of 5, from 5; section 12)                                                                         |
 | `--near-reset-ceiling`                   | `nearResetCeilingPercent`     | 98      | How far to go with a near reset                                                                                                                                  |
 | `--min-candidate-slack`                  | `minCandidateSlackPercent`    | 5       | Minimum headroom of a destination                                                                                                                                |
 | `--projection-horizon-min`               | `projectionHorizonMinutes`    | 10      | Horizon of the projection                                                                                                                                        |
 | `--projection-lookback-min`              | `projectionLookbackMinutes`   | 30      | History used for the pace                                                                                                                                        |
-| `--harvest-week-h`                       | `harvestWeekHours`            | 12      | Another account's weekly reset counts as soon                                                                                                                    |
+| `--harvest-week-h`                       | `harvestWeekHours`            | 15      | Another account's weekly reset counts as soon (multiple of 5, from 5; section 12)                                                                                |
 | `--harvest-min-slack`                    | `harvestMinSlackPercent`      | 5       | Minimum leftover worth two swaps                                                                                                                                 |
 | `--burn-expiring` / `--no-burn-expiring` | `burnExpiring`                | on      | Use up an account whose week resets within `harvestWeekHours` (also `CCA_AUTO_BURN_EXPIRING=0\|1`, `cca auto config`, MCP `cca_setting`)                         |
 | `--ceiling`                              | `ceilingPercent`              | 97      | Any window at or above this leaves at once, skipping the minimum interval                                                                                        |
@@ -372,7 +519,7 @@ All parameters live in `auto.json` with defaults; `cca auto enable` changes them
 | `--urgent-recent-write-ms`               | `urgentRecentWriteMs`         | 2000    | Recent-write window of an urgent swap (the strict window is 10 s)                                                                                                |
 | `--run-lock-wait-seconds`                | `runLockWaitSeconds`          | 30      | How long a run that lost the run lock waits for the holder                                                                                                       |
 | `--swap-slow-notify-seconds`             | `swapSlowNotifySeconds`       | 30      | An urgent swap this slow is mentioned in the notification                                                                                                        |
-| (environment only)                       | `CCA_AUTO_MODE`               | unset   | `balance` selects the balance decision of section 11 for the process; anything else keeps the standard one                                                       |
+| (environment only)                       | `CCA_AUTO_MODE`               | unset   | `balance` selects the balance decision of section 11 for the process and wins over `autoMode`; anything else leaves the file to decide                           |
 | `--unknown-load-pp-min`                  | `unknownLoadPercentPerMinute` | 1       | Pace (points per minute of the candidate's 5 hour window) assumed when no load is known and sessions are open; 0 = no floor. `cca auto config` shows it          |
 |                                          | `minRunwayMinutes`            | 15      | A destination that would last fewer minutes under the current load is passed over; edit the file to change it                                                    |
 |                                          | `capacityWeights`             | `{}`    | Optional relative window size per account id (tokens per point of the 5 hour window); overrides the plan label and the learned ratio; edit the file to change it |
@@ -389,7 +536,9 @@ The history that feeds the projection is `usage-history.json`: the last 6 hours,
 - An exit at the threshold is no longer held by the minimum interval. With every account at or above the threshold, a swap goes to a lighter one only, so repeated swaps are possible while they are all close to full; that is the accepted cost of not being stranded.
 - Without stored history the projection does nothing; the ceiling and the blocked rule still apply.
 - Several agents that start between two measurements are only seen at the next one; the safety factor and the short check interval near an exit are what cover that gap.
-- Files written by a newer version have fields that an older version (which validates strictly) rejects. Going back to an older version requires rewriting `auto.json` with `cca auto enable` from that version.
+- Files written by a newer version have fields that an older version (which validates strictly) rejects. Going back to an older version requires rewriting `auto.json` with `cca auto enable` from that version. The modes, the week switch, the exclusions and the priority are in files of their own for this reason (section 16).
+- The default week windows grew from 12 h to 15 h. In the synthetic comparison (`tools/sim/CALIBRATION.md`), 15 h did not beat 12 h or 10 h on blocks per day or on leftover; 15 h was chosen because a window of 15 h fits three whole 5 hour windows, which is what it takes to spend the leftover of a week before it renews. Anyone who prefers the more cautious value sets 10 h.
+- A priority overrides the normal rule on purpose. During one, the account in the slot can be taken to a full 5 hour window while another account has room; that is the point of it, and the relay and the return keep the cost to the time the window is full.
 
 ## Alternatives that were rejected
 
