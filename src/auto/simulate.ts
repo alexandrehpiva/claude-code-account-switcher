@@ -15,10 +15,10 @@ import { readJsonIfExists } from "../registry/atomic-file.js";
 import { UserFacingError } from "../registry/user-error.js";
 import { type AutoConfig, AutoConfigStore, defaultAutoConfig, withEnvOverrides } from "./auto-config.js";
 import { AutoStateStore } from "./auto-state.js";
-import { autoModeFromEnv, decisionOf } from "./balance-decision.js";
 import { describeRunwayMinutes, LoadSource, type RunwayEstimate } from "./capacity.js";
 import type { CommandRunner } from "./command-runner.js";
 import { labelOf } from "./messages.js";
+import { chooseDecider } from "./mode-decider.js";
 import { type AutoModes, readAutoModes } from "./modes-store.js";
 import { applyObservedRejections } from "./observed-rejection.js";
 import { discoverOpenFolders } from "./open-folders.js";
@@ -119,9 +119,10 @@ export async function simulateUnattended(context: SimulationContext): Promise<Si
   const { paths, clock, commands, timeZone } = context;
   const now = clock.now();
   const stored = await new AutoConfigStore(paths.autoConfigFile).load();
+  const modes = await modesOf(context);
   const config: AutoConfig & WeekExpiryFlag = {
     ...withEnvOverrides((context.configure ?? identity)(stored ?? defaultAutoConfig()), context.env ?? {}),
-    weekExpiryEnabled: (await modesOf(context)).weekExpiryEnabled,
+    weekExpiryEnabled: modes.weekExpiryEnabled,
   };
   const snapshot = await new AccountSource(paths).load();
   const state = await new AutoStateStore(paths.autoStateFile).load();
@@ -161,7 +162,7 @@ export async function simulateUnattended(context: SimulationContext): Promise<Si
       log: () => undefined,
     },
     input,
-    decisionOf(autoModeFromEnv(context.env ?? {}))(input),
+    chooseDecider(modes, context.env ?? {}).decide(input),
   );
   const decision = evaluation.decision;
   const priorityStore = priorityStoreOf(paths);
@@ -317,9 +318,10 @@ export async function simulateScenario(
   outcome?: SwapOutcomeFn,
 ): Promise<ScenarioSimulation> {
   const stored = await new AutoConfigStore(context.paths.autoConfigFile).load();
+  const modes = await modesOf(context);
   const config: AutoConfig & WeekExpiryFlag = {
     ...withEnvOverrides((context.configure ?? identity)(stored ?? defaultAutoConfig()), context.env ?? {}),
-    weekExpiryEnabled: (await modesOf(context)).weekExpiryEnabled,
+    weekExpiryEnabled: modes.weekExpiryEnabled,
   };
   return {
     version: 1,

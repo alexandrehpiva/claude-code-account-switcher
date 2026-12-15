@@ -31,7 +31,6 @@ import { StalledSessionStore } from "../wake/stalled-sessions.js";
 import { hasSessionsToWake, runWake, WakeTrigger } from "../wake/wake-run.js";
 import type { AutoConfig } from "./auto-config.js";
 import { type AutoState, AutoStateStore, nextHarvestState } from "./auto-state.js";
-import { autoModeFromEnv, decisionOf } from "./balance-decision.js";
 import { type CheckInterval, CheckReason, checkIntervalAfter } from "./check-interval.js";
 import { MEASURE_GAP_SECONDS } from "./check-pace.js";
 import type { CommandRunner } from "./command-runner.js";
@@ -49,6 +48,7 @@ import {
   unmeasuredAlarmText,
 } from "./messages.js";
 import { migrateWeekWindows } from "./migrations.js";
+import { chooseDecider } from "./mode-decider.js";
 import { readAutoModes } from "./modes-store.js";
 import { applyObservedRejections, nextObservedRejections, observedWindowOf } from "./observed-rejection.js";
 import { discoverOpenFolders } from "./open-folders.js";
@@ -452,10 +452,11 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
   const activeReading = readings.find((reading) => reading.accountId === activeId);
   const activeUnmeasured = activeId !== null && activeReading?.measured !== true;
   const unmeasuredRounds = activeUnmeasured ? state.unmeasuredRounds + 1 : 0;
-  const decide = decisionOf(autoModeFromEnv(context.env ?? process.env));
+  const modes = (await readAutoModes(paths)).modes;
+  const { decide } = chooseDecider(modes, context.env ?? process.env);
   const decideInput: UnattendedInput = {
     // The switch "use the week that is about to expire" lives in auto-modes.json; an unusable file reads as on.
-    config: { ...config, weekExpiryEnabled: (await readAutoModes(paths)).modes.weekExpiryEnabled },
+    config: { ...config, weekExpiryEnabled: modes.weekExpiryEnabled },
     views: snapshot.views,
     activeAccountId: snapshot.state.activeAccountId,
     usage: decisionUsage,
