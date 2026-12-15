@@ -13,9 +13,10 @@ import { AppError } from "../app/errors.js";
 import { type LoginSpawner, nodeLoginSpawner } from "../app/login-driver.js";
 import { OUTPUT_VERSION, PROTOCOL_VERSION, supportedFeatures } from "../app/protocol.js";
 import { EVENTS_FORMAT, runAppCommand } from "../app/session.js";
-import { readSettings, setSetting, settingsSchema } from "../app/settings.js";
+import { readSettings, setSetting, settingsSchema, shownValue } from "../app/settings.js";
 import { type SignalSource, withTermination } from "../app/termination.js";
 import { ErrorCode } from "../core/error-codes.js";
+import { searchPathOf } from "../core/paths.js";
 import { packageVersion } from "../core/version.js";
 import { PolicyStore } from "../policy/policy-store.js";
 import { policySchema } from "../policy/schema.js";
@@ -232,7 +233,7 @@ export function registerAppCommands(program: Command, deps: AppCliDeps = {}): vo
             (deps.env ?? process.env) as Readonly<Record<string, string | undefined>>,
             key,
           ),
-        (payload) => payload.settings.map((entry) => `${entry.key}=${String(entry.value)}`),
+        (payload) => payload.settings.map((entry) => `${entry.key}=${shownValue(entry.value)}`),
       );
     });
   withAppOptions(
@@ -245,8 +246,18 @@ export function registerAppCommands(program: Command, deps: AppCliDeps = {}): vo
     await runAppCommand(
       runtime.app,
       options,
-      (app) => setSetting({ paths: runtime.context().paths, clock: runtime.app.clock }, app, key, value),
-      (payload) => [`${payload.key}=${String(payload.value)}`],
+      (app) =>
+        setSetting(
+          {
+            paths: runtime.context().paths,
+            clock: runtime.app.clock,
+            searchDirs: searchPathOf(deps.env),
+          },
+          app,
+          key,
+          value,
+        ),
+      (payload) => [`${payload.key}=${shownValue(payload.value)}`],
     );
   });
 

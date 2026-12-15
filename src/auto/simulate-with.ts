@@ -1,11 +1,11 @@
 import { AppError } from "../app/errors.js";
-import { parseSettingValue, SETTINGS, type SettingValue } from "../app/settings.js";
+import { parseSettingValue, SETTINGS } from "../app/settings.js";
 import { ErrorCode } from "../core/error-codes.js";
 import { type AutoConfig, autoConfigSchema } from "./auto-config.js";
 import type { AutoModes } from "./modes-store.js";
 
 /** The settings a simulation was run with (`with` in the JSON): key to the value used. */
-export type SimulationSettings = Readonly<Record<string, SettingValue>>;
+export type SimulationSettings = Readonly<Record<string, boolean | number | string>>;
 
 export interface SettingsOverride {
   /** The configuration with the values applied; nothing was written anywhere. */
@@ -22,7 +22,7 @@ export interface SettingsOverride {
  * last value. Pure: it reads and writes no file.
  */
 export function settingsOverride(pairs: readonly string[]): SettingsOverride {
-  const entries = new Map<string, { spec: (typeof SETTINGS)[number]; value: SettingValue }>();
+  const entries = new Map<string, { spec: (typeof SETTINGS)[number]; value: boolean | number | string }>();
   for (const pair of pairs) {
     const split = pair.indexOf("=");
     if (split < 1) {
@@ -36,7 +36,13 @@ export function settingsOverride(pairs: readonly string[]): SettingsOverride {
         `Unknown setting "${key}". See cca settings schema --json.`,
       );
     }
-    entries.set(key, { spec, value: parseSettingValue(spec, pair.slice(split + 1)) });
+    // A simulation never sends a notice, and a program's arguments may carry a secret that the answer would echo.
+    if (spec.kind === "command") {
+      throw new AppError(ErrorCode.InvalidInput, `${key} does not change a simulation: it sends nothing.`);
+    }
+    const value = parseSettingValue(spec, pair.slice(split + 1));
+    if (typeof value === "object") throw new AppError(ErrorCode.InvalidValue, `${key}: not a plain value.`);
+    entries.set(key, { spec, value });
   }
   const apply = (config: AutoConfig): AutoConfig => {
     let next = config;

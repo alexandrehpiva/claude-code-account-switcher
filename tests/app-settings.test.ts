@@ -59,7 +59,9 @@ describe("cca settings schema and get", () => {
     });
     expect(payload.settings.find((entry) => entry.key === "wake.prompt")?.confirmation).toBe("required");
     expect(payload.settings.find((entry) => entry.key === "thresholdPercent")?.confirmation).toBe("none");
-    expect(payload.settings.some((entry) => entry.key.startsWith("notify.command"))).toBe(false);
+    expect(payload.settings.find((entry) => entry.key === "notify.command")?.confirmation).toEqual({
+      requiredUnless: [null],
+    });
   });
 
   it("given no auto.json, when reading all settings, then it shows the defaults and autoSwap off", async () => {

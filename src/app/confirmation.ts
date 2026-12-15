@@ -23,6 +23,8 @@ export const ConfirmAction = {
   EnableAutoSwap: "auto-swap-enable",
   GrantPower: "settings-grant",
   PriorityStart: "priority-start",
+  /** A program of the owner that will receive every notice (`notify.command`). */
+  NotifyCommand: "notify-command",
 } as const;
 export type ConfirmActionName = (typeof ConfirmAction)[keyof typeof ConfirmAction];
 
