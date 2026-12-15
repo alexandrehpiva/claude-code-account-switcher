@@ -14,6 +14,7 @@ import {
   type WorstUsage,
   WorstWindow,
 } from "./unattended-decision.js";
+import { effectiveWeekWindowHours, type WeekExpiryFlag, weekExpiryActive } from "./week-expiry.js";
 
 const FULL_PERCENT = 100;
 const MS_PER_MINUTE = 60_000;
@@ -52,7 +53,9 @@ export type SmartSwapParams = Pick<
   | "checkMinSeconds"
   | "checkMaxSeconds"
   | "measureLatencySeconds"
->;
+> &
+  /** The switch "use the week that is about to expire" (`auto-modes.json`); absent = on. */
+  WeekExpiryFlag;
 
 /** A measured window (5 h or week) as the decision sees it. */
 export interface WindowReading {
@@ -138,7 +141,7 @@ export function planExit(
   const limitMs =
     limiting?.window === WorstWindow.FiveHour
       ? params.nearResetFiveHourMinutes * MS_PER_MINUTE
-      : params.nearResetWeekHours * MS_PER_HOUR;
+      : effectiveWeekWindowHours(params.nearResetWeekHours) * MS_PER_HOUR;
   const nearReset = resetAt !== null && resetAt.getTime() - now.getTime() <= limitMs;
   const projection = projectUsage(sample, history, params, now);
   // An account that is being spent to the end leaves only when it is blocked: nothing short of 100% is an exit.
@@ -207,11 +210,17 @@ export function projectsOverflow(plan: ExitPlan): boolean {
   return plan.projectionExceeds;
 }
 
-/** Does the week reset within `harvestWeekHours` with at least the harvest minimum still left in it? */
+/**
+ * Does the week reset within `harvestWeekHours` with at least the harvest minimum still left in it? Never when the
+ * use of an expiring week is off.
+ */
 export function weekHarvestable(sample: UsageSample, params: SmartSwapParams, now: Date): boolean {
+  if (!weekExpiryActive(params)) return false;
   const week = readingOf(sample, WorstWindow.Week, now);
   if (week === undefined || week.percent === null || week.resetsAt === null) return false;
-  const withinHorizon = week.resetsAt.getTime() - now.getTime() <= params.harvestWeekHours * MS_PER_HOUR;
+  const withinHorizon =
+    week.resetsAt.getTime() - now.getTime() <=
+    effectiveWeekWindowHours(params.harvestWeekHours) * MS_PER_HOUR;
   return withinHorizon && FULL_PERCENT - week.percent >= params.harvestMinSlackPercent;
 }
 
@@ -221,14 +230,15 @@ export function weekHarvestable(sample: UsageSample, params: SmartSwapParams, no
  */
 export function weekExpiring(
   sample: UsageSample,
-  params: Pick<SmartSwapParams, "harvestWeekHours">,
+  params: Pick<SmartSwapParams, "harvestWeekHours" | "weekExpiryEnabled">,
   now: Date,
 ): boolean {
+  if (!weekExpiryActive(params)) return false;
   const week = readingOf(sample, WorstWindow.Week, now);
   if (week === undefined || week.percent === null || week.resetsAt === null) return false;
   return (
     week.percent < FULL_PERCENT &&
-    week.resetsAt.getTime() - now.getTime() <= params.harvestWeekHours * MS_PER_HOUR
+    week.resetsAt.getTime() - now.getTime() <= effectiveWeekWindowHours(params.harvestWeekHours) * MS_PER_HOUR
   );
 }
 

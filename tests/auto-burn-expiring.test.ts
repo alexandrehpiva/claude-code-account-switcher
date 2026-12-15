@@ -222,12 +222,12 @@ describe("going back to the account that is about to expire", () => {
     expect(decision.action).toBe(UnattendedAction.Keep);
   });
 
-  it("given the horizon changed to 6 h, when the week resets in 11 h, then it is not expiring and the normal rule applies", () => {
+  it("given the horizon changed to 5 h, when the week resets in 11 h, then it is not expiring and the normal rule applies", () => {
     // When
     const decision = decide({
       active: expiring({ week: 90 }),
       other: calm,
-      config: { ...BURN, harvestWeekHours: 6, nearResetWeekHours: 6 },
+      config: { ...BURN, harvestWeekHours: 5, nearResetWeekHours: 5 },
     });
 
     // Then

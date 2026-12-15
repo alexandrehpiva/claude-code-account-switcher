@@ -46,6 +46,7 @@ import {
   weekHarvestable,
   weekSlackPercent,
 } from "./smart-swap.js";
+import { type WeekExpiryFlag, weekExpiryActive } from "./week-expiry.js";
 
 const FULL_PERCENT = 100;
 /** An earlier measurement stands in for a candidate that failed to measure only while it is this recent (ms): usage keeps rising. */
@@ -176,7 +177,7 @@ export interface DestinationView {
 }
 
 export interface UnattendedInput {
-  readonly config: AutoConfig;
+  readonly config: AutoConfig & WeekExpiryFlag;
   readonly views: readonly AccountView[];
   readonly activeAccountId: AccountId | null;
   readonly usage: ReadonlyMap<AccountId, UsageSample>;
@@ -357,7 +358,11 @@ function decideCore(input: UnattendedInput): UnattendedDecision {
   // Burning: the account's week is about to reset with leftover, so it is spent to the end. Only on a fresh
   // measurement: an earlier reading standing in for a failed one keeps the plainer rule.
   const burning =
-    config.burnExpiring && !blocked && evidence?.staleNote === "" && weekExpiring(activeSample, config, now);
+    weekExpiryActive(config) &&
+    config.burnExpiring &&
+    !blocked &&
+    evidence?.staleNote === "" &&
+    weekExpiring(activeSample, config, now);
   const plan = planExit(activeSample, activeWorst, config, now, input.history?.get(activeId) ?? [], burning);
   const emergency = isEmergency(input, activeWorst, plan);
   const assessment = assessCandidates(input, activeView, activeSample, activeWorst, emergency);
@@ -730,7 +735,7 @@ function harvestDecision(
   reserved: boolean,
 ): UnattendedDecision | null {
   const { config, now } = input;
-  if (reserved || weekHarvestable(activeSample, config, now)) return null;
+  if (reserved || !weekExpiryActive(config) || weekHarvestable(activeSample, config, now)) return null;
   // With `burnExpiring` the leftover of an expiring week is spent whatever the runway: it is lost at the reset anyway.
   const target = base.ranking.find(
     (candidate) =>
@@ -1011,9 +1016,10 @@ function assessCandidates(
   const eligible = ranking.filter(
     (candidate) => pickDestination([candidate], activeWorst, gain) !== undefined,
   );
-  const order = config.burnExpiring
-    ? orderBurnFirst(eligible, config.minRunwayMinutes)
-    : orderByRunway(eligible, config.minRunwayMinutes);
+  const order =
+    config.burnExpiring && weekExpiryActive(config)
+      ? orderBurnFirst(eligible, config.minRunwayMinutes)
+      : orderByRunway(eligible, config.minRunwayMinutes);
   const rest = ranking.filter((candidate) => !eligible.includes(candidate));
   for (const candidate of rest) {
     rejected.push({
@@ -1155,7 +1161,7 @@ function returnTime(sample: UsageSample, now: Date, threshold: number): Date | n
 }
 
 /** The config with this account's own week-per-5 h cost when its history is long enough to learn it (kept sane). */
-function withLearnedWeekRatio(config: AutoConfig, history: readonly UsageSample[]): AutoConfig {
+function withLearnedWeekRatio<T extends AutoConfig>(config: T, history: readonly UsageSample[]): T {
   const learned = learnWeekPerFiveHourPoint(history);
   if (learned === null) return config;
   return { ...config, weekPerFiveHourPoint: Math.min(1, Math.max(0.02, learned)) };

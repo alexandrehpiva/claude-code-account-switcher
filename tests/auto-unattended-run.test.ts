@@ -609,7 +609,7 @@ describe("cca auto enable: smart-swap parameters", () => {
       "--near-reset-5h-min",
       "30",
       "--near-reset-week-h",
-      "6",
+      "5",
       "--near-reset-ceiling",
       "97",
       "--min-candidate-slack",
@@ -629,7 +629,7 @@ describe("cca auto enable: smart-swap parameters", () => {
     // Then
     expect(config).toMatchObject({
       nearResetFiveHourMinutes: 30,
-      nearResetWeekHours: 6,
+      nearResetWeekHours: 5,
       nearResetCeilingPercent: 97,
       minCandidateSlackPercent: 8,
       projectionHorizonMinutes: 12,
@@ -639,11 +639,11 @@ describe("cca auto enable: smart-swap parameters", () => {
     });
     const text = shown.out.join("\n");
     expect(text).toContain("within 30 min (default 45)");
-    expect(text).toContain("week within 6 h (default 12)");
+    expect(text).toContain("week within 5 h (default 15)");
     expect(text).toContain("stays until 97% (default 98%)");
     expect(text).toContain("Minimum headroom of a destination account: 8% (default 5%)");
     expect(text).toContain("horizon of 12 min (default 10), history of 20 min (default 30)");
-    expect(text).toContain("within 10 h (default 12) with at least 7% leftover (default 5%)");
+    expect(text).toContain("within 10 h (default 15) with at least 7% leftover (default 5%)");
     expect(JSON.parse(shownJson.out.join("\n"))).toMatchObject({ harvestMinSlackPercent: 7 });
   });
 
@@ -676,12 +676,12 @@ describe("cca auto enable: smart-swap parameters", () => {
     // Given
     const lab = await setup([{ id: "a", cls: "work" }]);
     const commands = new FakeCommands();
-    await enable(lab, commands, ["--harvest-week-h", "9"]);
+    await enable(lab, commands, ["--harvest-week-h", "10"]);
     // When
     await enable(lab, commands, ["--min-candidate-slack", "6"]);
     // Then
     expect(await new AutoConfigStore(lab.paths.autoConfigFile).load()).toMatchObject({
-      harvestWeekHours: 9,
+      harvestWeekHours: 10,
       minCandidateSlackPercent: 6,
     });
   });
@@ -698,7 +698,7 @@ describe("cca auto enable: smart-swap parameters", () => {
     expect(above.exitCode).toBe(2);
     expect(above.err.join("\n")).toContain("--near-reset-ceiling must be a number between 1 and 100");
     expect(negative.exitCode).toBe(2);
-    expect(negative.err.join("\n")).toContain("--harvest-week-h must be a number greater than or equal to 0");
+    expect(negative.err.join("\n")).toContain("--harvest-week-h: use multiples of 5, with a minimum of 5");
     expect(text.exitCode).toBe(2);
     expect(await new AutoConfigStore(lab.paths.autoConfigFile).load()).toBeNull();
   });

@@ -646,6 +646,8 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
           const value = Number(given);
           const flagName = parameter.flag.split(" ")[0] ?? parameter.flag;
           const aboveMax = parameter.max !== null && value > parameter.max;
+          const refusal = given.trim() === "" ? null : (parameter.validate?.(value) ?? null);
+          if (refusal !== null) throw invalid(`${flagName}: ${refusal}`);
           if (given.trim() === "" || !Number.isFinite(value) || value < parameter.min || aboveMax) {
             throw invalid(
               parameter.max === null
