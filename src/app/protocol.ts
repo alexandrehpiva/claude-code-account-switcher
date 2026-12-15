@@ -25,6 +25,8 @@ export const AppFeature = {
   SettingsJson: "settings-json",
   /** `--json` on `auto install-schedule|uninstall-schedule`, `guard install-schedule|uninstall-schedule`, `router install|uninstall`. */
   SchedulerJson: "scheduler-json",
+  /** `weekExpiryEnabled` and the 5 h step (`step: 5`) of `harvestWeekHours` and `nearResetWeekHours` in `settings schema`. */
+  WeekExpiry: "week-expiry",
 } as const;
 export type AppFeatureName = (typeof AppFeature)[keyof typeof AppFeature];
 
@@ -55,6 +57,12 @@ export const FEATURE_COMMANDS: Readonly<Record<AppFeatureName, readonly (readonl
     ["guard", "uninstall-schedule"],
     ["router", "install"],
     ["router", "uninstall"],
+  ],
+  [AppFeature.WeekExpiry]: [
+    ["settings", "get"],
+    ["settings", "set"],
+    ["settings", "schema"],
+    ["auto", "config"],
   ],
 };
 
