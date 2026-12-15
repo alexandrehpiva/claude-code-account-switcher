@@ -31,6 +31,7 @@ import { StalledSessionStore } from "../wake/stalled-sessions.js";
 import { hasSessionsToWake, runWake, WakeTrigger } from "../wake/wake-run.js";
 import type { AutoConfig } from "./auto-config.js";
 import { type AutoState, AutoStateStore, nextHarvestState } from "./auto-state.js";
+import { autoModeFromEnv, decisionOf } from "./balance-decision.js";
 import { type CheckInterval, CheckReason, checkIntervalAfter } from "./check-interval.js";
 import { MEASURE_GAP_SECONDS } from "./check-pace.js";
 import type { CommandRunner } from "./command-runner.js";
@@ -60,7 +61,6 @@ import {
   type WaitRecord,
 } from "./swap-delivery.js";
 import {
-  decideUnattended,
   isDeliberateKeep,
   RejectionCode,
   rejectionPhrase,
@@ -110,6 +110,8 @@ export interface UnattendedContext {
   readonly scheduled?: boolean;
   readonly paths: CcaPaths;
   readonly config: AutoConfig;
+  /** Environment that picks the decision (`CCA_AUTO_MODE`). Default: the process environment. */
+  readonly env?: Readonly<Record<string, string | undefined>>;
   readonly swapper: HotSwapper;
   readonly clock: ClockPort;
   /** Default: macOS. Picks how open sessions are found and how the alarm tells the user to restart the jobs. */
@@ -430,7 +432,8 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
   const activeReading = readings.find((reading) => reading.accountId === activeId);
   const activeUnmeasured = activeId !== null && activeReading?.measured !== true;
   const unmeasuredRounds = activeUnmeasured ? state.unmeasuredRounds + 1 : 0;
-  const decision = decideUnattended({
+  const decide = decisionOf(autoModeFromEnv(context.env ?? process.env));
+  const decision = decide({
     config,
     views: snapshot.views,
     activeAccountId: snapshot.state.activeAccountId,

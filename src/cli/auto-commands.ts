@@ -477,6 +477,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
     const result = await runUnattendedCycle({
       paths,
       config: due.config,
+      env: env(),
       swapper,
       clock,
       meterRunner: deps.meterRunner ?? realProcessRunner,

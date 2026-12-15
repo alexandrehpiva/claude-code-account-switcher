@@ -13,6 +13,7 @@ import { readJsonIfExists } from "../registry/atomic-file.js";
 import { UserFacingError } from "../registry/user-error.js";
 import { type AutoConfig, AutoConfigStore, defaultAutoConfig, withEnvOverrides } from "./auto-config.js";
 import { AutoStateStore } from "./auto-state.js";
+import { autoModeFromEnv, decisionOf } from "./balance-decision.js";
 import { describeRunwayMinutes, LoadSource, type RunwayEstimate } from "./capacity.js";
 import type { CommandRunner } from "./command-runner.js";
 import { labelOf } from "./messages.js";
@@ -22,7 +23,6 @@ import { runScenario, type ScenarioName, type ScenarioRun } from "./scenarios.js
 import type { SwapOutcomeFn, TimelineStep } from "./timeline.js";
 import {
   DestinationTier,
-  decideUnattended,
   type ExitPlan,
   type UnattendedDecision,
   WorstWindow,
@@ -118,7 +118,7 @@ export async function simulateUnattended(context: SimulationContext): Promise<Si
   );
   const open = await discoverOpenFolders(commands, context.platform);
   const { policy } = await new PolicyStore(paths.policyFile).load();
-  const decision = decideUnattended({
+  const decision = decisionOf(autoModeFromEnv(context.env ?? {}))({
     config,
     views: snapshot.views,
     activeAccountId: snapshot.state.activeAccountId,

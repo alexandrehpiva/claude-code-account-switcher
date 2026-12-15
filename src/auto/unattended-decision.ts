@@ -91,6 +91,8 @@ export const UnattendedReason = {
   HarvestExpiring: "harvest-expiring",
   /** The harvest is over (the harvested account's week reset): go back to the account it came from. */
   HarvestReturn: "harvest-return",
+  /** Balance mode: the active account is clearly more loaded than another one, so the slot moves to the lightest. */
+  BalanceSpread: "balance-spread",
 } as const;
 export type UnattendedReason = (typeof UnattendedReason)[keyof typeof UnattendedReason];
 
@@ -1040,7 +1042,7 @@ function assessCandidates(
  * does not drop before a reset and a window whose reset has passed counts as zero, so an old reading either still
  * holds or has become better: a blocked account is back as soon as its reset passes, without a new reading.
  */
-function readingOf(
+export function readingOf(
   input: UnattendedInput,
   accountId: AccountId,
 ): { sample: UsageSample | undefined; worst: WorstUsage | null } {
@@ -1079,7 +1081,7 @@ function firstDenied(input: UnattendedInput, account: AccountView["account"]): s
   return null;
 }
 
-function heldByOther(
+export function heldByOther(
   reservations: readonly Reservation[],
   target: AccountView,
   views: readonly AccountView[],

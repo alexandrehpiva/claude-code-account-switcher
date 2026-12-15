@@ -1,4 +1,5 @@
 import { BURN_EXPIRING_ENV } from "../auto/auto-config.js";
+import { AUTO_MODE_ENV } from "../auto/balance-decision.js";
 import { OS_CHANNEL_ENV } from "../notify/os-real.js";
 
 /** The `cca` variables a scheduled job receives: launchd and systemd do not inherit the shell that installed them. */
@@ -8,6 +9,7 @@ export const SCHEDULED_ENV_KEYS = [
   "CCA_KEYCHAIN_BACKEND",
   "CCA_LAB_KEYCHAIN_DIR",
   BURN_EXPIRING_ENV,
+  AUTO_MODE_ENV,
   OS_CHANNEL_ENV,
 ] as const;
 
