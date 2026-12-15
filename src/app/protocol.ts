@@ -33,6 +33,8 @@ export const AppFeature = {
   AutoModes: "auto-modes",
   /** `cca priority start|stop|extend|status`: one account kept in the slot for a limited time (docs/APP-PROTOCOL.md, "Priority"). */
   Priority: "priority",
+  /** `notify.command` in `settings`, and `notify status|test --json` for the app (docs/APP-PROTOCOL.md, "Notifications"). */
+  NotifyConfig: "notify-config",
 } as const;
 export type AppFeatureName = (typeof AppFeature)[keyof typeof AppFeature];
 
@@ -87,6 +89,13 @@ export const FEATURE_COMMANDS: Readonly<Record<AppFeatureName, readonly (readonl
     ["priority", "stop"],
     ["priority", "extend"],
     ["priority", "status"],
+  ],
+  [AppFeature.NotifyConfig]: [
+    ["settings", "get"],
+    ["settings", "set"],
+    ["settings", "schema"],
+    ["notify", "status"],
+    ["notify", "test"],
   ],
 };
 

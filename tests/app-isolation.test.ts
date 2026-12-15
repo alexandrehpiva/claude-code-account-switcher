@@ -61,6 +61,25 @@ describe("the app mode is offered only where it was decided", () => {
     ).toBe(false);
   });
 
+  it("given the notification commands the app reads, when listing their options, then they offer --json and no app mode, so they can never ask for or give a confirmation", () => {
+    // Given
+    const program = buildProgram();
+    const commands = commandPaths(program).filter(
+      ({ path }) => path === "notify status" || path === "notify test",
+    );
+    // When
+    const options = commands.map(({ path, command }) => ({
+      path,
+      json: command.options.some((option) => option.long === "--json"),
+      events: command.options.some((option) => option.long === "--events"),
+    }));
+    // Then
+    expect(options).toEqual([
+      { path: "notify status", json: true, events: false },
+      { path: "notify test", json: true, events: false },
+    ]);
+  });
+
   it("given the MCP server and its tools, when read, then they never import the confirmation, the app session or the app origin", async () => {
     // Given
     const files = await sourceFiles("src/mcp");

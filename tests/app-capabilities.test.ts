@@ -31,7 +31,7 @@ describe("cca capabilities", () => {
     });
   });
 
-  it("given the app protocol, when listing features, then auto-explain, week-expiry, auto-modes and priority are there and the earlier ones are unchanged", () => {
+  it("given the app protocol, when listing features, then auto-explain, week-expiry, auto-modes, priority and notify-config are there and the earlier ones are unchanged", () => {
     // Given / When
     const features = supportedFeatures();
     // Then
@@ -48,6 +48,7 @@ describe("cca capabilities", () => {
       "week-expiry",
       "auto-modes",
       "priority",
+      "notify-config",
     ]);
   });
 
@@ -88,6 +89,24 @@ describe("cca capabilities", () => {
     const answer = JSON.parse(result.out.join("\n")) as { features: string[] };
     expect(answer.features).toContain("auto-modes");
     expect(FEATURE_COMMANDS["auto-modes"].map((path) => path.join(" "))).toContain("account set-auto-swap");
+  });
+
+  it("given the notification settings, when asking for capabilities, then notify-config is announced and stands on the settings and the two notify commands", async () => {
+    // Given
+    const register = (program: Command, base: CaptureDeps) =>
+      registerAppCommands(program, { ...base, version: "9.9.9" });
+    // When
+    const result = await runCommand(register, ["capabilities", "--json"]);
+    // Then
+    const answer = JSON.parse(result.out.join("\n")) as { features: string[] };
+    expect(answer.features).toContain("notify-config");
+    expect(FEATURE_COMMANDS["notify-config"].map((path) => path.join(" "))).toEqual([
+      "settings get",
+      "settings set",
+      "settings schema",
+      "notify status",
+      "notify test",
+    ]);
   });
 
   it("given every announced feature, when the real command tree is built, then each feature stands on commands that exist (a feature never promises what is missing)", () => {
