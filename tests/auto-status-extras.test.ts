@@ -37,7 +37,7 @@ async function status(lab: Awaited<ReturnType<typeof setup>>, env: Record<string
 }
 
 describe("cca auto status, explain fields", () => {
-  it("given no auto.json and no events, when status runs, then the old fields keep their answer and the new ones carry defaults", async () => {
+  it("given no auto.json and no events, when status runs, then the old fields keep their answer and the new ones carry defaults plus the notice that automatic swap is on by default", async () => {
     // Given
     const lab = await setup([{ id: "a", cls: "work" }]);
     // When
@@ -56,8 +56,58 @@ describe("cca auto status, explain fields", () => {
       lastDecision: null,
       weekExpiry: { enabled: true, harvestWeekHours: 15, nearResetWeekHours: 15 },
       priority: null,
-      notices: [],
+      notices: [
+        {
+          code: "auto-default-on",
+          at: expect.any(String),
+          message: expect.stringContaining("Automatic swap is on by default"),
+        },
+      ],
     });
+  });
+
+  it.each([
+    ["enable", "enable"],
+    ["disable", "disable"],
+  ])(
+    "given auto %s wrote auto.json, when status runs, then the auto-default-on notice is gone",
+    async (_name, command) => {
+      // Given
+      const lab = await setup([{ id: "a", cls: "work" }]);
+      await runCca(lab, new FakeCommands(), [command]);
+      // When
+      const { json } = await status(lab);
+      // Then
+      expect(json.notices).toEqual([]);
+    },
+  );
+
+  it("given no auto.json, when config --json runs, then the notice is there and the default is on, authorized by default", async () => {
+    // Given
+    const lab = await setup([{ id: "a", cls: "work" }]);
+    // When
+    const run = await runCca(lab, new FakeCommands(), ["config", "--json"]);
+    // Then
+    const json = JSON.parse(run.out.join("\n"));
+    expect(json).toMatchObject({ enabled: true, unattended: true, authorizedBy: "default" });
+    expect(json.notices.map((notice: { code: string }) => notice.code)).toEqual(["auto-default-on"]);
+  });
+
+  it("given no auto.json, when status and config run in text, then the warning line is there and the file is still absent", async () => {
+    // Given
+    const lab = await setup([{ id: "a", cls: "work" }]);
+    // When
+    const status = await runCca(lab, new FakeCommands(), ["status"]);
+    const config = await runCca(lab, new FakeCommands(), ["config"]);
+    // Then
+    expect(status.out.join("\n")).toContain("Auto-swap: on.");
+    expect(status.out.join("\n")).toContain("Warning: Automatic swap is on by default");
+    expect(config.out.join("\n")).toContain("On: yes");
+    expect(config.out.join("\n")).toContain(
+      "Authorized by: default (automatic swap is on by default; turn it off with cca auto disable)",
+    );
+    expect(config.out.join("\n")).toContain("Warning: Automatic swap is on by default");
+    expect(existsSync(lab.paths.autoConfigFile)).toBe(false);
   });
 
   it("given decision events, when status runs, then lastDecision is the newest one without the fields the contract leaves out", async () => {
@@ -161,6 +211,7 @@ describe("cca auto status, explain fields", () => {
   it("given a config.migrated event of the week windows, when status runs, then the week-window-migrated notice carries its time and text", async () => {
     // Given
     const lab = await setup([{ id: "a", cls: "work" }]);
+    await runCca(lab, new FakeCommands(), ["enable"]);
     await writeFile(
       lab.paths.eventsFile,
       `${[

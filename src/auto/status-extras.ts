@@ -1,8 +1,8 @@
 import type { CcaPaths } from "../core/paths.js";
 import type { ClockPort } from "../core/types.js";
-import type { AutoConfig } from "./auto-config.js";
+import { type AutoConfig, AutoConfigStore } from "./auto-config.js";
 import { type LastDecision, lastDecisionOf, readMigrationEvents } from "./decisions-reader.js";
-import { weekWindowMigratedNotice } from "./migrations.js";
+import { AUTO_DEFAULT_ON_MESSAGE, weekWindowMigratedNotice } from "./migrations.js";
 import { effectiveAutoMode } from "./mode-decider.js";
 import { AutoMode, type AutoModes, readAutoModes } from "./modes-store.js";
 import { type PriorityStatus, priorityStatus } from "./priority-status.js";
@@ -48,12 +48,16 @@ export function modeOf(modes: AutoModes, env: Readonly<Record<string, string | u
  * Built from the files every time, so it stays until the file is fixed (or, for the priority, ended by the monitor).
  */
 export async function fileNotices(
-  paths: Pick<CcaPaths, "autoModesFile" | "priorityFile" | "priorityLastEndFile">,
+  paths: Pick<CcaPaths, "autoConfigFile" | "autoModesFile" | "priorityFile" | "priorityLastEndFile">,
   now: Date,
   only: { readonly priority: boolean },
 ): Promise<readonly WeekNotice[]> {
   const at = now.toISOString();
   const notices: WeekNotice[] = [];
+  // Derived from the files, so it needs nothing written: it stays while there is no auto.json and goes when one exists.
+  if ((await new AutoConfigStore(paths.autoConfigFile).fingerprint()) === "absent") {
+    notices.push({ code: WeekNoticeCode.AutoDefaultOn, at, message: AUTO_DEFAULT_ON_MESSAGE });
+  }
   if ((await readAutoModes(paths)).problem) {
     notices.push({
       code: WeekNoticeCode.ModesFileInvalid,

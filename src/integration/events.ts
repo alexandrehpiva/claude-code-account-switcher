@@ -27,6 +27,8 @@ export const EventType = {
   ConfigChange: "config.change",
   /** A one-time change of saved settings made by `cca` itself (`reason` = the migration marker, for example `week-window-15`). */
   ConfigMigrated: "config.migrated",
+  /** The first monitor run that acted on the built-in default (no `auto.json`: automatic swap on); `reason` = `auto-default-on`. */
+  ConfigDefaultOn: "config.default-on",
   /** A change the owner confirmed in a graphical app (app mode): an account added, renamed or removed, a setting changed. */
   AppAction: "app.action",
   /** A priority was started or replaced (`to` = its account, `until` = the end instant). */

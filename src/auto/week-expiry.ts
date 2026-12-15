@@ -25,6 +25,8 @@ export const WeekNoticeCode = {
   ModesFileInvalid: "modes-file-invalid",
   /** `priority.json` exists but cannot be used: it is ignored, as if there were no priority. */
   PriorityFileInvalid: "priority-file-invalid",
+  /** There is no `auto.json`: the built-in default applies, and automatic swap is on. Derived; gone once a file exists. */
+  AutoDefaultOn: "auto-default-on",
 } as const;
 export type WeekNoticeCode = (typeof WeekNoticeCode)[keyof typeof WeekNoticeCode];
 

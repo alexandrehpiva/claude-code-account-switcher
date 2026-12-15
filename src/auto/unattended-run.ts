@@ -49,7 +49,7 @@ import {
   swapRefusedText,
   unmeasuredAlarmText,
 } from "./messages.js";
-import { migrateWeekWindows } from "./migrations.js";
+import { announceDefaultOn, migrateWeekWindows } from "./migrations.js";
 import { chooseDecider } from "./mode-decider.js";
 import { readAutoModes } from "./modes-store.js";
 import { applyObservedRejections, nextObservedRejections, observedWindowOf } from "./observed-rejection.js";
@@ -606,6 +606,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
   };
 
   if (context.apply) await migrateWeekWindows({ paths, clock, notify });
+  if (context.apply) await announceDefaultOn({ paths, clock, notify });
   if (context.apply) await announceIdentityIssues({ views: snapshot.views, state, send: notify, save });
 
   /**

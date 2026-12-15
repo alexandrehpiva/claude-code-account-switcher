@@ -97,6 +97,54 @@ export async function migrateWeekWindows(deps: MigrationDeps): Promise<WeekWindo
   }
 }
 
+/** Marker in `auto-modes.json` (and `reason` of the event) of the one-time notice that automatic swap is on by default. */
+export const AUTO_DEFAULT_ON_MARKER = "auto-default-on";
+
+/** What the owner is told: the same sentence in the notice of `auto status` and in the one-time notification. */
+export const AUTO_DEFAULT_ON_MESSAGE =
+  "Automatic swap is on by default. cca swaps accounts by itself when the one in use nears its limit. To turn it off: cca auto disable.";
+
+export const DefaultOnNotice = {
+  /** The notification was handed to the notifier (and the event written). */
+  Sent: "sent",
+  /** Nothing to tell: already told, or a file exists, or the marker could not be written. */
+  Skipped: "skipped",
+} as const;
+export type DefaultOnNotice = (typeof DefaultOnNotice)[keyof typeof DefaultOnNotice];
+
+/**
+ * The first monitor run that acts on the built-in default (there is no `auto.json`, so automatic swap is on) tells the
+ * owner once: the marker `auto-default-on` in `auto-modes.json`, the event `config.default-on` and one notification.
+ * Nothing is written to `auto.json`. The marker is written first, under the lock of `auto-modes.json`, so two runs
+ * never both tell, and a notification that fails is never retried and never stops the run (the notice of
+ * `auto status` stays while there is no file). A file that exists means nothing to tell and no marker.
+ */
+export async function announceDefaultOn(deps: MigrationDeps): Promise<DefaultOnNotice> {
+  const { paths, clock } = deps;
+  try {
+    if ((await new AutoConfigStore(paths.autoConfigFile).fingerprint()) !== "absent") {
+      return DefaultOnNotice.Skipped;
+    }
+    let first = false;
+    await updateAutoModes(paths, (modes) => {
+      if (modes.migrations.includes(AUTO_DEFAULT_ON_MARKER)) return modes;
+      first = true;
+      return { ...modes, migrations: [...modes.migrations, AUTO_DEFAULT_ON_MARKER] };
+    });
+    if (!first) return DefaultOnNotice.Skipped;
+    await new EventLog(paths.eventsFile).append({
+      ...migratedEvent(clock.now(), AUTO_DEFAULT_ON_MESSAGE),
+      type: EventType.ConfigDefaultOn,
+      action: "default-on",
+      reason: AUTO_DEFAULT_ON_MARKER,
+    });
+    await deps.notify(AUTO_DEFAULT_ON_MESSAGE);
+    return DefaultOnNotice.Sent;
+  } catch {
+    return DefaultOnNotice.Skipped;
+  }
+}
+
 /** `week-window-migrated` for `auto status`: the latest `config.migrated` event of the week windows, or null. */
 export function weekWindowMigratedNotice(
   events: readonly Pick<CcaEvent, "type" | "reason" | "at" | "message">[],
