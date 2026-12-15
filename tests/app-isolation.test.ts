@@ -32,6 +32,7 @@ const APP_MODE_COMMANDS = [
   "account add",
   "account rename",
   "account set-class",
+  "account set-auto-swap",
   "account remove",
   "settings set",
   "auto enable",

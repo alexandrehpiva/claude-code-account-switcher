@@ -1,3 +1,4 @@
+import { updateAutoModes } from "../auto/modes-store.js";
 import type { SwapRuntime } from "../cli/swap-commands.js";
 import { ErrorCode } from "../core/error-codes.js";
 import type { AccountClass, AccountRecord } from "../core/types.js";
@@ -438,6 +439,48 @@ export async function runAccountSetClass(
     });
   }
   return { version: OUTPUT_VERSION, id, class: accountClass };
+}
+
+export interface AutoSwapPayload {
+  readonly version: typeof OUTPUT_VERSION;
+  readonly id: string;
+  /** false = the account is excluded: never chosen as an automatic destination. */
+  readonly autoSwap: boolean;
+  readonly [key: string]: unknown;
+}
+
+/**
+ * `cca account set-auto-swap <id> on|off`: `off` keeps the account from ever being chosen as an automatic destination.
+ * It stays usable by hand and by a priority. The list lives in `auto-modes.json`, not in the account registry: that
+ * file is strict, so a new field there would make an older `cca` reject it. No confirmation: it only narrows what
+ * `cca` may do by itself.
+ */
+export async function runAccountSetAutoSwap(
+  deps: AccountAppDeps,
+  app: AppSession,
+  id: string,
+  rawValue: string,
+): Promise<AutoSwapPayload> {
+  if (rawValue !== "on" && rawValue !== "off") {
+    throw new AppError(ErrorCode.InvalidValue, 'The value must be "on" or "off".');
+  }
+  const autoSwap = rawValue === "on";
+  const { paths, registry } = await requireKnown(deps, id);
+  if (!registry.accounts.some((account) => account.id === id)) {
+    throw new AppError(ErrorCode.UnknownAccount, `Account "${id}" is not in the registry.`);
+  }
+  await updateAutoModes(paths, (modes) => {
+    const others = modes.excludedAccounts.filter((excluded) => excluded !== id);
+    return { ...modes, excludedAccounts: autoSwap ? others : [...others, id] };
+  });
+  if (app.appMode) {
+    await recordAppAction(paths, deps.runtime.app.clock, {
+      action: "account-set-auto-swap",
+      reason: `${id}=${rawValue}`,
+      message: `Account ${id} auto swap is now ${rawValue}`,
+    });
+  }
+  return { version: OUTPUT_VERSION, id, autoSwap };
 }
 
 export interface RemovePayload {

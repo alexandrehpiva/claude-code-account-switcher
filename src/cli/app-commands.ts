@@ -5,6 +5,7 @@ import {
   runAccountAdd,
   runAccountRemove,
   runAccountRename,
+  runAccountSetAutoSwap,
   runAccountSetClass,
 } from "../app/account-app.js";
 import { recordAppAction } from "../app/audit.js";
@@ -166,6 +167,21 @@ export function registerAppCommands(program: Command, deps: AppCliDeps = {}): vo
       options,
       (app) => runAccountSetClass(accountDeps(), app, id, accountClass),
       (payload) => [`account ${payload.id} is now class ${payload.class}`],
+    );
+  });
+
+  withAppOptions(
+    account
+      .command("set-auto-swap <id> <value>")
+      .description(
+        "on or off: off keeps the account from ever being chosen as an automatic destination (it stays usable by hand and by a priority).",
+      ),
+  ).action(async (id: string, value: string, options: AppFlags) => {
+    await runAppCommand(
+      runtime.app,
+      options,
+      (app) => runAccountSetAutoSwap(accountDeps(), app, id, value),
+      (payload) => [`account ${payload.id} automatic swap is ${payload.autoSwap ? "on" : "off"}`],
     );
   });
 
