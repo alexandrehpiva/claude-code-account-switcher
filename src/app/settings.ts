@@ -37,6 +37,12 @@ import { recordAppAction } from "./audit.js";
 import { plainText } from "./channel.js";
 import { ConfirmAction, type ConfirmActionName, type ConfirmationRecord } from "./confirmation.js";
 import { AppError } from "./errors.js";
+import {
+  notifyCommandSummary,
+  notifyProgramProblem,
+  parseNotifyCommand,
+  summaryFitsInWindow,
+} from "./notify-command.js";
 import { OUTPUT_VERSION } from "./protocol.js";
 import type { AppSession } from "./session.js";
 
@@ -44,11 +50,15 @@ const MAX_PERCENT = 100;
 const MAX_TEXT_LENGTH = 500;
 const MAX_WAKE_SESSIONS = 50;
 
-export type SettingValue = boolean | number | string;
-export type SettingKind = "boolean" | "number" | "integer" | "enum" | "text";
+/** `command` is a program and its arguments (a list of texts); `null` = none set. */
+export type SettingValue = boolean | number | string | readonly string[] | null;
+export type SettingKind = "boolean" | "number" | "integer" | "enum" | "text" | "command";
 
-/** Which values of a setting need the owner's confirmation in the app: all of them, only some, or none. */
-export type ConfirmWhen = "always" | readonly SettingValue[] | null;
+/**
+ * Which values of a setting need the owner's confirmation in the app: all of them (`always`), only some, every value
+ * but `null` (`unless-cleared`: clearing is always free), or none.
+ */
+export type ConfirmWhen = "always" | "unless-cleared" | readonly SettingValue[] | null;
 
 export interface SettingSpec {
   readonly key: string;
@@ -70,8 +80,14 @@ export interface SettingSpec {
   write(config: AutoConfig, value: SettingValue): AutoConfig;
   /** `store: "auto-modes"` only. */
   writeModes?(modes: AutoModes, value: SettingValue): AutoModes;
-  /** The sentence the owner is asked to confirm, in product language. */
-  summary?(value: SettingValue): string;
+  /** The sentence the owner is asked to confirm, in product language. `config` is the file as it will be saved. */
+  summary?(value: SettingValue, config: AutoConfig): string;
+  /** Why a value is refused before anything is written, or null; may look at the machine (the folders of the PATH). */
+  verify?(value: SettingValue, searchDirs: readonly string[]): Promise<string | null>;
+  /** The confirmation code the app sees; absent = `settings-grant`. */
+  readonly confirmAction?: ConfirmActionName;
+  /** What to tell someone in a terminal, where a setting that needs the owner's button is refused. */
+  readonly terminalHint?: string;
 }
 
 /** The settings are plain fields of `auto.json`: this reads one named field. */
@@ -245,7 +261,34 @@ const notifyKindSpec = (kind: NotifyKind, description: string): SettingSpec =>
     }),
   );
 
-/** Every setting an app may read and change. `notify.command` is not here on purpose: it runs a program. */
+/**
+ * A program that receives every notice. It runs by itself, so setting one needs the owner's button; clearing it does
+ * not. In a terminal it is refused (as `autoSwap` is): the file is edited by hand, where the person is plainly present.
+ */
+const NOTIFY_COMMAND: SettingSpec = {
+  key: "notify.command",
+  group: "notifications",
+  kind: "command",
+  description:
+    "A program of yours that receives every notice (the text arrives on its standard input), instead of WhatsApp and the system notification. Used only while the notification channel is automatic. Clear it to go back to them.",
+  confirmWhen: "unless-cleared",
+  confirmAction: ConfirmAction.NotifyCommand,
+  terminalHint: "To use it from a terminal, edit the notify block of auto.json yourself.",
+  read: (config) => resolveNotifySettings(config.notify).command,
+  write: (config, value) => {
+    const { command: _previous, ...rest } = config.notify ?? {};
+    return {
+      ...config,
+      notify: value === null ? rest : { ...rest, command: [...(value as readonly string[])] },
+    };
+  },
+  summary: (value, config) =>
+    notifyCommandSummary(value as readonly string[], resolveNotifySettings(config.notify).channel),
+  verify: async (value, searchDirs) =>
+    value === null ? null : notifyProgramProblem((value as readonly string[])[0] ?? "", searchDirs),
+};
+
+/** Every setting an app may read and change. */
 export const SETTINGS: readonly SettingSpec[] = [
   AUTO_SWAP,
   scalar(
@@ -346,6 +389,7 @@ export const SETTINGS: readonly SettingSpec[] = [
     (config, value) => ({ ...config, wake: { ...config.wake, maxSessions: Number(value) } }),
     { min: 1, max: MAX_WAKE_SESSIONS },
   ),
+  NOTIFY_COMMAND,
   nested(
     "notify.channel",
     "notifications",
@@ -411,6 +455,11 @@ export function parseSettingValue(spec: SettingSpec, raw: string): SettingValue 
       if (!(spec.values ?? []).includes(raw))
         throw invalid(`must be one of ${(spec.values ?? []).join(", ")}`);
       return raw;
+    case "command": {
+      const parsed = parseNotifyCommand(raw);
+      if ("reason" in parsed) throw invalid(parsed.reason);
+      return parsed.argv;
+    }
     case "text":
       if (raw.length < 1 || raw.length > MAX_TEXT_LENGTH || plainText(raw, MAX_TEXT_LENGTH + 1) !== raw) {
         throw invalid(`must be 1 to ${MAX_TEXT_LENGTH} printable characters`);
@@ -419,8 +468,20 @@ export function parseSettingValue(spec: SettingSpec, raw: string): SettingValue 
   }
 }
 
+/** A value as the plain-text output prints it: a program's arguments may carry a secret, so only the count shows. */
+export function shownValue(value: SettingValue): string {
+  if (value === null) return "none";
+  return Array.isArray(value) ? `a program with ${value.length} items` : String(value);
+}
+
+/** Whether two values are the same setting: a list of texts is compared item by item. */
+export function sameValue(left: SettingValue, right: SettingValue): boolean {
+  return left === right || JSON.stringify(left) === JSON.stringify(right);
+}
+
 export function needsConfirmation(spec: SettingSpec, value: SettingValue): boolean {
   if (spec.confirmWhen === null) return false;
+  if (spec.confirmWhen === "unless-cleared") return value !== null;
   return spec.confirmWhen === "always" || spec.confirmWhen.includes(value);
 }
 
@@ -463,7 +524,7 @@ function entryOf(
     kind: spec.kind,
     value,
     default: base,
-    isDefault: value === base,
+    isDefault: sameValue(value, base),
     ...(forced !== null && forced !== value ? { effective: forced } : {}),
   };
 }
@@ -505,13 +566,21 @@ export function settingsSchema(): {
           ? "none"
           : spec.confirmWhen === "always"
             ? "required"
-            : { requiredFor: spec.confirmWhen },
+            : spec.confirmWhen === "unless-cleared"
+              ? { requiredUnless: [null] }
+              : { requiredFor: spec.confirmWhen },
     })),
   };
 }
 
 /** What the audit line says about a value: the value itself, except for free text, which is only measured. */
 function auditedValue(spec: SettingSpec, value: SettingValue): string {
+  // A program's arguments may carry a secret: only how many items there are is written.
+  if (spec.kind === "command") {
+    return value === null
+      ? `${spec.key} cleared`
+      : `${spec.key} set (${(value as readonly string[]).length} items)`;
+  }
   if (spec.kind !== "text") return `${spec.key}=${String(value)}`;
   const text = String(value);
   return `${spec.key} changed (length ${text.length}, sha256 ${createHash("sha256").update(text).digest("hex").slice(0, 12)})`;
@@ -552,6 +621,8 @@ export interface SetSettingPayload {
 export interface SetSettingDeps {
   readonly paths: CcaPaths;
   readonly clock: ClockPort;
+  /** The folders of the PATH, to find a program given by bare name (`notify.command`). Default: none. */
+  readonly searchDirs?: readonly string[];
 }
 
 /**
@@ -590,26 +661,37 @@ export async function setSetting(
     return checked.data;
   };
   const proposed = apply(current); // refuses a bad value before the owner is asked anything
+  const unusable = (await spec.verify?.(value, deps.searchDirs ?? [])) ?? null;
+  if (unusable !== null) throw new AppError(ErrorCode.InvalidValue, `${key}: ${unusable}`);
+  if (needsConfirmation(spec, value) && spec.summary !== undefined && !grantsAutoSwap) {
+    // What the owner is shown must be all of what is written: a summary that would be cut off is refused.
+    if (!summaryFitsInWindow(spec.summary(value, proposed))) {
+      throw new AppError(
+        ErrorCode.InvalidValue,
+        `${key}: too long to show you in full before it is saved; use fewer or shorter items`,
+      );
+    }
+  }
   let confirmation: ConfirmationRecord | undefined;
   if (needsConfirmation(spec, value)) {
     if (!app.appMode) {
       throw new AppError(
         ErrorCode.NotConfirmed,
-        `${key} gives cca more power on its own; it needs --events jsonl so you confirm it in the app. In a terminal use cca auto enable.`,
+        `${key} gives cca more power on its own; it needs --events jsonl so you confirm it in the app. ${spec.terminalHint ?? "In a terminal use cca auto enable."}`,
         { reason: "confirmation-required" },
       );
     }
     const action: ConfirmActionName = grantsAutoSwap
       ? ConfirmAction.EnableAutoSwap
-      : ConfirmAction.GrantPower;
+      : (spec.confirmAction ?? ConfirmAction.GrantPower);
     confirmation = await app.confirm({
       action,
       summary: grantsAutoSwap
         ? autoSwapSummary(proposed, (await readAutoModes(deps.paths)).modes.weekExpiryEnabled)
-        : (spec.summary?.(value) ?? `Change ${key}.`),
+        : (spec.summary?.(value, proposed) ?? `Change ${key}.`),
     });
   }
-  if (previous !== value || grantsAutoSwap) {
+  if (!sameValue(previous, value) || grantsAutoSwap) {
     if (spec.store === "auto-modes" && spec.writeModes !== undefined) {
       const write = spec.writeModes;
       // `auto-modes.json` is written under its own lock, from what is in it now.
@@ -631,7 +713,7 @@ export async function setSetting(
       });
     }
   }
-  return { version: OUTPUT_VERSION, key, value, previous, changed: previous !== value };
+  return { version: OUTPUT_VERSION, key, value, previous, changed: !sameValue(previous, value) };
 }
 
 export { DEFAULT_BURN_EXPIRING, DEFAULT_DIALOG_TIMEOUT_SECONDS, withEnvOverrides };

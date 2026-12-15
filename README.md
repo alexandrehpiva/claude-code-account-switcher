@@ -322,7 +322,27 @@ A program that runs `claude -p` as a process (a WhatsApp assistant, a bot, a scr
 
 If `wa` is missing, not connected, too old for `--source` or fails, `cca` shows the message as a desktop notification instead, made by the daemon itself (macOS `osascript`, WSL `powershell.exe` with a Windows toast, Linux `notify-send`), and when no desktop program is usable, in the terminal and in the log of the run. The WhatsApp assistant is optional: it is a complete package that uses your own WhatsApp, has a panel and can be heavy for someone who will not use it. The order is: `notify.command`, WhatsApp (installed and connected), desktop notification, terminal/log. A failed notification never undoes a swap.
 
-`cca notify status` shows which channel the next message would take and why the others are not used (nothing is sent), `cca notify test` sends one harmless test message (`--ask` also shows a Yes/No dialog), and `cca notify ask "Swap now?" --button Swap --button Wait` shows a dialog with one to three buttons and prints the one pressed. A timeout, a closed window or a machine without a graphical session is "no answer" (exit 3), never a hang. The `notify` block of `auto.json` is optional and all of its fields are optional: `channel` (`auto`, `whatsapp`, `os`, `none`), `kinds` (`{"swap": true, "refusal": true, "guardPause": true, "alarm": true}`; `false` silences one kind, it still goes to the log) and `dialogTimeoutSeconds` (5 to 600, default 60). On WSL the Windows side is reached through `powershell.exe`; that part has not been run on a real WSL2 yet, so run `cca notify test` there and open an issue with the output of `cca notify status` if it does not show. Messages carry account labels only, never email addresses. After installing `wa`, run `cca auto install-schedule` and `cca guard install-schedule` again so the scheduled jobs can find it. Advanced: a custom program can replace `wa` through `notify.command` in `auto.json` (argv, message on standard input). What `cca` consumes is described in [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md), which points to the assistant's own integration document.
+`cca notify status` shows which channel the next message would take and why the others are not used (nothing is sent), `cca notify test` sends one harmless test message (`--ask` also shows a Yes/No dialog), and `cca notify ask "Swap now?" --button Swap --button Wait` shows a dialog with one to three buttons and prints the one pressed. A timeout, a closed window or a machine without a graphical session is "no answer" (exit 3), never a hang. The `notify` block of `auto.json` is optional and all of its fields are optional: `channel` (`auto`, `whatsapp`, `os`, `none`), `kinds` (`{"swap": true, "refusal": true, "guardPause": true, "alarm": true}`; `false` silences one kind, it still goes to the log) and `dialogTimeoutSeconds` (5 to 600, default 60). On WSL the Windows side is reached through `powershell.exe`; that part has not been run on a real WSL2 yet, so run `cca notify test` there and open an issue with the output of `cca notify status` if it does not show. Messages carry account labels only, never email addresses. After installing `wa`, run `cca auto install-schedule` and `cca guard install-schedule` again so the scheduled jobs can find it. To send the notices somewhere else, such as a webhook, see [Sending notices to your own program](#sending-notices-to-your-own-program). What `cca` consumes is described in [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md), which points to the assistant's own integration document.
+
+### Sending notices to your own program
+
+The notices are not tied to WhatsApp. When `notify.command` is set (and the channel is `auto`), every notice goes to that program instead of WhatsApp and the system notification: the text arrives on its standard input, and the program is started without a shell, so nothing in its arguments is interpreted. To point notices at a webhook, write a small script. This one is fictitious; replace the address with your own:
+
+```sh
+#!/bin/sh
+# ~/bin/cca-notice-to-webhook
+curl -fsS -X POST -H 'Content-Type: text/plain' --data-binary @- https://example.invalid/hook
+```
+
+Make it executable (`chmod +x ~/bin/cca-notice-to-webhook`), then add it to the `notify` block of `auto.json`:
+
+```json
+{ "notify": { "command": ["/home/you/bin/cca-notice-to-webhook"] } }
+```
+
+The desktop app does the same from its notification settings (`cca settings set notify.command '["/path/to/script"]' --events jsonl`, which asks you to confirm in the app). In a terminal that command is refused, as turning on unattended swapping is: you edit `auto.json` yourself. `cca settings set notify.command null` clears it and brings the usual chain back. `cca notify test` checks the whole thing and prints `Test message handled by: command`; with `--json` it also gives `delivered` and an `errorCode`.
+
+The program is a list: an absolute path or a bare name found on the `PATH`, then up to 15 arguments of at most 500 characters each. If it fails, the swap is not undone and the failure is recorded. Do not put a token in the arguments: they are visible to anyone who lists the processes of the machine while the program runs, and they are saved in `auto.json` (readable by you only). Keep the address with its token in a file only you can read and let the script pass that file to `curl` with `--config` (a line `url = "..."` in it), which keeps it out of the process list.
 
 ## MCP server for agents
 

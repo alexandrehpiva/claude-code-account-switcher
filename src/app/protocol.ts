@@ -35,6 +35,8 @@ export const AppFeature = {
   Priority: "priority",
   /** Automatic swap is on when there is no `auto.json`; `auto disable` writes the file; the notice `auto-default-on` (docs/APP-PROTOCOL.md, "Automatic swap on by default"). */
   AutoDefaultOn: "auto-default-on",
+  /** `notify.command` in `settings`, and `notify status|test --json` for the app (docs/APP-PROTOCOL.md, "Notifications"). */
+  NotifyConfig: "notify-config",
 } as const;
 export type AppFeatureName = (typeof AppFeature)[keyof typeof AppFeature];
 
@@ -95,6 +97,13 @@ export const FEATURE_COMMANDS: Readonly<Record<AppFeatureName, readonly (readonl
     ["auto", "status"],
     ["auto", "config"],
     ["settings", "schema"],
+  ],
+  [AppFeature.NotifyConfig]: [
+    ["settings", "get"],
+    ["settings", "set"],
+    ["settings", "schema"],
+    ["notify", "status"],
+    ["notify", "test"],
   ],
 };
 

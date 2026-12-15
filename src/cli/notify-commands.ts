@@ -6,6 +6,7 @@ import { executableFinder } from "../auto/schedule.js";
 import { resolvePaths, searchPathOf } from "../core/paths.js";
 import { createNotifier } from "../notify/create-notifier.js";
 import { stderrTerminalWriter } from "../notify/fallback-notifier.js";
+import { NotifyChannel } from "../notify/notifier.js";
 import { OsChannel } from "../notify/os-channel.js";
 import { osChannelFor } from "../notify/os-real.js";
 import { type NotifyConfig, resolveNotifySettings } from "../notify/settings.js";
@@ -19,6 +20,14 @@ export const NOTIFY_TEST_TEXT =
   "cca notification test: if you can read this, this channel works. Nothing was swapped.";
 const ASK_TEST_QUESTION = "cca test: can you see this dialog and press a button?";
 const ASK_TEST_BUTTONS: readonly string[] = ["Yes", "No"];
+
+/** Stable codes of `notify test --json` (`errorCode`); null = delivered. */
+export const NotifyTestError = {
+  /** The custom `notify.command` failed. Exit 1. */
+  CommandFailed: "command-failed",
+  /** No channel delivered it: it only went to the terminal and the log. Exit 0, as before. */
+  NotDelivered: "not-delivered",
+} as const;
 
 export interface NotifyCliDeps extends SwapCliDeps {
   readonly commandRunner?: CommandRunner;
@@ -106,7 +115,8 @@ export function registerNotifyCommands(program: Command, deps: NotifyCliDeps = {
           resolveExecutable,
           ...(osChannel === undefined ? {} : { os: osChannel }),
           writeTerminal: deps.writeTerminal === undefined ? stderrTerminalWriter() : deps.writeTerminal,
-          log: (line) => io.out(line),
+          // With --json the standard output is one JSON object only: the log line of the fallback goes to stderr.
+          log: (line) => (options.json === true ? io.err(line) : io.out(line)),
         });
         let sentThrough: string | null = null;
         let failed = false;
@@ -134,6 +144,12 @@ export function registerNotifyCommands(program: Command, deps: NotifyCliDeps = {
                 wouldUse: status.wouldUse,
                 sentThrough,
                 failed,
+                delivered: !failed && sentThrough !== NotifyChannel.Fallback,
+                errorCode: failed
+                  ? NotifyTestError.CommandFailed
+                  : sentThrough === NotifyChannel.Fallback
+                    ? NotifyTestError.NotDelivered
+                    : null,
                 ...(asked === undefined ? {} : { ask: asked }),
               },
               null,

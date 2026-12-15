@@ -82,7 +82,7 @@ export class EventStream {
  * separators, zero width characters, the byte order mark and the bidirectional formatting characters (they can make a
  * sentence read differently from how it is written).
  */
-function isHidden(code: number): boolean {
+export function isHidden(code: number): boolean {
   return (
     code < 32 ||
     (code >= 127 && code <= 159) ||
