@@ -37,6 +37,9 @@ const APP_MODE_COMMANDS = [
   "auto enable",
   "auto disable",
   "policy set",
+  "priority start",
+  "priority stop",
+  "priority extend",
 ];
 
 describe("the app mode is offered only where it was decided", () => {

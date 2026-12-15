@@ -70,7 +70,7 @@ export interface PriorityArgs {
 
 /** Why the priority account cannot take the slot right now (the folder policy), or null. */
 function folderObstacle(
-  input: UnattendedInput,
+  input: Pick<UnattendedInput, "config" | "policy" | "folders" | "foldersUnknown" | "userHome">,
   account: UnattendedInput["views"][number]["account"],
 ): string | null {
   if (input.foldersUnknown && account.class !== input.config.preferClass) {
@@ -93,7 +93,7 @@ function folderObstacle(
  * accounts that could take the slot count: in the vault, identity intact, measured and not blocked.
  */
 export function expiringElsewhere(
-  input: UnattendedInput,
+  input: Pick<UnattendedInput, "views" | "usage" | "config" | "now">,
   priorityAccountId: AccountId,
 ): ExpiringElsewhere | null {
   const found: { id: AccountId; left: number; resetsAt: Date | null }[] = [];
@@ -253,7 +253,7 @@ export function decideWithPriority(args: PriorityArgs): PriorityOutcome {
   if (active === null) return passes(unchanged(priority));
 
   // The account is available but not in the slot: it takes the slot unless a hard limit says no.
-  const waiting = obstacleOf(args, view, label);
+  const waiting = enterObstacle(input, view, label, args.guardPaused);
   if (waiting !== null) {
     const folder = waiting.kind === PriorityWaitKind.Folder;
     return passes(
@@ -305,13 +305,28 @@ function holdDecision(base: UnattendedDecision, label: string, worst: WorstUsage
   };
 }
 
-/** What stops the priority account from entering now (guard, folder policy, reservation), or null. */
-function obstacleOf(
-  args: PriorityArgs,
+/**
+ * What stops the priority account from entering the slot now (guard pause, folder policy, reservation), or null.
+ * Shared with `priority start`, which asks before it swaps.
+ */
+export function enterObstacle(
+  input: Pick<
+    UnattendedInput,
+    | "config"
+    | "views"
+    | "activeAccountId"
+    | "usage"
+    | "policy"
+    | "reservations"
+    | "now"
+    | "userHome"
+    | "folders"
+    | "foldersUnknown"
+  >,
   view: UnattendedInput["views"][number],
   label: string,
+  guardPaused: boolean,
 ): PriorityWaiting | null {
-  const { input, guardPaused } = args;
   if (guardPaused) {
     return { kind: PriorityWaitKind.Guard, detail: "swapping is paused by the guard" };
   }
