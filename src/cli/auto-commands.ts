@@ -71,6 +71,7 @@ import {
   simulateUnattended,
   simulationJson,
 } from "../auto/simulate.js";
+import { settingsOverride } from "../auto/simulate-with.js";
 import { SMART_SWAP_PARAMETERS, type SmartSwapParameter } from "../auto/smart-swap-parameters.js";
 import { statusExtras } from "../auto/status-extras.js";
 import { SWAP_LOCK_WAIT_MS } from "../auto/swap-delivery.js";
@@ -887,17 +888,32 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
         "run a synthetic scenario (fictional accounts, fast-moving usage) instead of the current state",
       ).choices(SCENARIO_NAMES),
     )
-    .option("--json", "stable JSON output")
-    .action(async (options: { json?: boolean; scenario?: ScenarioName }) => {
+    .option(
+      "--with <key=value>",
+      "apply a setting in memory over the saved ones before simulating, as if it were saved (repeatable; see cca settings schema); nothing is written",
+      (value: string, previous: string[]) => [...previous, value],
+      [] as string[],
+    )
+    .option("--json", "stable JSON output; a failure is an error envelope")
+    .action(async (options: { json?: boolean; scenario?: ScenarioName; with: string[] }) => {
       try {
+        const override = options.with.length === 0 ? undefined : settingsOverride(options.with);
+        const configure = override?.apply;
+        const used = override === undefined ? {} : { with: override.used };
+        const withLine = override === undefined ? [] : [`With: ${describeWith(override.used)}.`];
         if (options.scenario !== undefined) {
           const timeZone = deps.timeZone ?? DEFAULT_TIME_ZONE;
           const scenario = await simulateScenario(
-            { paths: resolvePaths(deps.env), clock, env: env() },
+            {
+              paths: resolvePaths(deps.env),
+              clock,
+              env: env(),
+              ...(configure === undefined ? {} : { configure }),
+            },
             options.scenario,
           );
-          if (options.json === true) io.out(JSON.stringify(scenario, null, JSON_INDENT));
-          else for (const line of formatScenario(scenario, timeZone)) io.out(line);
+          if (options.json === true) io.out(JSON.stringify({ ...scenario, ...used }, null, JSON_INDENT));
+          else for (const line of [...withLine, ...formatScenario(scenario, timeZone)]) io.out(line);
           return;
         }
         // No runtime.context(): it builds the swapper and the Keychain, and the simulation touches neither.
@@ -909,15 +925,15 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
           timeZone,
           env: env(),
           platform,
+          ...(configure === undefined ? {} : { configure }),
         });
         if (options.json === true) {
-          io.out(JSON.stringify(simulationJson(simulation), null, JSON_INDENT));
+          io.out(JSON.stringify({ ...simulationJson(simulation), ...used }, null, JSON_INDENT));
         } else {
-          for (const line of formatSimulation(simulation, timeZone)) io.out(line);
+          for (const line of [...withLine, ...formatSimulation(simulation, timeZone)]) io.out(line);
         }
       } catch (error) {
-        io.err(error instanceof UserFacingError ? error.message : "could not simulate");
-        setExitCode(2);
+        failCommand({ io, setExitCode }, options.json === true, error, "could not simulate", 2);
       }
     });
 
@@ -1112,6 +1128,12 @@ function describeConfig(config: AutoConfig, env: Readonly<Record<string, string 
     `Harvest: another account's week resetting within ${config.harvestWeekHours} h (default ${DEFAULT_HARVEST_WEEK_HOURS}) with at least ${config.harvestMinSlackPercent}% leftover (default ${DEFAULT_HARVEST_MIN_SLACK_PERCENT}%)`,
   ];
   return lines.join("\n");
+}
+
+function describeWith(used: Readonly<Record<string, boolean | number | string>>): string {
+  return Object.entries(used)
+    .map(([key, value]) => `${key}=${String(value)}`)
+    .join(", ");
 }
 
 function eventOf(

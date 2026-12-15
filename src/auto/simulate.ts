@@ -36,6 +36,7 @@ const USAGE_CACHE_FILE = "usage-cache.json";
 const MS_PER_MINUTE = 60_000;
 const MINUTES_PER_HOUR = 60;
 const UNKNOWN = "unknown";
+const identity = (config: AutoConfig): AutoConfig => config;
 
 export interface SimulationContext {
   readonly paths: CcaPaths;
@@ -47,6 +48,8 @@ export interface SimulationContext {
   readonly env?: Readonly<Record<string, string | undefined>>;
   /** Default: macOS. */
   readonly platform?: PlatformName;
+  /** Applies values in memory over the configuration read from disk (`--with`); nothing is written. */
+  readonly configure?: (config: AutoConfig) => AutoConfig;
 }
 
 /** Age of an account's latest measurement (the one the decision used). */
@@ -106,7 +109,10 @@ export async function simulateUnattended(context: SimulationContext): Promise<Si
   const { paths, clock, commands, timeZone } = context;
   const now = clock.now();
   const stored = await new AutoConfigStore(paths.autoConfigFile).load();
-  const config: AutoConfig = withEnvOverrides(stored ?? defaultAutoConfig(), context.env ?? {});
+  const config: AutoConfig = withEnvOverrides(
+    (context.configure ?? identity)(stored ?? defaultAutoConfig()),
+    context.env ?? {},
+  );
   const snapshot = await new AccountSource(paths).load();
   const state = await new AutoStateStore(paths.autoStateFile).load();
   const usage = applyObservedRejections(
@@ -256,12 +262,15 @@ export interface ScenarioSimulation {
 
 /** Runs a synthetic scenario with the parameters of `auto.json` (or the defaults). Touches nothing but a read of auto.json. */
 export async function simulateScenario(
-  context: Pick<SimulationContext, "paths" | "clock" | "env">,
+  context: Pick<SimulationContext, "paths" | "clock" | "env" | "configure">,
   name: ScenarioName,
   outcome?: SwapOutcomeFn,
 ): Promise<ScenarioSimulation> {
   const stored = await new AutoConfigStore(context.paths.autoConfigFile).load();
-  const config = withEnvOverrides(stored ?? defaultAutoConfig(), context.env ?? {});
+  const config = withEnvOverrides(
+    (context.configure ?? identity)(stored ?? defaultAutoConfig()),
+    context.env ?? {},
+  );
   return {
     version: 1,
     simulated: true,
