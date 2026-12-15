@@ -110,6 +110,7 @@ A code never changes meaning and is never removed; new ones are added.
 | `week-expiry`    | the setting `weekExpiryEnabled`, the 5-hour step of `harvestWeekHours` and `nearResetWeekHours` (`step` in the schema), `auto config`                            |
 | `auto-modes`     | the settings `autoMode`, `notifyOnly`, `respectManualMinutes`, `balance.*`, `account set-auto-swap`, `excludedFromAuto` in `status`, the `mode` of `auto status` |
 | `priority`       | `priority start`, `priority stop`, `priority extend` and `priority status`                                                                                       |
+| `notify-config`  | the setting `notify.command`, `notify status --json` and `notify test --json` (see "Notification settings")                                                      |
 
 ## The confirmation (app mode)
 
@@ -136,7 +137,7 @@ Commands that change something that matters ask the owner, through the app, befo
 - `method`: how the owner may agree. Today only `"button"` (a button the owner presses in an app window). The field
   exists so that other methods (Touch ID, Windows Hello) can be added without changing the rest.
 - `action`: `swap`, `undo`, `account-add`, `account-replace`, `account-remove`, `auto-swap-enable`, `settings-grant`,
-  `priority-start`.
+  `priority-start`, `notify-command`.
 - `summary`: one sentence for the window, in product language. Show it; do not parse it.
 
 The app answers one line:
@@ -252,8 +253,9 @@ cca settings get [<key>] --json
 cca settings set <key> <value> [--json | --events jsonl]
 ```
 
-`schema` lists every key: `key`, `group`, `kind` (`boolean`, `number`, `integer`, `enum`, `text`), `description`,
-`default`, `min`, `max`, `values`, and `confirmation`: `"none"`, `"required"` or `{"requiredFor":[...values]}`.
+`schema` lists every key: `key`, `group`, `kind` (`boolean`, `number`, `integer`, `enum`, `text`, `command`), `description`,
+`default`, `min`, `max`, `values`, and `confirmation`: `"none"`, `"required"`, `{"requiredFor":[...values]}` or
+`{"requiredUnless":[null]}` (every value needs it except clearing).
 `get` gives `{"version":1,"settings":[{key,group,kind,value,default,isDefault[,effective]}]}`; `effective` appears for
 `burnExpiring` when `CCA_AUTO_BURN_EXPIRING` forces another value for that process. `set` validates first and
 writes only if valid: `{"version":1,"key","value","previous","changed"}`.
@@ -261,12 +263,12 @@ writes only if valid: `{"version":1,"key","value","previous","changed"}`.
 Settings that give `cca` more power to act alone need the app mode, so the owner confirms: `autoSwap=true`
 (`auto-swap-enable`), `wake.mode=resume` and any `wake.prompt` (`settings-grant`). Without `--events jsonl` they are
 refused as `not-confirmed` (`detail.reason` `confirmation-required`). Turning things off needs no confirmation.
-`notify.command` is not a setting here, because it runs a program.
+`notify.command` is a setting of its own kind, because it runs a program; see "Notification settings".
 
 Keys: `autoSwap`, `thresholdPercent`, `minMinutesBetweenSwaps`, `preferClass`, `returnMarginPercent`,
 `moveToFirstReturn`, `burnExpiring`, `unmeasuredSwapRounds`, the smart-swap numbers of `docs/SMART-SWAP.md`,
-`wake.mode`, `wake.prompt`, `wake.maxSessions`, `notify.channel`, `notify.kinds.<swap|refusal|guardPause|alarm>`,
-`notify.dialogTimeoutSeconds`. Ask `schema` for the exact list and limits.
+`wake.mode`, `wake.prompt`, `wake.maxSessions`, `notify.command`, `notify.channel`,
+`notify.kinds.<swap|refusal|guardPause|alarm>`, `notify.dialogTimeoutSeconds`. Ask `schema` for the exact list and limits.
 
 ### `cca auto enable|disable [--json | --events jsonl]`
 
@@ -588,3 +590,76 @@ it (`account-removed`). The guard pause, the folder policy, the reservations and
 While `notifyOnly` is on, a swap that the run would make for a priority (the account entering after waiting, or coming
 back after relaying) is announced, not made. The priority state is `priority.json`, with the end of the last one in
 `priority-last-end.json`; an invalid file is ignored and the normal rule decides.
+
+## Notification settings (`notify-config`)
+
+Where the notices go is a chain: a program of yours (`notify.command`, when `notify.channel` is `auto`), then WhatsApp
+when it is set up and connected, then the system notification, then the terminal and the log. The settings
+`notify.channel`, `notify.kinds.*` and `notify.dialogTimeoutSeconds` already exist and need no confirmation. This
+feature adds the program, and the two read commands an app needs to show the chain and to test it.
+
+### The setting `notify.command`
+
+Kind `command`; group `notifications`. The value is `null` (none) or a JSON list of texts: the program, then its
+arguments. It runs without a shell, so nothing in it is interpreted, and the notice text arrives on its standard input.
+`get` shows `{"key":"notify.command","kind":"command","value":null,"default":null,"isDefault":true}` or the list in
+`value`. It is used only while `notify.channel` is `auto`; with another channel it is kept and ignored.
+
+```
+cca settings set notify.command '["/path/to/script","--flag"]' --events jsonl
+cca settings set notify.command null --json
+```
+
+`set` takes the list as JSON text. `null` and `[]` clear it. Result as for every setting:
+`{"version":1,"key","value","previous","changed"}`, with the list (or `null`) in `value` and `previous`.
+
+What is checked, in this order, before anything is written or asked. A failure is `invalid-value` with a plain reason
+that never repeats what was typed:
+
+- the text is a JSON list of 1 to 16 non-empty texts, or `null` or `[]`;
+- each text has at most 500 characters and no line break, NUL or other character that cannot be shown (the same
+  characters the confirmation window refuses);
+- the first text is an absolute path or a bare name; a path with a slash that is not absolute is refused;
+- an absolute path is an existing executable file; a bare name is found in one of the folders of the `PATH` of the
+  process;
+- the confirmation summary fits in the 2000 characters the window shows. A longer one is refused, so the owner never
+  agrees to something that was cut off.
+
+Confirmation: setting a program needs the owner's button, so it needs `--events jsonl`. The question has action
+`notify-command` and a summary that gives the exact program and each argument in quotes, says that the program will run
+by itself whenever a notice is sent with the text on its standard input, and, when `notify.channel` is not `auto`, that
+it is saved but not used until it is. Clearing needs no confirmation, with or without `--events jsonl`. Without
+`--events jsonl`, a program is refused as `not-confirmed` (`detail.reason` `confirmation-required`); in a terminal, edit
+the `notify` block of `auto.json` by hand. An `auto.json` that has only `{"notify":{"command":[...]}}` is still valid.
+
+The audit line (`app.action`, `settings-set`) says `notify.command set (N items)` or `notify.command cleared`, never the
+items. `cca auto simulate --with notify.command=...` is refused (`invalid-input`): a simulation sends nothing.
+
+Arguments are visible to anyone who can list the processes of the machine while the program runs, and they are stored
+in `auto.json` (readable by the owner only). Do not put a secret in them: use a small script that reads its secret from
+a file only it can read.
+
+### `cca notify test --json`
+
+Sends one harmless text through the chain, with no confirmation. It says it is a test and that nothing was swapped.
+Standard output is one JSON object; the log line of a run that fell back goes to standard error.
+
+```json
+{ "version": 1, "wouldUse": "os", "sentThrough": "os", "failed": false, "delivered": true, "errorCode": null }
+```
+
+- `wouldUse` and `sentThrough`: `command`, `whatsapp`, `os` or `fallback` (only the terminal and the log). `sentThrough`
+  is `null` when the program failed.
+- `delivered`: `true` when `sentThrough` is not `fallback` and nothing failed.
+- `errorCode`: `null`, `command-failed` (the program failed; exit code 1; nothing of its output is shown) or
+  `not-delivered` (no channel delivered it; exit code 0).
+- With `--ask` the object also has `ask`; an app does not need it.
+
+### `cca notify status --json`
+
+Read-only; sends nothing. Keys: `version`, `settings` (`command` as a list or `null`, `channel`, `kinds`,
+`dialogTimeoutSeconds`), `whatsapp` (`ready`, `skipped`, `not-installed`, `unsupported`, `status-failed`,
+`not-connected` or `send-failed`), `os` (`null`, or `platform`, `notification` and `dialog`, each with `available`,
+`program` and `detail`), `osSkippedBecause` and `wouldUse` (`command`, `whatsapp`, `os` or `fallback`).
+
+Neither command has an app mode: they never ask for or give a confirmation.

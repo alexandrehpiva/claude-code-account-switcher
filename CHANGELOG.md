@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- `notify.command` is now a setting an app can read and change: `cca settings get notify.command` and `cca settings set notify.command '["/path/to/script"]' --events jsonl`. It is a list (the program, then up to 15 arguments of at most 500 characters), checked before anything is written: an absolute path must be an executable file, a bare name must be found on the `PATH`. Because the program runs by itself on every notice, setting it needs the owner's confirmation in the app (action `notify-command`, with the exact program and arguments in the summary); clearing it (`null` or `[]`) does not. In a terminal it is refused as `not-confirmed`, like `autoSwap`: edit the `notify` block of `auto.json`. The chain and its defaults are unchanged, and an `auto.json` with only a `command` is still valid.
+- `cca notify test --json` now reports `delivered` and a stable `errorCode` (`command-failed`, `not-delivered`), and keeps standard output to one JSON object. `cca capabilities` lists a new feature, `notify-config`, for the setting and the two notify commands an app reads (`notify status --json`, `notify test --json`). A README section shows how to send notices to a webhook through a small script.
+
 ## [0.7.0] - 2026-12-15
 
 This release explains what the automatic swap does, makes the use of an expiring week a switch with a window you can set, adds priority by time and a few modes, and lets you keep an account out of automatic choices. A run with none of the new settings decides as before, with one change: the default week window is now 15 hours (see Changed).

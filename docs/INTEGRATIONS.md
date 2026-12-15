@@ -58,6 +58,10 @@ There is nothing to configure in the switcher for notifications. To enable them:
 
 `cca auto config` shows the channel in use: `Notification: WhatsApp Agent Assistant when it is installed, fallback terminal/log`.
 
+### Your own program (`notify.command`)
+
+Instead of the assistant, a program of yours can receive the notices, for example to post them to a webhook. It is the first link of the chain: when `notify.command` is set and `notify.channel` is `auto`, nothing else is tried. The value is a list (the program, then its arguments), started without a shell, with the text on its standard input; a failure is recorded as `failed` and never undoes a swap. It can be set from the desktop app (`cca settings set notify.command '["/path/to/script"]' --events jsonl`, confirmed by the owner in the app) or by editing the `notify` block of `auto.json`. The README has a fictitious example, and `docs/APP-PROTOCOL.md` has the exact rules (at most 16 items of 500 characters, an existing executable). Arguments are visible in the process list and are stored in `auto.json`, so keep secrets in a file the program reads itself.
+
 To stop WhatsApp notifications, uninstall `wa` or log it out; the messages then appear in the terminal and the log.
 
 **Advanced override.** `notify.command` in `auto.json` (an array: program and arguments, run without a shell, message on standard input) replaces the assistant. It is not written by any command; add it by hand. A failing custom command is not replaced by the fallback: the event says `failed`. If its program is not on the `PATH` when scheduling, `install-schedule` warns, as it always did.
