@@ -104,7 +104,7 @@ A code never changes meaning and is never removed; new ones are added.
 | `scheduler-json` | `--json` on `auto` and `guard` `install-schedule` and `uninstall-schedule`, and on `router install` and `router uninstall` |
 | `auto-explain`   | `auto decisions --json`, the new fields of `auto status --json`, `reasonCode` in `swap-log --json`, `auto simulate --with` |
 | `week-expiry`    | the setting `weekExpiryEnabled` and the 5-hour step of `harvestWeekHours` and `nearResetWeekHours`                         |
-| `auto-modes`     | the settings `autoMode`, `notifyOnly`, `respectManualMinutes`, `balance.*` and `account set-auto-swap`                      |
+| `auto-modes`     | the settings `autoMode`, `notifyOnly`, `respectManualMinutes`, `balance.*` and `account set-auto-swap`                     |
 | `priority`       | `priority start`, `stop`, `extend` and `status`                                                                            |
 
 ## The confirmation (app mode)
@@ -325,7 +325,15 @@ All optional for a reader; all present when the feature `auto-explain` is listed
 ```json
 {
   "mode": "default",
-  "lastDecision": { "at": "...", "action": "keep", "reason": "burn-expiring", "from": "work-a", "to": null, "message": "...", "rejected": [] },
+  "lastDecision": {
+    "at": "...",
+    "action": "keep",
+    "reason": "burn-expiring",
+    "from": "work-a",
+    "to": null,
+    "message": "...",
+    "rejected": []
+  },
   "weekExpiry": { "enabled": true, "harvestWeekHours": 15, "nearResetWeekHours": 15 },
   "priority": null,
   "notices": [{ "code": "week-window-migrated", "at": "...", "message": "..." }]
@@ -366,15 +374,15 @@ Stored in `auto-modes.json` (own file, version 1, strict), next to `auto.json`, 
 Missing file means the defaults below. Everything is changed with `settings set` (app mode: no confirmation, they do
 not give `cca` more power, except as noted).
 
-| Key                         | Kind    | Default | Meaning                                                                                       |
-| --------------------------- | ------- | ------- | --------------------------------------------------------------------------------------------- |
-| `autoMode`                  | enum    | `default` | `default` or `balance`. `CCA_AUTO_MODE=balance` in the environment overrides the file (`effective`). |
-| `notifyOnly`                | boolean | `false` | Decide as always, but send the notice of what would be swapped instead of swapping.            |
-| `respectManualMinutes`      | integer | `0`     | After a manual swap, do not undo it for this many minutes, except when the account blocks. `0` is off. |
-| `balance.spreadPoints`      | number  | `25`    | Pressure difference between the active and the lightest account that moves the slot.           |
-| `balance.floorPercent`      | number  | `15`    | Pressure below which the active account is never balanced away.                                |
-| `balance.weekWeight`        | number  | `1.5`   | Weight of the weekly use in the pressure.                                                      |
-| `minRunwayMinutes`          | integer | `15`    | A destination that would run out sooner under the current load is passed over (in `auto.json`). |
+| Key                    | Kind    | Default   | Meaning                                                                                                |
+| ---------------------- | ------- | --------- | ------------------------------------------------------------------------------------------------------ |
+| `autoMode`             | enum    | `default` | `default` or `balance`. `CCA_AUTO_MODE=balance` in the environment overrides the file (`effective`).   |
+| `notifyOnly`           | boolean | `false`   | Decide as always, but send the notice of what would be swapped instead of swapping.                    |
+| `respectManualMinutes` | integer | `0`       | After a manual swap, do not undo it for this many minutes, except when the account blocks. `0` is off. |
+| `balance.spreadPoints` | number  | `25`      | Pressure difference between the active and the lightest account that moves the slot.                   |
+| `balance.floorPercent` | number  | `15`      | Pressure below which the active account is never balanced away.                                        |
+| `balance.weekWeight`   | number  | `1.5`     | Weight of the weekly use in the pressure.                                                              |
+| `minRunwayMinutes`     | integer | `15`      | A destination that would run out sooner under the current load is passed over (in `auto.json`).        |
 
 `weekExpiryEnabled` and the two windows apply to every mode. Presets such as "Aproveitar ao máximo" or "Cauteloso"
 are sets of existing settings an app writes; they never write `weekExpiryEnabled` or the week windows.
