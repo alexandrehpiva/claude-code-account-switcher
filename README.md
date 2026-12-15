@@ -24,19 +24,20 @@ It never needs your password or token typed anywhere: every login happens in you
 
 ## Features
 
-| Area          | What you get                                                                                                          |
-| ------------- | --------------------------------------------------------------------------------------------------------------------- |
-| Accounts      | Registry of accounts with a work or personal class, masked identity, duplicate detection                              |
-| Usage         | 5 hour and weekly percentage, reset times and headroom per account (`cca status`)                                     |
-| Launcher      | `cca run`, `cca env`, `cca vscode-setting`: run Claude Code in a given account without touching the default login     |
-| Hot swap      | Credential and identity swapped together, with plan (`--dry-run`), journal, automatic restore on failure and `--undo` |
-| Folder policy | Rules such as "work folders only accept work accounts", applied to every choice and swap                              |
-| Reservations  | Hold an account for a while so another process does not take it                                                       |
-| Auto-swap     | Unattended swaps via launchd (macOS) or a systemd user timer (WSL2), plus an instant run when a limit is reported     |
-| Smart swap    | Exit threshold, near-reset ceiling, consumption projection, harvesting of leftover weekly headroom                    |
-| Notifications | Desktop notifications, or messages through the optional [WhatsApp Agent Assistant](docs/INTEGRATIONS.md)              |
-| Guard         | Checks each new Claude Code version, pauses auto-swap if it broke, can try to fix itself                              |
-| Local router  | Optional loopback forwarder: passes Claude Code traffic to Anthropic untouched and logs plan-limit 429s per account   |
+| Area          | What you get                                                                                                                    |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Accounts      | Registry of accounts with a work or personal class, masked identity, duplicate detection                                        |
+| Usage         | 5 hour and weekly percentage, reset times and headroom per account (`cca status`)                                               |
+| Launcher      | `cca run`, `cca env`, `cca vscode-setting`: run Claude Code in a given account without touching the default login               |
+| Hot swap      | Credential and identity swapped together, with plan (`--dry-run`), journal, automatic restore on failure and `--undo`           |
+| Folder policy | Rules such as "work folders only accept work accounts", applied to every choice and swap                                        |
+| Reservations  | Hold an account for a while so another process does not take it                                                                 |
+| Auto-swap     | Unattended swaps via launchd (macOS) or a systemd user timer (WSL2), plus an instant run when a limit is reported               |
+| Smart swap    | Exit threshold, near-reset ceiling, consumption projection, harvesting of leftover weekly headroom                              |
+| Priority      | `cca priority`: keep one account in the slot for a limited time; modes (balance, notify only), exclusions, `cca auto decisions` |
+| Notifications | Desktop notifications, or messages through the optional [WhatsApp Agent Assistant](docs/INTEGRATIONS.md)                        |
+| Guard         | Checks each new Claude Code version, pauses auto-swap if it broke, can try to fix itself                                        |
+| Local router  | Optional loopback forwarder: passes Claude Code traffic to Anthropic untouched and logs plan-limit 429s per account             |
 
 ## Requirements
 
@@ -176,7 +177,7 @@ Every decision is also appended to `~/.claude-accounts/events.jsonl` (one JSON l
 
 ## App protocol (for graphical apps)
 
-A graphical app can drive `cca` as a process. `cca capabilities --json` lists what this version offers. `--json` gives one JSON document, and a failure is always `{"version":1,"error":{"code","message"}}` on stdout with a non-zero exit code. `--events jsonl` (the **app mode**) prints one event per line and reads the owner's confirmation from standard input: the app shows a button, and `cca` acts only on an answer bound to that question. It exists on `swap`, `account add|rename|set-class|remove`, `settings set`, `auto enable|disable` and `policy set`, is never the default, and is never used by hooks, schedulers, the router or `cca mcp`. The terminal lock (`--live` and the typed word) is unchanged. Read what the app mode protects, and what it does not, in [docs/adr/0001-app-mode-confirmation.md](docs/adr/0001-app-mode-confirmation.md); every command, event and error code is in [docs/APP-PROTOCOL.md](docs/APP-PROTOCOL.md).
+A graphical app can drive `cca` as a process. `cca capabilities --json` lists what this version offers. `--json` gives one JSON document, and a failure is always `{"version":1,"error":{"code","message"}}` on stdout with a non-zero exit code. `--events jsonl` (the **app mode**) prints one event per line and reads the owner's confirmation from standard input: the app shows a button, and `cca` acts only on an answer bound to that question. It exists on `swap`, `account add|rename|set-class|set-auto-swap|remove`, `settings set`, `auto enable|disable`, `policy set` and `priority start|stop|extend`, is never the default, and is never used by hooks, schedulers, the router or `cca mcp`. The terminal lock (`--live` and the typed word) is unchanged. Read what the app mode protects, and what it does not, in [docs/adr/0001-app-mode-confirmation.md](docs/adr/0001-app-mode-confirmation.md); every command, event and error code is in [docs/APP-PROTOCOL.md](docs/APP-PROTOCOL.md).
 
 ## Token usage
 
@@ -200,7 +201,9 @@ cca auto install-schedule        # scheduled tick every 60 seconds; --every chan
 cca auto config                  # shows the authorization and parameters
 cca auto status                  # last scheduled tick, next check; warns when the monitor is silent
 cca auto simulate                # what it would do now and why; changes nothing
-cca auto simulate --scenario parallel-agents   # also: burn-expiring, near-ceiling, blocked, incident-90-to-100, pro-exhausting, rising-43, incident-all-blocked-then-restore, candidate-ignored-before-block, pro-burst-after-swap (fictional accounts)
+cca auto simulate --scenario parallel-agents   # also: burn-expiring, near-ceiling, blocked, incident-90-to-100, pro-exhausting, rising-43, incident-all-blocked-then-restore, candidate-ignored-before-block, pro-burst-after-swap, priority-hold, priority-relay, priority-return, priority-week-exhausted, priority-expired (fictional accounts)
+cca auto decisions --json        # the latest decisions with the code of each reason, newest first
+cca auto simulate --with harvestWeekHours=10   # what it would decide with a setting changed; saves nothing
 ```
 
 Turn it off with `cca auto disable` (the schedule keeps running but does nothing) and remove the job with `cca auto uninstall-schedule`. Undo the last swap with `cca swap --undo --live`.
@@ -213,8 +216,8 @@ The goal is to swap before the limit is hit, not after:
 - **Blocked.** A blocked active account is swapped immediately, skipping the minimum interval between swaps and the wait for the next check, as soon as an account with headroom exists. If the blocked account no longer answers the usage command, the last measurement that showed it at the ceiling is used.
 - **Adaptive checks.** The scheduler ticks every 60 seconds; each run decides from `nextCheckAt` in `auto-state.json` whether to measure or exit at once. The wait is 30 seconds near an exit or when usage rises fast, and up to 300 seconds when idle; a scheduled run measures for real but never twice within 30 seconds. Frequent measurement runs `claude -p /usage` more often, so `--check-min-seconds`, `--min-measure-seconds` and `--every` let you trade reaction time for load.
 
-- **Burn expiring.** On by default: an account whose week resets within 12 hours is used to its limit, ignoring the threshold. When its 5 hour window blocks, another account takes over, and it comes back when the window reopens, until the week resets. It never asks you anything. Turn it off with `cca auto enable --no-burn-expiring`, `cca auto config --no-burn-expiring`, `CCA_AUTO_BURN_EXPIRING=0` or the `cca_setting` MCP tool.
-- **Balance mode (opt-in).** `CCA_AUTO_MODE=balance` keeps the accounts at a similar load and leaves room in both windows, instead of using one up to the threshold. It keeps every hard limit and the burn above, and changes nothing when the variable is unset. See `docs/SMART-SWAP.md`, section 11. A simulator for tuning the decisions lives in `tools/sim` (`pnpm sim`).
+- **Burn expiring.** On by default: an account whose week resets within 15 hours is used to its limit, ignoring the threshold. When its 5 hour window blocks, another account takes over, and it comes back when the window reopens, until the week resets. It never asks you anything. Turn it off with `cca auto enable --no-burn-expiring`, `cca auto config --no-burn-expiring`, `CCA_AUTO_BURN_EXPIRING=0` or the `cca_setting` MCP tool. The window is a multiple of 5 hours, from 5, with no maximum (`harvestWeekHours` and `nearResetWeekHours`; it was 12 hours, and a saved 12 becomes 15 once, with a notice). `cca settings set weekExpiryEnabled false` turns off the whole use of a week about to expire, the burn and the harvest of another account's leftover.
+- **Balance mode (opt-in).** `cca settings set autoMode balance`, or `CCA_AUTO_MODE=balance` for one process (the variable wins over the setting), keeps the accounts at a similar load and leaves room in both windows, instead of using one up to the threshold. It keeps every hard limit and the burn above, and changes nothing while the mode is `default`. See `docs/SMART-SWAP.md`, section 11. A simulator for tuning the decisions lives in `tools/sim` (`pnpm sim`).
 
 Each of these has a flag on `cca auto enable` (`--ceiling`, `--safety-margin`, `--projection-safety-factor`, `--check-min-seconds`, `--check-max-seconds`, and more) and is shown by `cca auto config`. The formulas, defaults and examples are in [docs/SMART-SWAP.md](docs/SMART-SWAP.md).
 
@@ -237,6 +240,18 @@ To react the moment a limit is hit, add a Claude Code `StopFailure` hook that ru
 ```
 
 Put this in `~/.claude/settings.json`. Remove the hook to turn the instant run off. If you installed the hook before the wake feature existed, nothing has to change in `settings.json`: the script is the same file, and an updated checkout (plus `pnpm build`) is enough.
+
+### Priority and modes
+
+A priority keeps one account in the slot for a limited time, over the normal rule. It needs unattended swapping to be on. If the account's 5 hour window fills, the normal rule uses another account and the priority comes back when the window reopens; it ends at the deadline, when the week runs out, when the login stops working, or when you swap by hand.
+
+```sh
+cca priority start work-b --for 05:00      # 00:15 to 72:00; swaps it in now and holds it
+cca priority status --json                 # phase, time left, where the slot is while it relays
+cca priority stop                          # also: cca priority extend --by 01:00
+```
+
+Modes and variants are plain settings (`cca settings get`, `cca settings set`): `autoMode` (`default` or `balance`), `notifyOnly` (decide and tell what it would swap, without swapping), `respectManualMinutes` (do not undo a swap you made by hand for that many minutes, unless the account blocks) and `weekExpiryEnabled`. `cca account set-auto-swap work-c off` keeps an account from ever being chosen as an automatic destination; it stays usable by hand and by a priority. All of it lives in `auto-modes.json` and `priority.json`, apart from `auto.json`, so an older `cca` keeps working. See [docs/SMART-SWAP.md](docs/SMART-SWAP.md), sections 12 to 17, and [docs/adr/0002-priority-and-modes.md](docs/adr/0002-priority-and-modes.md).
 
 ### Effective slack and precision
 

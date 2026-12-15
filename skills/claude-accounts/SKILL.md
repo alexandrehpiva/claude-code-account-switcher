@@ -48,6 +48,13 @@ Without it, an agent treats swapping as a stable API. It is not: the Keychain it
 
 If the task is to build or debug an app that drives `cca`, read `docs/APP-PROTOCOL.md` in the repository: `cca capabilities --json` first, `--json` for one document, `--events jsonl` (the app mode) for events and a structured confirmation. Never use `--events jsonl` yourself to confirm an action on the owner's behalf: it exists for an app window the owner presses; the terminal rules and the MCP rules stay the ones for agents. Errors are `{"version":1,"error":{"code","message"}}`; branch on `code`, never on the message. `cca account add` never asks for a password (the person signs in in the browser), and what `claude auth login` does without a terminal is not verified live.
 
+## Priority, modes and why auto-swap did what it did
+
+- `cca auto decisions --json` lists the latest decisions with a stable `reason` code each, and `cca auto status --json` shows the mode, the last decision, the week windows and any notice. Read these before guessing why the slot moved. Both are read-only.
+- `cca priority start <id> --for hh:mm` keeps one account in the slot for 15 minutes to 72 hours (it swaps the real login, so it needs the human at a terminal with `--live`, or the app's button, and unattended swapping on). `cca priority status --json` reads it; `priority stop` and `priority extend --by hh:mm` end it or move its end. A swap by hand ends it. Do not start one on your own.
+- `cca settings get|schema|set` has `autoMode` (`default`, `balance`), `notifyOnly`, `respectManualMinutes`, `weekExpiryEnabled` and the week windows (multiples of 5 hours, from 5, default 15). Change them only when the human asks; `cca auto simulate --with key=value` tries a value without saving it. `cca account set-auto-swap <id> on|off` keeps an account out of automatic choices.
+- These settings live in `auto-modes.json` and `priority.json`, apart from `auto.json`. An older `cca` ignores them. Details and the list of codes: `docs/SMART-SWAP.md` (sections 12 to 17) and `docs/APP-PROTOCOL.md`.
+
 ## Notifications, burn expiring and the limit hook
 
 - **Notifications work on their own.** Without any extra package `cca` shows desktop notifications (macOS, Windows through WSL, `notify-send`). `cca notify status` says which channel the next message would take and why (sends nothing); `cca notify test` sends one harmless message, with `--ask` also a dialog: run it only when the human asks. Settings are the `notify` block of `auto.json`.

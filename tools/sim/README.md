@@ -30,6 +30,8 @@ pnpm sim report --from sim-output/results.jsonl --out sim-output
 | `--days`    | simulated days per run                                                                                                                                                                            | 14            |
 | `--workers` | worker processes                                                                                                                                                                                  | cores minus 2 |
 
+The standard algorithm takes the defaults of `auto.json`, so its week windows are 15 hours with the use of the expiring week on. The grids still include a 12 hour window, which `cca settings set` no longer accepts: the simulator writes it straight into the configuration so that the old default can be compared with the new one.
+
 ## The model
 
 One step per minute. Accounts have a plan size (units of work per point of the 5 h window), a 5 h window that opens at
