@@ -50,6 +50,7 @@ import {
 } from "../auto/auto-config.js";
 import { AutoStateStore } from "../auto/auto-state.js";
 import { type CommandRunner, realCommandRunner } from "../auto/command-runner.js";
+import { parseDecisionsLimit, readDecisions } from "../auto/decisions-reader.js";
 import { describeTickStatus, gapLine, recordTick, tickStatus } from "../auto/heartbeat.js";
 import { trimLogFile } from "../auto/log-retention.js";
 import { RunLock } from "../auto/run-lock.js";
@@ -813,6 +814,33 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       } catch (error) {
         io.err(error instanceof UserFacingError ? error.message : "could not read the auto state");
         setExitCode(2);
+      }
+    });
+
+  auto
+    .command("decisions")
+    .description(
+      "Lists the latest decisions of the automatic swap, newest first, with the code of each reason. Read-only.",
+    )
+    .option("--limit <n>", "how many to list (1 to 200, default 20)")
+    .option("--json", "stable JSON output; a failure is an error envelope")
+    .action(async (options: { limit?: string; json?: boolean }) => {
+      const json = options.json === true;
+      try {
+        const limit = parseDecisionsLimit(options.limit);
+        const decisions = await readDecisions(resolvePaths(deps.env).eventsFile, limit);
+        if (json) {
+          io.out(JSON.stringify({ version: OUTPUT_VERSION, decisions }, null, JSON_INDENT));
+          return;
+        }
+        if (decisions.length === 0) io.out("No decisions recorded yet.");
+        for (const entry of decisions) {
+          io.out(
+            `${entry.at}  ${entry.action}  ${entry.reason}  ${entry.from ?? "-"} -> ${entry.to ?? "-"}${entry.applied ? "  applied" : ""}`,
+          );
+        }
+      } catch (error) {
+        failCommand({ io, setExitCode }, json, error, "could not read the decisions", 2);
       }
     });
 
