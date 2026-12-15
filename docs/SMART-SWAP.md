@@ -312,6 +312,31 @@ The optional local router (`cca router`, see the README) is not part of the deci
 
 The swap itself is still decided and executed by auto-swap (the scheduled run and the instant run that Claude Code's limit hook starts). The router only passes the `429` through and leaves a decision record that explains what the state looked like at that moment.
 
+## 11. Balance mode (opt-in)
+
+Balance mode keeps the accounts at a similar load, with room left in both windows, instead of using one account up to the threshold and then the next. It is an alternative to the decision above, not a replacement: the standard decision stays the default and nothing changes unless a process runs with `CCA_AUTO_MODE=balance` (any other value, an empty one or no variable means the standard decision). The scheduled jobs only see the variable if it was set when the schedule was installed (`cca auto install-schedule`, `cca router install`). The code is `src/auto/balance-decision.ts` (`decideBalanced`): a pure function with the same input and the same output as `decideUnattended`.
+
+It works in three layers that never contradict each other:
+
+1. **Hard limits (unchanged).** The standard decision runs first, with the same threshold, ceiling, projection, blocked rule, unmeasured-account rule, folder policy, reservations and runway. Whenever it says to leave (`exit-threshold`, `exit-ceiling`, `exit-projected`, `exit-blocked`), balance still leaves, but the slot goes to the account with the lowest pressure instead of the first in the standard order.
+2. **The week about to expire (when on).** The burn and the harvest of section 3 are untouched: an account whose week resets within `harvestWeekHours` and has room is used first and is not part of the balance, and the active account in that state is never pulled away. Balance works on the other accounts. With the burn and the harvest off (`burnExpiring` off or `harvestWeekHours` 0) there is no expiry layer.
+3. **Balance.** When nothing above forces a move, the slot goes to the account with the lowest pressure once the active one is `spreadPoints` heavier and above `floorPercent`, at most once per minimum interval, never from a reserved account, and never to an account the standard decision would not accept (blocked, not measured, stale vault copy, folder policy, short runway, below the minimum headroom).
+
+**Pressure** of an account is the tighter of its two windows, with the week counted `weekWeight` times: `max(5 h %, weekWeight x week %)`; a blocked account is 100. `pressureMode: mean` uses the mean of the two instead. The return to the preferred class (section 4) is off in balance mode, because it would pull load back onto one class; the class still breaks ties.
+
+| Parameter                | Default          | Meaning                                                                                        |
+| ------------------------ | ---------------- | ---------------------------------------------------------------------------------------------- |
+| `spreadPoints`           | 25               | how many points heavier than the lightest account the active one must be before the slot moves |
+| `floorPercent`           | 15               | below this pressure the active account is never left for balance                               |
+| `weekWeight`             | 1.5              | how much a point of the week counts against a point of the 5 h window                          |
+| `pressureMode`           | `max`            | `max` or `mean` of the two windows                                                             |
+| `minMinutesBetweenSwaps` | `auto.json` (30) | minimum interval between two swaps                                                             |
+| `weekExpiryEnabled`      | on               | whether the expiry layer is active                                                             |
+
+These are code defaults (`DEFAULT_BALANCE_PARAMS`), calibrated on synthetic loads with the simulator in `tools/sim` (see `tools/sim/CALIBRATION.md`); they are not fields of `auto.json`, which an older `cca` rejects when it has fields it does not know. A balance move is not urgent: it waits for the minimum interval, and its reason is `balance-spread`.
+
+Limits. A swap costs context (the new account reads the conversation again), so balancing more tightly means more swaps; the margin and the interval are the dial. Open sessions keep working on the account they started with until the swap reaches them. Readings can be minutes old, so pressure is a little behind; the projection and the ceiling of layer 1 are the safety net, not balance. Balance cannot create capacity: when the load is above what the accounts hold together, every account fills and the hard limits decide.
+
 ## Parameters
 
 All parameters live in `auto.json` with defaults; `cca auto enable` changes them, and an omitted option keeps the current value.
@@ -347,6 +372,7 @@ All parameters live in `auto.json` with defaults; `cca auto enable` changes them
 | `--urgent-recent-write-ms`               | `urgentRecentWriteMs`         | 2000    | Recent-write window of an urgent swap (the strict window is 10 s)                                                                                                |
 | `--run-lock-wait-seconds`                | `runLockWaitSeconds`          | 30      | How long a run that lost the run lock waits for the holder                                                                                                       |
 | `--swap-slow-notify-seconds`             | `swapSlowNotifySeconds`       | 30      | An urgent swap this slow is mentioned in the notification                                                                                                        |
+| (environment only)                       | `CCA_AUTO_MODE`               | unset   | `balance` selects the balance decision of section 11 for the process; anything else keeps the standard one                                                       |
 | `--unknown-load-pp-min`                  | `unknownLoadPercentPerMinute` | 1       | Pace (points per minute of the candidate's 5 hour window) assumed when no load is known and sessions are open; 0 = no floor. `cca auto config` shows it          |
 |                                          | `minRunwayMinutes`            | 15      | A destination that would last fewer minutes under the current load is passed over; edit the file to change it                                                    |
 |                                          | `capacityWeights`             | `{}`    | Optional relative window size per account id (tokens per point of the 5 hour window); overrides the plan label and the learned ratio; edit the file to change it |

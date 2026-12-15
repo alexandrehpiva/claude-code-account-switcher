@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- Balance mode, opt-in with `CCA_AUTO_MODE=balance` (unset, empty or any other value keeps the standard decision, which is unchanged): the slot moves to the lightest account when the active one is clearly heavier, so the accounts stay at a similar load with room in both windows. It runs the standard decision first for every hard limit, leaves the burn and the harvest of an expiring week alone, and only chooses the destination of a forced exit and the moves that nothing else forces. New reason `balance-spread`. The variable is forwarded to scheduled jobs when set at install time. See `docs/SMART-SWAP.md`, section 11.
+- `tools/sim`, a deterministic simulator for the swap decision (`pnpm sim`): fictitious accounts, generated load profiles, delayed and failed readings, expiring logins, the real decision functions, metrics per run and a parallel sweep runner (worker processes, retry of a failed job, CSV, JSON lines and a Markdown report). See `tools/sim/README.md` and `tools/sim/CALIBRATION.md` (synthetic data, not a measurement of real accounts).
+
 ## [0.6.0] - 2026-12-14
 
 ### Added
