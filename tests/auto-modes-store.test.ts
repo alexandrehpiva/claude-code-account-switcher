@@ -35,6 +35,7 @@ describe("auto-modes.json: reading", () => {
         respectManualMinutes: 0,
         weekExpiryEnabled: true,
         balance: { spreadPoints: 25, floorPercent: 15, weekWeight: 1.5 },
+        excludedAccounts: [],
         migrations: [],
       });
       await expect(stat(paths.autoModesFile)).rejects.toThrow();

@@ -34,6 +34,11 @@ const autoModesSchema = z.strictObject({
   /** "Use the week that is about to expire": no burn and no harvest when off. */
   weekExpiryEnabled: z.boolean().default(true),
   balance: balanceSchema.default(balanceSchema.parse({})),
+  /**
+   * Accounts the owner never wants chosen as an automatic destination (`account set-auto-swap <id> off`). Kept here and
+   * not in the account registry: that file is strict, so an extra field would make an older `cca` reject it.
+   */
+  excludedAccounts: z.array(z.string().min(1)).default([]),
   /** One-time changes already applied (for example `week-window-15`). */
   migrations: z.array(z.string().min(1)).default([]),
 });
