@@ -34,21 +34,22 @@ export async function endsPriorityNote(
 
 /**
  * After a manual swap that committed: ends the priority with `manual-swap` and records it. Nothing to do when there
- * is none, or when the swap moved to the priority account. Never throws: the swap already stands.
+ * is none, or when the swap moved to the priority account. Returns the priority that ended (null = none). Never
+ * throws: the swap already stands.
  */
 export async function endPriorityAfterManualSwap(
   paths: CcaPaths,
   clock: ClockPort,
   targetId: string | null,
   origin: OriginName,
-): Promise<void> {
+): Promise<PriorityState | null> {
   try {
     const store = new PriorityStore(paths.priorityFile, paths.priorityLastEndFile);
     const priority = await priorityEndedBySwapTo(paths, targetId);
-    if (priority === null) return;
+    if (priority === null) return null;
     const now = clock.now();
     const ended = await store.end(PriorityEndReason.ManualSwap, now, identityOf(priority));
-    if (ended === null) return;
+    if (ended === null) return null;
     await new EventLog(paths.eventsFile).append({
       version: 1,
       at: now.toISOString(),
@@ -66,7 +67,9 @@ export async function endPriorityAfterManualSwap(
       unattended: false,
       origin,
     });
+    return ended;
   } catch {
     // The swap already stands; the priority ends on the next run (the default rule decides from the slot).
+    return null;
   }
 }
