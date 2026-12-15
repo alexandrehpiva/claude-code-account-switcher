@@ -31,7 +31,7 @@ describe("cca capabilities", () => {
     });
   });
 
-  it("given the app protocol, when listing features, then auto-explain, week-expiry, auto-modes and priority are there and the earlier ones are unchanged", () => {
+  it("given the app protocol, when listing features, then auto-explain, week-expiry, auto-modes, priority and auto-default-on are there and the earlier ones are unchanged", () => {
     // Given / When
     const features = supportedFeatures();
     // Then
@@ -48,6 +48,7 @@ describe("cca capabilities", () => {
       "week-expiry",
       "auto-modes",
       "priority",
+      "auto-default-on",
     ]);
   });
 

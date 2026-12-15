@@ -33,6 +33,8 @@ export const AppFeature = {
   AutoModes: "auto-modes",
   /** `cca priority start|stop|extend|status`: one account kept in the slot for a limited time (docs/APP-PROTOCOL.md, "Priority"). */
   Priority: "priority",
+  /** Automatic swap is on when there is no `auto.json`; `auto disable` writes the file; the notice `auto-default-on` (docs/APP-PROTOCOL.md, "Automatic swap on by default"). */
+  AutoDefaultOn: "auto-default-on",
 } as const;
 export type AppFeatureName = (typeof AppFeature)[keyof typeof AppFeature];
 
@@ -87,6 +89,12 @@ export const FEATURE_COMMANDS: Readonly<Record<AppFeatureName, readonly (readonl
     ["priority", "stop"],
     ["priority", "extend"],
     ["priority", "status"],
+  ],
+  [AppFeature.AutoDefaultOn]: [
+    ["auto", "disable"],
+    ["auto", "status"],
+    ["auto", "config"],
+    ["settings", "schema"],
   ],
 };
 
