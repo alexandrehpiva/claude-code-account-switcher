@@ -5,14 +5,7 @@ import { describe, expect, it } from "vitest";
 import { PriorityPhase, PriorityStore } from "../src/auto/priority-store.js";
 import { registerPriorityCommands } from "../src/cli/priority-commands.js";
 import { AppDriver, type AppLine } from "./app-support.js";
-import {
-  enable,
-  FakeCommands,
-  readEvents,
-  seedUsage,
-  setup,
-  WORK_FOLDER,
-} from "./auto-unattended-support.js";
+import { enable, FakeCommands, readEvents, setup, WORK_FOLDER } from "./auto-unattended-support.js";
 import { KEYCHAIN_ACCOUNT, type Lab, listFiles } from "./swap-helpers.js";
 
 const HOUR_MS = 3_600_000;
