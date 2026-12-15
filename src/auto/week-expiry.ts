@@ -24,7 +24,7 @@ export const WeekNoticeCode = {
 } as const;
 export type WeekNoticeCode = (typeof WeekNoticeCode)[keyof typeof WeekNoticeCode];
 
-/** A thing about the week windows the owner should know (`notices` of `auto status` and `auto config`). */
+/** A thing about the week windows the user should know (`notices` of `auto status` and `auto config`). */
 export interface WeekNotice {
   readonly code: WeekNoticeCode;
   readonly at: string;
