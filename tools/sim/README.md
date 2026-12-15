@@ -22,13 +22,13 @@ pnpm sim report --from sim-output/results.jsonl --out sim-output
 `sweep` writes `results.jsonl` (one JSON object per run), `summary.csv` (one row per algorithm) and `report.md`
 (ranking, best per scenario, failed jobs). `sim-output/` is ignored by git. Run big sweeps under `nice`.
 
-| Option      | Meaning                                                                                                                            | Default       |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------- |
-| `--grid`    | `standard` (each knob alone), `modes` (the threshold modes and neighbours), `balance` (the balance grid), `compare` (a short list) | `compare`     |
-| `--matrix`  | `quick` (4 scenarios) or `full` (8 scenarios)                                                                                      | `quick`       |
-| `--seeds`   | seeds `1..N` per scenario                                                                                                          | 3             |
-| `--days`    | simulated days per run                                                                                                             | 14            |
-| `--workers` | worker processes                                                                                                                   | cores minus 2 |
+| Option      | Meaning                                                                                                                                                                                           | Default       |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| `--grid`    | `standard` (each knob alone), `modes` (the threshold modes and neighbours), `balance` (the balance grid), `windows` (week-window sizes), `final` (the final comparison), `compare` (a short list) | `compare`     |
+| `--matrix`  | `quick` (4 scenarios) or `full` (8 scenarios)                                                                                                                                                     | `quick`       |
+| `--seeds`   | seeds `1..N` per scenario                                                                                                                                                                         | 3             |
+| `--days`    | simulated days per run                                                                                                                                                                            | 14            |
+| `--workers` | worker processes                                                                                                                                                                                  | cores minus 2 |
 
 ## The model
 

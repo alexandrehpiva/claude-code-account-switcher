@@ -217,7 +217,7 @@ tested values move the cost by less than the difference between seeds, except th
 | steady                   | 0.33 / 1.2 / 28.8  | 0.00 / 0.6 / 34.0          | 0.01 / 1.8 / 11.4                  | 0.01 / 1.4 / 11.9                  | 0.00 / 1.2 / 14.9                   |
 
 Reading: in the steady and evening loads balance nearly removes the blocks that the standard decision has (steady 0.33 to 0.01
-per day, at 2.2 swaps/day instead of 1.2); in the overload scenario nothing helps, because the load is above what the
+per day, at 1.8 swaps/day instead of 1.2); in the overload scenario nothing helps, because the load is above what the
 fleet holds; with the key on, the blocks of the lighter scenarios are the deliberate burn.
 
 ## What the model leaves out
