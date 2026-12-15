@@ -15,6 +15,7 @@ This document explains what `cca` protects, from whom, how, and what it does not
 | Backups of the default login                                 | Keychain items `claude-accounts.backup.<journal id>` (last 5 kept)                                                       | Contain a full credential                                    |
 | Journal and state                                            | `~/.claude-accounts/journal/`, `swap-state.json`, `events.jsonl` and the other state files                               | Must stay free of secrets and reliable enough to undo a swap |
 | Authorization to swap unattended                             | `auto.json`                                                                                                              | Decides whether `cca` may swap without you                   |
+| Modes, exclusions and priority                               | `auto-modes.json`, `priority.json`                                                                                       | Narrow or steer what `cca` does alone; they grant no power   |
 
 On Linux the credential assets are files: the default login is `~/.claude/.credentials.json`, and vault items and backups are files in `~/.claude-accounts/vault`.
 
@@ -81,6 +82,10 @@ It does not:
 ## The app mode
 
 A graphical app can run `cca` with `--events jsonl` and confirm an action with a button in its window instead of the typed word. The terminal lock is not changed. The app mode exists only on a closed list of commands, is never a default, and is never used by hooks, schedulers, the router, the guard or `cca mcp` (tests check each of these). Each confirmation is bound to a single-use nonce with a short life, the state is checked again after it, and every action is recorded with origin `app` and no secret. A same-user program that speaks the protocol can confirm: the owner accepted that for the app. The analysis, with replay, race, agent and same-user cases, is in [adr/0001-app-mode-confirmation.md](adr/0001-app-mode-confirmation.md).
+
+## Priority, modes and exclusions
+
+None of these gives `cca` more power than the authorization already in `auto.json`. A priority only chooses which account the unattended run keeps in the slot for a limited time (15 minutes to 72 hours): `cca priority start` is refused with `not-authorized` unless unattended swapping is already on, and the hard limits still stand above it (the guard pause, the folder policy, the reservations and the exclusions). In the app mode, starting a priority asks for the owner's confirmation (`priority-start`), whose text says when it ends and what it overrides; stopping or extending one asks nothing, because it only gives control back to the normal rule or moves a deadline that was already agreed. Notify-only is a narrowing: with it on, the decision is made and announced but no swap is made by the run. Excluding an account (`account set-auto-swap <id> off`) only removes it from what `cca` may choose alone, and asks nothing for the same reason. A swap the owner makes by hand ends a priority, and its confirmation says so first. The files are written atomically with mode `0600`, hold no secret, and an invalid one is ignored (the normal rule decides) and never rewritten blindly.
 
 ## The local router
 
