@@ -103,22 +103,53 @@ async function linesOf(file: string): Promise<string[]> {
 }
 
 /**
- * The newest `limit` decisions, newest first. Reads `events.jsonl` and, only while more are needed, its rotated
- * files (`.1` is the newest). Read-only: a missing file is an empty list and a line that is not a decision is skipped.
+ * The newest `limit` events that `pick` accepts, newest first. Reads `events.jsonl` and, only while more are needed,
+ * its rotated files (`.1` is the newest). Read-only: a missing file is an empty list; `pick` decides which lines count.
  */
-export async function readDecisions(eventsFile: string, limit: number): Promise<DecisionEntry[]> {
+export async function readNewestEvents<T>(
+  eventsFile: string,
+  pick: (line: string) => T | null,
+  limit: number,
+): Promise<T[]> {
   const files = [eventsFile];
   for (let index = 1; index <= EVENTS_ROTATED_KEEP; index += 1) files.push(`${eventsFile}.${index}`);
-  const found: DecisionEntry[] = [];
+  const found: T[] = [];
   for (const file of files) {
     const lines = await linesOf(file);
     for (let index = lines.length - 1; index >= 0 && found.length < limit; index -= 1) {
-      const entry = entryOf(lines[index] ?? "");
+      const entry = pick(lines[index] ?? "");
       if (entry !== null) found.push(entry);
     }
     if (found.length >= limit) break;
   }
   return found;
+}
+
+/** The newest `limit` decisions, newest first; a line that is not a decision is skipped. */
+export async function readDecisions(eventsFile: string, limit: number): Promise<DecisionEntry[]> {
+  return readNewestEvents(eventsFile, entryOf, limit);
+}
+
+const migrationSchema = z.object({
+  type: z.literal(EventType.ConfigMigrated),
+  at: z.string(),
+  reason: z.string(),
+  message: z.string(),
+});
+export type MigrationEvent = z.infer<typeof migrationSchema>;
+
+function migrationOf(line: string): MigrationEvent | null {
+  try {
+    const parsed = migrationSchema.safeParse(JSON.parse(line));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The newest `limit` `config.migrated` events, newest first (what `week-window-migrated` is made from). */
+export async function readMigrationEvents(eventsFile: string, limit: number): Promise<MigrationEvent[]> {
+  return readNewestEvents(eventsFile, migrationOf, limit);
 }
 
 /** The newest decision, in the shape of `lastDecision` in `cca auto status`; `null` when there is none. */

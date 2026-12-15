@@ -1,5 +1,8 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
+import { priorityStatus } from "../src/auto/priority-status.js";
+import { PriorityPhase, PriorityStore } from "../src/auto/priority-store.js";
+import { Origin } from "../src/core/origin.js";
 import { FakeCommands, runCca, setup } from "./auto-unattended-support.js";
 
 const decisionLine = (over: Record<string, unknown>): string =>
@@ -116,5 +119,119 @@ describe("cca auto status, explain fields", () => {
     const { json } = await status(lab);
     // Then
     expect(json.weekExpiry).toEqual({ enabled: true, harvestWeekHours: 20, nearResetWeekHours: 10 });
+  });
+
+  it("given the switch off in auto-modes.json, when status runs, then weekExpiry is disabled with the windows kept", async () => {
+    // Given
+    const lab = await setup([{ id: "a", cls: "work" }]);
+    await writeFile(lab.paths.autoModesFile, JSON.stringify({ version: 1, weekExpiryEnabled: false }));
+    // When
+    const { json } = await status(lab);
+    // Then
+    expect(json.weekExpiry).toEqual({ enabled: false, harvestWeekHours: 15, nearResetWeekHours: 15 });
+  });
+
+  it("given a saved window that is not allowed, when status runs, then it shows 15 h and the week-window-invalid notice", async () => {
+    // Given
+    const lab = await setup([{ id: "a", cls: "work" }]);
+    await runCca(lab, new FakeCommands(), ["enable", "--authorized-by", "test"]);
+    const file = JSON.parse(await readFile(lab.paths.autoConfigFile, "utf8"));
+    await writeFile(lab.paths.autoConfigFile, JSON.stringify({ ...file, harvestWeekHours: 13 }));
+    // When
+    const { json } = await status(lab);
+    // Then
+    expect(json.weekExpiry).toEqual({ enabled: true, harvestWeekHours: 15, nearResetWeekHours: 15 });
+    expect(json.notices).toHaveLength(1);
+    expect(json.notices[0]).toMatchObject({ code: "week-window-invalid", field: "harvestWeekHours" });
+  });
+
+  it("given a harvestWeekHours of 0 in auto.json, when status runs, then the switch reads as off", async () => {
+    // Given
+    const lab = await setup([{ id: "a", cls: "work" }]);
+    await runCca(lab, new FakeCommands(), ["enable", "--authorized-by", "test"]);
+    const file = JSON.parse(await readFile(lab.paths.autoConfigFile, "utf8"));
+    await writeFile(lab.paths.autoConfigFile, JSON.stringify({ ...file, harvestWeekHours: 0 }));
+    // When
+    const { json } = await status(lab);
+    // Then
+    expect(json.weekExpiry.enabled).toBe(false);
+  });
+
+  it("given a config.migrated event of the week windows, when status runs, then the week-window-migrated notice carries its time and text", async () => {
+    // Given
+    const lab = await setup([{ id: "a", cls: "work" }]);
+    await writeFile(
+      lab.paths.eventsFile,
+      `${[
+        JSON.stringify({
+          type: "config.migrated",
+          at: "2026-12-14T10:00:00.000Z",
+          reason: "week-window-15",
+          message: "older",
+        }),
+        JSON.stringify({
+          type: "config.migrated",
+          at: "2026-12-15T10:00:00.000Z",
+          reason: "week-window-15",
+          message: "The week windows changed.",
+        }),
+        JSON.stringify({
+          type: "config.migrated",
+          at: "2026-12-16T10:00:00.000Z",
+          reason: "another-change",
+          message: "other",
+        }),
+      ].join("\n")}\n`,
+    );
+    // When
+    const { json } = await status(lab);
+    // Then
+    expect(json.notices).toEqual([
+      { code: "week-window-migrated", at: "2026-12-15T10:00:00.000Z", message: "The week windows changed." },
+    ]);
+  });
+
+  it("given a priority running, when status runs, then mode is priority and priority is the payload of priority status", async () => {
+    // Given
+    const lab = await setup([
+      { id: "a", cls: "work" },
+      { id: "b", cls: "work" },
+    ]);
+    const now = lab.clock.now();
+    await new PriorityStore(lab.paths.priorityFile, lab.paths.priorityLastEndFile).start(
+      {
+        accountId: "b",
+        startedAt: now.toISOString(),
+        until: new Date(now.getTime() + 2 * 3_600_000).toISOString(),
+        stopAtPercent: 100,
+        phase: PriorityPhase.Holding,
+        phaseSince: now.toISOString(),
+        waiting: null,
+        relayingTo: null,
+        returnAt: null,
+        origin: Origin.App,
+      },
+      now,
+    );
+    // When
+    const { json } = await status(lab);
+    const alone = await priorityStatus({ paths: lab.paths, clock: lab.clock });
+    // Then
+    expect(json.mode).toBe("priority");
+    expect(json.priority).toEqual(JSON.parse(JSON.stringify(alone)));
+    expect(json.priority).toMatchObject({
+      active: true,
+      priority: { accountId: "b", remainingSeconds: 7200 },
+    });
+  });
+
+  it("given CCA_AUTO_MODE=balance and no priority, when status runs, then mode is balance and priority is null", async () => {
+    // Given
+    const lab = await setup([{ id: "a", cls: "work" }]);
+    // When
+    const { json } = await status(lab, { CCA_AUTO_MODE: "balance" });
+    // Then
+    expect(json.mode).toBe("balance");
+    expect(json.priority).toBeNull();
   });
 });

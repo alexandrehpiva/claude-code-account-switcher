@@ -813,7 +813,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
                 silent: tick.silent,
                 nextCheckAt: state.nextCheckAt,
                 lastMeasuredAt: state.lastMeasuredAt,
-                ...(await statusExtras({ eventsFile: paths.eventsFile, config, env: env() })),
+                ...(await statusExtras({ paths, clock, config, env: env() })),
               },
               null,
               JSON_INDENT,
