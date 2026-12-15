@@ -1244,7 +1244,7 @@ function returnTime(sample: UsageSample, now: Date, threshold: number): Date | n
 }
 
 /** The config with this account's own week-per-5 h cost when its history is long enough to learn it (kept sane). */
-function withLearnedWeekRatio<T extends AutoConfig>(config: T, history: readonly UsageSample[]): T {
+export function withLearnedWeekRatio<T extends AutoConfig>(config: T, history: readonly UsageSample[]): T {
   const learned = learnWeekPerFiveHourPoint(history);
   if (learned === null) return config;
   return { ...config, weekPerFiveHourPoint: Math.min(1, Math.max(0.02, learned)) };

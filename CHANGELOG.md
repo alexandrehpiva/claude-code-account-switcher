@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-15
+
+### Added
+
+- `usage.effectiveSlack` in every account of `cca status --json`: `percent`, `points` and `bottleneck`, the effective headroom the automatic swap ranks by (how much the account can still spend before any window stops it), computed with the `auto.json` settings and each account's learned week cost; `null` for an account without a measurement. Fields that were there are unchanged. `cca capabilities` lists the feature `effective-slack-status`. See `docs/APP-PROTOCOL.md`, "Effective headroom in status".
+
 ## [0.8.0] - 2026-12-15
 
 ### Changed

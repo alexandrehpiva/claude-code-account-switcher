@@ -37,6 +37,8 @@ export const AppFeature = {
   AutoDefaultOn: "auto-default-on",
   /** `notify.command` in `settings`, and `notify status|test --json` for the app (docs/APP-PROTOCOL.md, "Notifications"). */
   NotifyConfig: "notify-config",
+  /** `usage.effectiveSlack` in `status --json`: how much each account can still spend before the automatic swap leaves it (docs/APP-PROTOCOL.md, "Effective headroom in status"). */
+  EffectiveSlackStatus: "effective-slack-status",
 } as const;
 export type AppFeatureName = (typeof AppFeature)[keyof typeof AppFeature];
 
@@ -105,6 +107,7 @@ export const FEATURE_COMMANDS: Readonly<Record<AppFeatureName, readonly (readonl
     ["notify", "status"],
     ["notify", "test"],
   ],
+  [AppFeature.EffectiveSlackStatus]: [["status"]],
 };
 
 export function supportedFeatures(): readonly AppFeatureName[] {

@@ -97,22 +97,23 @@ A code never changes meaning and is never removed; new ones are added.
 
 `protocol` changes only on a breaking change of this document. A feature is listed only if its commands exist.
 
-| Feature           | Commands                                                                                                                                                            |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `usage-tokens`    | `usage tokens --json`                                                                                                                                               |
-| `error-json`      | every `--json` / `--events` failure is the envelope                                                                                                                 |
-| `swap-json`       | `swap [<id>] [--undo] [--dry-run] --json`                                                                                                                           |
-| `app-confirm`     | the confirmation of the app mode                                                                                                                                    |
-| `account-events`  | `account add --events jsonl`                                                                                                                                        |
-| `account-manage`  | `account rename`, `account set-class`, `account remove`, `account add --replace`                                                                                    |
-| `settings-json`   | `settings get`, `settings set`, `settings schema`, `auto enable`, `auto disable`, `policy set`                                                                      |
-| `scheduler-json`  | `--json` on `auto` and `guard` `install-schedule` and `uninstall-schedule`, and on `router install` and `router uninstall`                                          |
-| `auto-explain`    | `auto decisions --json`, the new fields of `auto status --json`, `reasonCode` in `swap-log --json`, `auto simulate --with`                                          |
-| `week-expiry`     | the setting `weekExpiryEnabled`, the 5-hour step of `harvestWeekHours` and `nearResetWeekHours` (`step` in the schema), `auto config`                               |
-| `auto-modes`      | the settings `autoMode`, `notifyOnly`, `respectManualMinutes`, `balance.*`, `account set-auto-swap`, `excludedFromAuto` in `status`, the `mode` of `auto status`    |
-| `priority`        | `priority start`, `priority stop`, `priority extend` and `priority status`                                                                                          |
-| `auto-default-on` | automatic swap is on when there is no `auto.json`; `auto disable` writes the file; the notice `auto-default-on`; `autoSwap` defaults to `true` in `settings schema` |
-| `notify-config`   | the setting `notify.command`, `notify status --json` and `notify test --json` (see "Notification settings")                                                         |
+| Feature                  | Commands                                                                                                                                                            |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `usage-tokens`           | `usage tokens --json`                                                                                                                                               |
+| `error-json`             | every `--json` / `--events` failure is the envelope                                                                                                                 |
+| `swap-json`              | `swap [<id>] [--undo] [--dry-run] --json`                                                                                                                           |
+| `app-confirm`            | the confirmation of the app mode                                                                                                                                    |
+| `account-events`         | `account add --events jsonl`                                                                                                                                        |
+| `account-manage`         | `account rename`, `account set-class`, `account remove`, `account add --replace`                                                                                    |
+| `settings-json`          | `settings get`, `settings set`, `settings schema`, `auto enable`, `auto disable`, `policy set`                                                                      |
+| `scheduler-json`         | `--json` on `auto` and `guard` `install-schedule` and `uninstall-schedule`, and on `router install` and `router uninstall`                                          |
+| `auto-explain`           | `auto decisions --json`, the new fields of `auto status --json`, `reasonCode` in `swap-log --json`, `auto simulate --with`                                          |
+| `week-expiry`            | the setting `weekExpiryEnabled`, the 5-hour step of `harvestWeekHours` and `nearResetWeekHours` (`step` in the schema), `auto config`                               |
+| `auto-modes`             | the settings `autoMode`, `notifyOnly`, `respectManualMinutes`, `balance.*`, `account set-auto-swap`, `excludedFromAuto` in `status`, the `mode` of `auto status`    |
+| `priority`               | `priority start`, `priority stop`, `priority extend` and `priority status`                                                                                          |
+| `auto-default-on`        | automatic swap is on when there is no `auto.json`; `auto disable` writes the file; the notice `auto-default-on`; `autoSwap` defaults to `true` in `settings schema` |
+| `notify-config`          | the setting `notify.command`, `notify status --json` and `notify test --json` (see "Notification settings")                                                         |
+| `effective-slack-status` | `usage.effectiveSlack` in the accounts of `status --json` (see "Effective headroom in status")                                                                      |
 
 ## The confirmation (app mode)
 
@@ -417,6 +418,26 @@ evaluation is due.
 none.
 
 The `accounts` of `status --json` gain `excludedFromAuto` (see "Modes and variants").
+
+### Effective headroom in `status --json` (`effective-slack-status`)
+
+Every account of `status --json` has `usage.effectiveSlack`: how much the account can still spend before the automatic
+swap would leave it. It is the same number the swap ranks destinations by (`slackPercent` and `effectivePoints` in
+`auto simulate`), computed with the `auto.json` settings and the week cost learned for that account, so a screen shows
+what the swap uses instead of rebuilding it.
+
+```json
+"effectiveSlack": { "percent": 1, "points": 6.7, "bottleneck": "week" }
+```
+
+- `percent`: what is left, in the percentage of the window that binds (0 to 100). A blocked account, or one with a
+  window at 100%, is `0`.
+- `points`: the same headroom in 5 h points (the unit the ranking compares).
+- `bottleneck`: `five-hour` or `week`, the window that stops the account first.
+- `null` when the account has no measurement (never a number in its place). Older `cca` versions omit the field; an
+  app falls back to `100 - max(5 h used, week used)` and says so.
+
+The aggregate over accounts is not part of the protocol: the swap compares accounts, it does not add them up.
 
 ### `cca auto simulate --with <key=value> --json`
 

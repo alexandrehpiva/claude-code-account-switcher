@@ -31,7 +31,7 @@ describe("cca capabilities", () => {
     });
   });
 
-  it("given the app protocol, when listing features, then auto-explain, week-expiry, auto-modes, priority, auto-default-on and notify-config are there and the earlier ones are unchanged", () => {
+  it("given the app protocol, when listing features, then auto-explain, week-expiry, auto-modes, priority, auto-default-on, notify-config and effective-slack-status are there and the earlier ones are unchanged", () => {
     // Given / When
     const features = supportedFeatures();
     // Then
@@ -50,6 +50,7 @@ describe("cca capabilities", () => {
       "priority",
       "auto-default-on",
       "notify-config",
+      "effective-slack-status",
     ]);
   });
 

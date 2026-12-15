@@ -1,7 +1,11 @@
 import { resolve } from "node:path";
 import { type Command, Option } from "commander";
 import { describeError, errorEnvelope } from "../app/errors.js";
+import { AutoConfigStore, defaultAutoConfig } from "../auto/auto-config.js";
+import { type EffectiveSlack, effectiveSlack } from "../auto/effective-slack.js";
 import { readAutoModes } from "../auto/modes-store.js";
+import { withLearnedWeekRatio } from "../auto/unattended-decision.js";
+import { UsageHistoryStore } from "../auto/usage-history.js";
 import { ErrorCode } from "../core/error-codes.js";
 import { type CcaPaths, resolvePaths } from "../core/paths.js";
 import {
@@ -22,7 +26,7 @@ import {
 import { createDefaultMeter } from "../meter/default-meter.js";
 import { realProcessRunner } from "../meter/process-runner.js";
 import { DEFAULT_TIME_ZONE, formatInstant } from "../meter/time.js";
-import type { UsageMeter } from "../meter/usage-meter.js";
+import type { MeterReading, UsageMeter } from "../meter/usage-meter.js";
 import type { ProcessRunner } from "../meter/usage-source.js";
 import { URGENCIES, Urgency } from "../policy/choose.js";
 import { checkFolderPolicy } from "../policy/policy-engine.js";
@@ -267,8 +271,30 @@ class RegistryApp {
       views,
       slot: summarizeSlot(views, file.accounts, state),
       excludedAccounts: (await readAutoModes(this.context.paths)).modes.excludedAccounts,
+      effectiveSlack: await this.effectiveSlacks(readings),
     });
     this.context.write(json ? toJson(report) : renderStatusHuman(report, this.context.timeZone));
+  }
+
+  /**
+   * The effective headroom of each measured account, with the same parameters the automatic swap ranks by (the
+   * `auto.json` settings and each account's own learned week cost). A missing or unreadable file reads as the
+   * defaults, and an unreadable history as empty: the status never fails because of them.
+   */
+  private async effectiveSlacks(
+    readings: readonly MeterReading[],
+  ): Promise<ReadonlyMap<string, EffectiveSlack | null>> {
+    const { paths, clock } = this.context;
+    const config = await new AutoConfigStore(paths.autoConfigFile).load().catch(() => null);
+    const base = config ?? defaultAutoConfig();
+    const history = await new UsageHistoryStore(paths.usageHistoryFile).load().catch(() => new Map());
+    const slacks = new Map<string, EffectiveSlack | null>();
+    for (const reading of readings) {
+      if (!reading.measured) continue;
+      const params = withLearnedWeekRatio(base, history.get(reading.accountId) ?? []);
+      slacks.set(reading.accountId, effectiveSlack(reading.sample, clock.now(), params));
+    }
+    return slacks;
   }
 
   async discover(options: DiscoverOptions): Promise<void> {

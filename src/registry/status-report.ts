@@ -1,3 +1,4 @@
+import type { EffectiveSlack } from "../auto/effective-slack.js";
 import type { AccountClass, AccountId, AccountRecord, Reservation, UsageSample } from "../core/types.js";
 import {
   type AccountView,
@@ -56,6 +57,12 @@ export interface StatusAccount {
     readonly blocked: boolean;
     readonly blockedUntil: string | null;
     readonly headroomPercent: number | null;
+    /**
+     * What the account can still spend before the automatic swap would leave it: the same effective headroom that
+     * ranks destinations (`percent` of the window that binds, `points` in 5 h points, which window binds). Added;
+     * null when the account has no measurement or the caller did not provide it.
+     */
+    readonly effectiveSlack: EffectiveSlackView | null;
   };
   readonly reservation: Reservation | null;
   readonly failures: readonly string[];
@@ -71,7 +78,15 @@ export interface StatusAccount {
   readonly excludedFromAuto: boolean;
 }
 
+export interface EffectiveSlackView {
+  readonly percent: number;
+  readonly points: number;
+  readonly bottleneck: EffectiveSlack["bottleneck"];
+}
+
 export interface StatusInput {
+  /** Effective headroom per account (computed by the caller with the automatic swap parameters). Absent = not reported. */
+  readonly effectiveSlack?: ReadonlyMap<AccountId, EffectiveSlack | null>;
   readonly accounts: readonly AccountRecord[];
   readonly readings: readonly MeterReading[];
   readonly reservations: readonly Reservation[];
@@ -126,6 +141,7 @@ export function buildStatusReport(input: StatusInput): StatusReport {
         blocked: block.blocked,
         blockedUntil: block.until?.toISOString() ?? null,
         headroomPercent: sample && measured ? headroomPercent(sample, input.now) : null,
+        effectiveSlack: slackViewOf(measured ? input.effectiveSlack?.get(account.id) : null),
       },
       reservation: reservationOf(account, input),
       failures: reading?.failures ?? [],
@@ -145,6 +161,12 @@ export function buildStatusReport(input: StatusInput): StatusReport {
     duplicateGroups,
     slot: input.slot ?? null,
   };
+}
+
+function slackViewOf(slack: EffectiveSlack | null | undefined): EffectiveSlackView | null {
+  return slack == null
+    ? null
+    : { percent: slack.slackPercent, points: slack.points, bottleneck: slack.bottleneck };
 }
 
 function reservationOf(account: AccountRecord, input: StatusInput): Reservation | null {
