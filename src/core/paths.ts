@@ -34,6 +34,10 @@ export interface CcaPaths {
   readonly autoConfigFile: string;
   /** Auto-swap memory: last swap, notification already sent, failure already reported. */
   readonly autoStateFile: string;
+  /** The priority in force (`cca priority start`): one account kept in the slot until a deadline. Removed when it ends. */
+  readonly priorityFile: string;
+  /** How the last priority ended (account, instant, reason); kept apart so that the priority file can go away. */
+  readonly priorityLastEndFile: string;
   /** Short per-account measurement history (6 h, ids and percentages only), used to estimate the consumption rate for auto-swap. */
   readonly usageHistoryFile: string;
   /** Claude Code sessions a hook saw stop on a limit, waiting to be woken (`cca wake`). Ids, folders and times only. */
@@ -95,6 +99,8 @@ export function resolvePaths(env: CcaEnv = process.env as CcaEnv): CcaPaths {
     eventsFile: join(home, "events.jsonl"),
     autoConfigFile: join(home, "auto.json"),
     autoStateFile: join(home, "auto-state.json"),
+    priorityFile: join(home, "priority.json"),
+    priorityLastEndFile: join(home, "priority-last-end.json"),
     usageHistoryFile: join(home, "usage-history.json"),
     stalledSessionsFile: join(home, "stalled-sessions.json"),
     autoLogFile: join(home, "auto.log"),
