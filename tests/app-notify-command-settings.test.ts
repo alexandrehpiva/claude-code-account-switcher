@@ -147,7 +147,7 @@ describe("notify.command validation", () => {
     ["a file that is not executable", (p) => JSON.stringify([p.plain])],
     ["a line break in an argument", (p) => JSON.stringify([p.script, "a\nb"])],
     ["a NUL character in an argument", (p) => JSON.stringify([p.script, "a\u0000b"])],
-    ["a character that cannot be shown", (p) => JSON.stringify([p.script, "a​b"])],
+    ["a character that cannot be shown", (p) => JSON.stringify([p.script, "a\u200bb"])],
     ["17 items", (p) => JSON.stringify([p.script, ...Array.from({ length: 16 }, (_, index) => `a${index}`)])],
     ["an item of 501 characters", (p) => JSON.stringify([p.script, "x".repeat(501)])],
     [
