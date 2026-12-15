@@ -287,7 +287,7 @@ describe("unattended auto-swap: decision rule", () => {
 });
 
 describe("unattended auto-swap: authorization", () => {
-  it("given no auto.json, when it runs --apply --unattended, then it refuses and does not swap", async () => {
+  it("given no auto.json (automatic swap is on by default), when it runs --apply --unattended, then it swaps and writes no auto.json", async () => {
     // Given
     const lab = await setup([
       { id: "a", cls: "work" },
@@ -299,10 +299,9 @@ describe("unattended auto-swap: authorization", () => {
     // When
     const run = await runCca(lab, commands, UNATTENDED);
     // Then
-    expect(run.exitCode).toBe(2);
-    expect(run.err.join("\n")).toContain("cca auto enable");
-    expect(await activeId(lab)).toBe("a");
-    expect(commands.calls).toEqual([]);
+    expect(run.exitCode).toBe(0);
+    expect(await activeId(lab)).toBe("b");
+    await expect(readFile(lab.paths.autoConfigFile, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("given auto.json turned off by disable, when it runs, then it refuses", async () => {

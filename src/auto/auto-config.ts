@@ -200,20 +200,32 @@ export const autoConfigSchema = autoConfigShape
   });
 export type AutoConfig = z.infer<typeof autoConfigSchema>;
 
+/** `authorizedBy` of a configuration that came from the built-in default and not from an explicit `cca auto enable`. */
+export const DEFAULT_AUTHORIZED_BY = "default";
+
+/**
+ * The built-in default: automatic swap is ON (`enabled` and `unattended`), recorded as authorized by `default`. It is
+ * what applies when there is no `auto.json`; nothing is written for it. A file that exists always wins over it.
+ */
 export function defaultAutoConfig(): AutoConfig {
   return autoConfigSchema.parse({
     version: 1,
-    enabled: false,
-    unattended: false,
-    authorizedBy: null,
+    enabled: true,
+    unattended: true,
+    authorizedBy: DEFAULT_AUTHORIZED_BY,
     authorizedAt: null,
   });
 }
 
-/** Unattended auto-swap only applies with both switches on. */
-export function isUnattendedAllowed(config: AutoConfig | null): config is AutoConfig {
-  if (config === null) return false;
-  return config.enabled && config.unattended;
+/** What a process acts on for a stored value: the file when there is one, else the built-in default. One source of truth. */
+export function effectiveAutoConfig(config: AutoConfig | null): AutoConfig {
+  return config ?? defaultAutoConfig();
+}
+
+/** Unattended auto-swap applies with both switches on; with no file the default is on. */
+export function isUnattendedAllowed(config: AutoConfig | null): boolean {
+  const effective = effectiveAutoConfig(config);
+  return effective.enabled && effective.unattended;
 }
 
 const ENV_ON = ["1", "true", "on", "yes"];
@@ -236,7 +248,7 @@ export function withEnvOverrides(
   return burn === null ? config : { ...config, burnExpiring: burn };
 }
 
-/** `auto.json` (0600, atomic write). A missing file means nothing is authorized. */
+/** `auto.json` (0600, atomic write). A missing file means the built-in default (automatic swap on); `load()` returns null for it. */
 export class AutoConfigStore {
   constructor(private readonly file: string) {}
 

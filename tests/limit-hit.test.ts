@@ -1,4 +1,4 @@
-import { utimes } from "node:fs/promises";
+import { readFile, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { JournalStore } from "../src/swap/journal.js";
@@ -20,10 +20,11 @@ const TWO_ACCOUNTS = [
   { id: "b", cls: "work" as const },
 ];
 
-async function ready(usage: { a: number; b: number }, authorized = true) {
+/** `withFile` false = no auto.json at all (the built-in default applies: automatic swap on). */
+async function ready(usage: { a: number; b: number }, withFile = true) {
   const lab = await setup(TWO_ACCOUNTS);
   const commands = new FakeCommands();
-  if (authorized) await enable(lab, commands);
+  if (withFile) await enable(lab, commands);
   await seedUsage(lab, "a", usage.a);
   await seedUsage(lab, "b", usage.b);
   // The slot was written a while ago, as in real life when no Claude Code session is refreshing the credential.
@@ -37,9 +38,10 @@ async function ready(usage: { a: number; b: number }, authorized = true) {
 }
 
 describe("cca limit-hit: the call a client makes after a limit error", () => {
-  it("given auto-swap not authorized, when a client asks, then it answers disabled with exit 2 and swaps nothing", async () => {
+  it("given auto-swap turned off by auto disable, when a client asks, then it answers disabled with exit 2 and swaps nothing", async () => {
     // Given
-    const { lab, commands, deps } = await ready({ a: 100, b: 10 }, false);
+    const { lab, commands, deps } = await ready({ a: 100, b: 10 });
+    await runCommand(lab, commands, ["auto", "disable"], deps);
     // When
     const run = await runCommand(lab, commands, ["limit-hit", "--json"], deps);
     // Then
@@ -57,6 +59,18 @@ describe("cca limit-hit: the call a client makes after a limit error", () => {
     });
     expect(typeof answer.message).toBe("string");
     expect(await activeId(lab)).toBe("a");
+  });
+
+  it("given no auto.json (on by default), when a client asks, then it swaps as if it were enabled and writes no auto.json", async () => {
+    // Given
+    const { lab, commands, deps } = await ready({ a: 100, b: 10 }, false);
+    // When
+    const run = await runCommand(lab, commands, ["limit-hit", "--json"], deps);
+    // Then
+    expect(run.exitCode).toBe(0);
+    expect(JSON.parse(run.out[0] ?? "")).toMatchObject({ action: "swap", swapped: true, to: "b" });
+    expect(await activeId(lab)).toBe("b");
+    await expect(readFile(lab.paths.autoConfigFile, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("given a blocked active account and a candidate with room, when a client asks, then it swaps, answers one JSON line with exit 0 and the origin is client everywhere", async () => {

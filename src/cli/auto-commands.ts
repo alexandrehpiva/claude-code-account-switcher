@@ -14,6 +14,7 @@ import {
   AutoConfigStore,
   BURN_EXPIRING_ENV,
   burnExpiringFromEnv,
+  DEFAULT_AUTHORIZED_BY,
   DEFAULT_BURN_EXPIRING,
   DEFAULT_CEILING_PERCENT,
   DEFAULT_CHECK_MAX_SECONDS,
@@ -42,6 +43,7 @@ import {
   DEFAULT_WAKE_MAX_SESSIONS,
   DEFAULT_WAKE_MODE,
   defaultAutoConfig,
+  effectiveAutoConfig,
   isUnattendedAllowed,
   WAKE_MODES,
   type WakeMode,
@@ -126,7 +128,7 @@ const JSON_INDENT = 2;
 const MAX_PERCENT = 100;
 const NOT_AUTHORIZED = "not-authorized";
 const NOT_AUTHORIZED_MESSAGE =
-  "unattended auto-swap is not authorized (auto.json missing or turned off). To authorize: cca auto enable. Nothing was done.";
+  "unattended auto-swap is turned off (auto.json says so). To turn it on: cca auto enable. Nothing was done.";
 
 export interface AutoCliDeps extends SwapCliDeps {
   /** `claude -p /usage` process (only with `--measure`). Default: the real one. */
@@ -415,6 +417,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       };
     }
     const apply = options.apply === true;
+    // No auto.json is the built-in default, which is on; a file that turned it off still wins.
     if (apply && !isUnattendedAllowed(config)) return { kind: "unauthorized" };
     const origin = originOfRun(options);
     const stamp =
@@ -422,7 +425,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
     const forced = options.fresh === true || options.limitHit === true;
     const due = {
       paths,
-      config: withEnvOverrides(config ?? defaultAutoConfig(), env()),
+      config: withEnvOverrides(effectiveAutoConfig(config), env()),
       clock,
       meterRunner: deps.meterRunner ?? realProcessRunner,
       claudeCommand: deps.claudeCommand ?? "claude",
@@ -584,7 +587,9 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
 
   const enable = auto
     .command("enable")
-    .description("Authorizes auto-swap of the real slot without you present (writes auto.json).")
+    .description(
+      "Authorizes auto-swap of the real slot without you present (writes auto.json). Automatic swap is already on by default; use this to set its parameters or to turn it on again after cca auto disable.",
+    )
     .option(
       "--threshold <percent>",
       "threshold of the worst window (5 h or week) for leaving the active account",
@@ -686,7 +691,11 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
           wake: wakeCheck.data,
           enabled: true,
           unattended: true,
-          authorizedBy: options.authorizedBy ?? current.authorizedBy ?? "the user, via cca auto enable",
+          authorizedBy:
+            options.authorizedBy ??
+            (current.authorizedBy === null || current.authorizedBy === DEFAULT_AUTHORIZED_BY
+              ? "the user, via cca auto enable"
+              : current.authorizedBy),
           authorizedAt: clock.now().toISOString(),
           thresholdPercent,
           burnExpiring: options.burnExpiring ?? current.burnExpiring,
@@ -753,7 +762,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
 
   auto
     .command("disable")
-    .description("Turns auto-swap off (the parameters stay in auto.json).")
+    .description("Turns auto-swap off (writes auto.json with it off; the parameters stay).")
     .option("--json", "print one JSON object; a failure is an error envelope")
     .addOption(
       new Option(
@@ -768,23 +777,26 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
           runtime.app,
           options,
           async () => {
-            const current = await store.load();
-            const changed = current !== null && (current.enabled || current.unattended);
-            if (current !== null && changed)
-              await store.save({ ...current, enabled: false, unattended: false });
-            return { version: OUTPUT_VERSION, enabled: false, changed };
+            // Read and written as one step under the file lock. With no file the effective state is on, so turning it
+            // off writes a file that says so (and nothing else changes from the default).
+            const before = await store.load();
+            if (before !== null && !before.enabled && !before.unattended) {
+              return { version: OUTPUT_VERSION, enabled: false, changed: false };
+            }
+            await store.modify((latest) => turnedOff(latest));
+            return { version: OUTPUT_VERSION, enabled: false, changed: true };
           },
           () => [],
         );
         return;
       }
       try {
-        const current = await store.load();
-        if (current === null) {
-          io.out("Auto-swap was already off (there is no auto.json).");
+        const before = await store.load();
+        if (before !== null && !before.enabled && !before.unattended) {
+          io.out("Auto-swap was already off.");
           return;
         }
-        await store.modify((latest) => ({ ...(latest ?? current), enabled: false, unattended: false }));
+        await store.modify((latest) => turnedOff(latest));
         io.out("Auto-swap turned OFF. The schedule, if there is one, keeps running but swaps nothing.");
         io.out("To remove the schedule: cca auto uninstall-schedule");
       } catch (error) {
@@ -802,7 +814,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
     .action(async (options: { json?: boolean }) => {
       try {
         const { paths } = runtime.context();
-        const config = (await configStore().load()) ?? defaultAutoConfig();
+        const config = effectiveAutoConfig(await configStore().load());
         const state = await new AutoStateStore(paths.autoStateFile).load();
         const now = clock.now();
         const tick = tickStatus(state.lastTickAt, config, now);
@@ -878,11 +890,11 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
         const store = configStore();
         let current = await store.load();
         if (options.burnExpiring !== undefined) {
-          // Only this setting: enabled/unattended/authorizedBy stay as they are (a fresh file stays unauthorized).
-          current = { ...(current ?? defaultAutoConfig()), burnExpiring: options.burnExpiring };
+          // Only this setting: enabled/unattended/authorizedBy stay as they are (with no file, the default: on, by "default").
+          current = { ...effectiveAutoConfig(current), burnExpiring: options.burnExpiring };
           await store.save(current);
         }
-        const shown = current ?? defaultAutoConfig();
+        const shown = effectiveAutoConfig(current);
         const switchOn = (await readAutoModes(runtime.context().paths)).modes.weekExpiryEnabled;
         if (options.json === true) {
           const now = clock.now();
@@ -891,10 +903,8 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
             ...(await fileNotices(runtime.context().paths, now, { priority: false })),
           ];
           io.out(JSON.stringify({ ...shown, weekExpiryEnabled: switchOn, notices }, null, JSON_INDENT));
-        } else if (current === null) {
-          io.out("Auto-swap is off (there is no auto.json). To turn it on: cca auto enable.");
         } else {
-          io.out(describeConfig(current, env(), switchOn, clock.now()));
+          io.out(describeConfig(shown, env(), switchOn, clock.now()));
           for (const notice of await fileNotices(runtime.context().paths, clock.now(), { priority: false })) {
             io.out(`Warning: ${notice.message}`);
           }
@@ -1030,7 +1040,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
         const warning = isUnattendedAllowed(config)
           ? []
           : [
-              "Warning: auto-swap is not turned on yet; the schedule swaps nothing until you run: cca auto enable",
+              "Warning: auto-swap is turned off (cca auto disable); the schedule swaps nothing until you run: cca auto enable",
             ];
         if (json) {
           reportScheduleJson({ io, setExitCode }, result.ok, [...result.messages, ...warning]);
@@ -1148,6 +1158,15 @@ function limitHitAnswer(
   return { body: { ...common, action: "keep", message: decision.message }, exitCode: 0 };
 }
 
+/**
+ * What `auto disable` writes: the file with both switches off. With no file the effective state is on, so it writes
+ * the default with both switches off and no authorization recorded (everything else stays at the default).
+ */
+function turnedOff(latest: AutoConfig | null): AutoConfig {
+  const base = latest ?? { ...defaultAutoConfig(), authorizedBy: null };
+  return { ...base, enabled: false, unattended: false };
+}
+
 function describeConfig(
   config: AutoConfig,
   env: Readonly<Record<string, string | undefined>> = {},
@@ -1159,7 +1178,9 @@ function describeConfig(
   const nearResetHours = effectiveWeekWindowHours(config.nearResetWeekHours);
   const lines = [
     `On: ${config.enabled && config.unattended ? "yes" : "no"} (enabled=${config.enabled}, unattended=${config.unattended})`,
-    `Authorized by: ${config.authorizedBy ?? "-"}${config.authorizedAt === null ? "" : ` at ${config.authorizedAt}`}`,
+    config.authorizedBy === DEFAULT_AUTHORIZED_BY
+      ? `Authorized by: ${DEFAULT_AUTHORIZED_BY} (automatic swap is on by default; turn it off with cca auto disable)`
+      : `Authorized by: ${config.authorizedBy ?? "-"}${config.authorizedAt === null ? "" : ` at ${config.authorizedAt}`}`,
     `Worst-window threshold (5 h or week): ${config.thresholdPercent}% (default ${DEFAULT_THRESHOLD_PERCENT}%)`,
     `Minimum interval between swaps: ${config.minMinutesBetweenSwaps} min (no effect when the active account is blocked)`,
     `Preferred class: ${config.preferClass}; goes back to it with ${config.returnMarginPercent}% headroom below the threshold`,

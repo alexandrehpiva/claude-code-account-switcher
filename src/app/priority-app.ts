@@ -1,4 +1,4 @@
-import { AutoConfigStore, isUnattendedAllowed } from "../auto/auto-config.js";
+import { AutoConfigStore, effectiveAutoConfig, isUnattendedAllowed } from "../auto/auto-config.js";
 import type { CommandRunner } from "../auto/command-runner.js";
 import { labelOf } from "../auto/messages.js";
 import { discoverOpenFolders } from "../auto/open-folders.js";
@@ -138,8 +138,10 @@ export async function runPriorityStart(
   const { runtime } = deps;
   const { paths, swapper, touchesReal } = runtime.context();
   const clock = runtime.app.clock;
-  const config = await new AutoConfigStore(paths.autoConfigFile).load();
-  if (!isUnattendedAllowed(config)) {
+  const stored = await new AutoConfigStore(paths.autoConfigFile).load();
+  // No auto.json is the built-in default, which is on; a file that turned it off still wins.
+  const config = effectiveAutoConfig(stored);
+  if (!isUnattendedAllowed(stored)) {
     throw new AppError(
       ErrorCode.NotAuthorized,
       "A priority needs automatic swapping to be on. Turn it on first (cca auto enable). Nothing was done.",

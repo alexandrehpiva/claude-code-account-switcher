@@ -13,7 +13,7 @@ import { UsageCache } from "../meter/usage-cache.js";
 import { PolicyStore } from "../policy/policy-store.js";
 import { readJsonIfExists } from "../registry/atomic-file.js";
 import { UserFacingError } from "../registry/user-error.js";
-import { type AutoConfig, AutoConfigStore, defaultAutoConfig, withEnvOverrides } from "./auto-config.js";
+import { type AutoConfig, AutoConfigStore, effectiveAutoConfig, withEnvOverrides } from "./auto-config.js";
 import { AutoStateStore } from "./auto-state.js";
 import { describeRunwayMinutes, LoadSource, type RunwayEstimate } from "./capacity.js";
 import type { CommandRunner } from "./command-runner.js";
@@ -122,7 +122,7 @@ export async function simulateUnattended(context: SimulationContext): Promise<Si
   const stored = await new AutoConfigStore(paths.autoConfigFile).load();
   const modes = await modesOf(context);
   const config: AutoConfig & WeekExpiryFlag = {
-    ...withEnvOverrides((context.configure ?? identity)(stored ?? defaultAutoConfig()), context.env ?? {}),
+    ...withEnvOverrides((context.configure ?? identity)(effectiveAutoConfig(stored)), context.env ?? {}),
     weekExpiryEnabled: modes.weekExpiryEnabled,
   };
   const snapshot = await new AccountSource(paths).load();
@@ -323,7 +323,7 @@ export async function simulateScenario(
   const stored = await new AutoConfigStore(context.paths.autoConfigFile).load();
   const modes = await modesOf(context);
   const config: AutoConfig & WeekExpiryFlag = {
-    ...withEnvOverrides((context.configure ?? identity)(stored ?? defaultAutoConfig()), context.env ?? {}),
+    ...withEnvOverrides((context.configure ?? identity)(effectiveAutoConfig(stored)), context.env ?? {}),
     weekExpiryEnabled: modes.weekExpiryEnabled,
   };
   return {

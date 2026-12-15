@@ -473,13 +473,24 @@ describe("scheduler --json", () => {
     // Given
     const lab = await setup([{ id: "a", cls: "work" }]);
     const commands = new FakeCommands();
+    await runCca(lab, commands, ["disable"]);
     // When
     const run = await runCca(lab, commands, ["install-schedule", "--json"], deps(lab));
     // Then
     const payload = JSON.parse(run.out.join("")) as { messages: string[] };
-    expect(
-      payload.messages.some((message) => message.startsWith("Warning: auto-swap is not turned on")),
-    ).toBe(true);
+    expect(payload.messages.some((message) => message.startsWith("Warning: auto-swap is turned off"))).toBe(
+      true,
+    );
+  });
+
+  it("given install-schedule --json and no auto.json (on by default), when it runs, then there is no warning", async () => {
+    // Given
+    const lab = await setup([{ id: "a", cls: "work" }]);
+    // When
+    const run = await runCca(lab, new FakeCommands(), ["install-schedule", "--json"], deps(lab));
+    // Then
+    const payload = JSON.parse(run.out.join("")) as { messages: string[] };
+    expect(payload.messages.some((message) => message.startsWith("Warning:"))).toBe(false);
   });
 
   it("given a bad --every with --json, when it runs, then it is an invalid-value envelope with exit 2", async () => {

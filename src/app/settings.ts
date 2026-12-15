@@ -4,8 +4,10 @@ import {
   AutoConfigStore,
   autoConfigSchema,
   burnExpiringFromEnv,
+  DEFAULT_AUTHORIZED_BY,
   DEFAULT_BURN_EXPIRING,
   defaultAutoConfig,
+  effectiveAutoConfig,
   isUnattendedAllowed,
   WAKE_MODES,
   withEnvOverrides,
@@ -93,10 +95,17 @@ const AUTO_SWAP: SettingSpec = {
   group: "auto-swap",
   kind: "boolean",
   description:
-    "Authorizes cca to swap the account of the default login by itself, without you present (the same as cca auto enable / disable).",
+    "Lets cca swap the account of the default login by itself, without you present (the same as cca auto enable / disable). On by default: it swaps when the account in use nears its limit. Turning it off is always allowed.",
   confirmWhen: [true],
   read: (config) => isUnattendedAllowed(config),
-  write: (config, value) => ({ ...config, enabled: value === true, unattended: value === true }),
+  write: (config, value) => ({
+    ...config,
+    enabled: value === true,
+    unattended: value === true,
+    // Turned off, the file no longer says "on by default": nothing is recorded as authorizing it.
+    authorizedBy:
+      value !== true && config.authorizedBy === DEFAULT_AUTHORIZED_BY ? null : config.authorizedBy,
+  }),
   summary: () =>
     "Allow cca to swap your Claude Code account by itself, without you present, when an account is close to its limit.",
 };
@@ -465,7 +474,7 @@ export async function readSettings(
   env: Readonly<Record<string, string | undefined>>,
   key?: string,
 ): Promise<SettingsPayload> {
-  const config = (await new AutoConfigStore(paths.autoConfigFile).load()) ?? defaultAutoConfig();
+  const config = effectiveAutoConfig(await new AutoConfigStore(paths.autoConfigFile).load());
   const { modes } = await readAutoModes(paths);
   const specs = key === undefined ? SETTINGS : [specOf(key)];
   return { version: OUTPUT_VERSION, settings: specs.map((spec) => entryOf(spec, config, modes, env)) };
@@ -560,7 +569,7 @@ export async function setSetting(
   const value = parseSettingValue(spec, raw);
   const store = new AutoConfigStore(deps.paths.autoConfigFile);
   const seen = await store.fingerprint();
-  const current = (await store.load()) ?? defaultAutoConfig();
+  const current = effectiveAutoConfig(await store.load());
   const previous = spec.read(current, (await readAutoModes(deps.paths)).modes);
   const grantsAutoSwap = spec.key === "autoSwap" && value === true;
   /** The configuration after this change, from `config`; refuses a value the schema does not accept. */

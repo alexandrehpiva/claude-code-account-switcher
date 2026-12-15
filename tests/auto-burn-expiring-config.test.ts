@@ -81,7 +81,7 @@ describe("burnExpiring in auto.json", () => {
     expect(run.out.join("\n")).toContain("Burn expiring: off");
   });
 
-  it("given no auto.json, when config --no-burn-expiring is run, then it writes the setting without authorizing anything", async () => {
+  it("given no auto.json, when config --no-burn-expiring is run, then it writes the setting and keeps the default: on, authorized by default", async () => {
     // Given
     const lab = await setup([{ id: "a", cls: "work" }]);
 
@@ -91,7 +91,12 @@ describe("burnExpiring in auto.json", () => {
     // Then
     const file = await readConfig(lab);
     expect(run.exitCode).toBe(0);
-    expect(file).toMatchObject({ burnExpiring: false, enabled: false, unattended: false });
+    expect(file).toMatchObject({
+      burnExpiring: false,
+      enabled: true,
+      unattended: true,
+      authorizedBy: "default",
+    });
   });
 
   it("given the default config, when it is shown in text and JSON, then the option is there and on", async () => {

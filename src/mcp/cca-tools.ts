@@ -3,7 +3,7 @@ import {
   type AutoConfigStore,
   BURN_EXPIRING_ENV,
   burnExpiringFromEnv,
-  defaultAutoConfig,
+  effectiveAutoConfig,
   withEnvOverrides,
 } from "../auto/auto-config.js";
 import { labelOf } from "../auto/messages.js";
@@ -131,7 +131,7 @@ function ineligibility(
 /** The tools an agent uses to read the accounts and swap the slot without the interactive confirmation. */
 export function createCcaTools(deps: CcaToolsDeps): ToolDefinition[] {
   async function assess(): Promise<Assessment> {
-    const config = withEnvOverrides((await deps.configStore.load()) ?? defaultAutoConfig(), deps.env ?? {});
+    const config = withEnvOverrides(effectiveAutoConfig(await deps.configStore.load()), deps.env ?? {});
     const snapshot = await new AccountSource(deps.paths).load();
     const excludedFromAuto = new Set((await readAutoModes(deps.paths)).modes.excludedAccounts);
     const blocked = new Set(
@@ -432,7 +432,7 @@ export function createCcaTools(deps: CcaToolsDeps): ToolDefinition[] {
           isError: true,
         };
       }
-      const stored = (await deps.configStore.load()) ?? defaultAutoConfig();
+      const stored = effectiveAutoConfig(await deps.configStore.load());
       const weekExpiryEnabled = (await readAutoModes(deps.paths)).modes.weekExpiryEnabled;
       const reply = (value: boolean): ToolResult => {
         const forced = burnExpiringFromEnv(deps.env ?? {});
@@ -451,7 +451,7 @@ export function createCcaTools(deps: CcaToolsDeps): ToolDefinition[] {
       const requester = requesterOf(args);
       if (requester === null)
         return { text: "requestedBy is required to change a setting: say who is asking.", isError: true };
-      // Only this field: enabled, unattended and authorizedBy stay exactly as they were.
+      // Only this field: enabled, unattended and authorizedBy stay exactly as they were (with no file, the default: on, by "default").
       await deps.configStore.save({ ...stored, burnExpiring: args.value });
       const message = `Setting burnExpiring changed to ${args.value} by an agent (${requester}).`;
       try {
@@ -557,7 +557,7 @@ export function createCcaTools(deps: CcaToolsDeps): ToolDefinition[] {
       const buttons = Array.isArray(args.buttons)
         ? args.buttons.filter((button): button is string => typeof button === "string")
         : [];
-      const config = (await deps.configStore.load().catch(() => null)) ?? defaultAutoConfig();
+      const config = effectiveAutoConfig(await deps.configStore.load().catch(() => null));
       const settings = resolveNotifySettings(config.notify);
       if (settings.channel === "whatsapp" || settings.channel === "none") {
         return {

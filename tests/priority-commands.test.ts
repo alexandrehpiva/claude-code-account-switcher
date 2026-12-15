@@ -15,10 +15,11 @@ const THREE = [
   { id: "c", cls: "personal" as const, label: "Conta C" },
 ];
 
-async function ready(authorized = true) {
+/** `withFile` false = no auto.json at all (the built-in default applies: automatic swap on). */
+async function ready(withFile = true) {
   const lab = await setup(THREE);
   const commands = new FakeCommands();
-  if (authorized) await enable(lab, commands);
+  if (withFile) await enable(lab, commands);
   // The slot was written a while ago, as when no Claude Code session is refreshing the credential.
   const at = new Date(lab.clock.now().getTime() - 60_000);
   await utimes(lab.slotJson, at, at);
@@ -108,18 +109,17 @@ describe("priority start", () => {
     expect((await lab.swapper().listJournal()).length).toBe(0);
   });
 
-  it("given automatic swapping is not authorized, when started, then it is not-authorized and nothing is recorded or swapped", async () => {
+  it("given no auto.json (automatic swapping is on by default), when started, then the priority is accepted and no auto.json is written", async () => {
     // Given
     const { lab, commands } = await ready(false);
     const driver = new AppDriver();
     // When
-    await runPriority(lab, commands, ["start", "b", "--for", "05:00", "--events", "jsonl"], driver);
+    await runPriority(lab, commands, ["start", "a", "--for", "01:30", "--json"], driver);
     // Then
-    expect(driver.error()?.code).toBe("not-authorized");
-    expect(driver.exitCode).toBe(2);
-    expect(driver.events()).not.toContain("confirm-required");
-    expect(await slotOf(lab)).toBe("a");
-    expect((await storeOf(lab).load()).priority).toBeNull();
+    expect(driver.error()).toBeUndefined();
+    const body = JSON.parse(driver.printed.join("\n")) as { priority: { phase: string } };
+    expect(body.priority.phase).toBe("holding");
+    await expect(readFile(lab.paths.autoConfigFile, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("given automatic swapping turned off, when started, then it is not-authorized as well", async () => {

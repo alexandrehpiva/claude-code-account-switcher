@@ -6,7 +6,7 @@ import type { AccountId, ClockPort, UsageSample } from "../core/types.js";
 import { AccountSource } from "../integration/account-source.js";
 import type { AccountView } from "../integration/slot-model.js";
 import { UsageCache } from "../meter/usage-cache.js";
-import { type AutoConfig, AutoConfigStore, defaultAutoConfig } from "./auto-config.js";
+import { type AutoConfig, AutoConfigStore, defaultAutoConfig, effectiveAutoConfig } from "./auto-config.js";
 import { labelOf } from "./messages.js";
 import { readAutoModes } from "./modes-store.js";
 import { type ExpiringElsewhere, expiringElsewhere } from "./priority-decision.js";
@@ -100,7 +100,7 @@ async function configOf(paths: CcaPaths): Promise<AutoConfig & WeekExpiryFlag> {
   const weekExpiryEnabled = (await readAutoModes(paths)).modes.weekExpiryEnabled;
   try {
     return {
-      ...((await new AutoConfigStore(paths.autoConfigFile).load()) ?? defaultAutoConfig()),
+      ...effectiveAutoConfig(await new AutoConfigStore(paths.autoConfigFile).load()),
       weekExpiryEnabled,
     };
   } catch {

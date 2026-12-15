@@ -1,6 +1,6 @@
 import type { Command } from "commander";
 import { failCommand } from "../app/errors.js";
-import { type AutoConfig, AutoConfigStore, defaultAutoConfig } from "../auto/auto-config.js";
+import { type AutoConfig, AutoConfigStore, effectiveAutoConfig } from "../auto/auto-config.js";
 import { type CommandRunner, realCommandRunner } from "../auto/command-runner.js";
 import { executableFinder } from "../auto/schedule.js";
 import { resolvePaths, searchPathOf } from "../core/paths.js";
@@ -70,7 +70,7 @@ export function registerWakeCommands(program: Command, deps: WakeCliDeps = {}): 
   }
   async function loadConfig(json = false): Promise<AutoConfig | null> {
     try {
-      return (await new AutoConfigStore(resolvePaths(deps.env).autoConfigFile).load()) ?? defaultAutoConfig();
+      return effectiveAutoConfig(await new AutoConfigStore(resolvePaths(deps.env).autoConfigFile).load());
     } catch (error) {
       failCommand({ io, setExitCode }, json, error, "could not read auto.json", 2);
       return null;

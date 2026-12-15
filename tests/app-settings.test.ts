@@ -62,7 +62,38 @@ describe("cca settings schema and get", () => {
     expect(payload.settings.some((entry) => entry.key.startsWith("notify.command"))).toBe(false);
   });
 
-  it("given no auto.json, when reading all settings, then it shows the defaults and autoSwap off", async () => {
+  it("given a fresh install, when reading the schema, then autoSwap defaults to on and the description says so", async () => {
+    // Given
+    const lab = await newLab();
+    const driver = new AppDriver();
+    // When
+    await run(lab, ["settings", "schema", "--json"], driver);
+    // Then
+    const payload = JSON.parse(driver.printed.join("")) as {
+      settings: { key: string; default: unknown; description: string }[];
+    };
+    const autoSwap = payload.settings.find((entry) => entry.key === "autoSwap");
+    expect(autoSwap?.default).toBe(true);
+    expect(autoSwap?.description).toContain("On by default");
+  });
+
+  it("given no auto.json, when autoSwap=false is set, then it needs no confirmation and the file is written off with no authorization", async () => {
+    // Given
+    const lab = await newLab();
+    const driver = new AppDriver();
+    // When
+    await run(lab, ["settings", "set", "autoSwap", "false", "--json"], driver);
+    // Then
+    expect(JSON.parse(driver.printed.join(""))).toMatchObject({
+      key: "autoSwap",
+      value: false,
+      previous: true,
+      changed: true,
+    });
+    expect(await readAuto(lab)).toMatchObject({ enabled: false, unattended: false, authorizedBy: null });
+  });
+
+  it("given no auto.json, when reading all settings, then it shows the defaults and autoSwap on", async () => {
     // Given
     const lab = await newLab();
     const driver = new AppDriver();
@@ -72,7 +103,7 @@ describe("cca settings schema and get", () => {
     const payload = JSON.parse(driver.printed.join("")) as {
       settings: { key: string; value: unknown; isDefault: boolean }[];
     };
-    expect(payload.settings.find((entry) => entry.key === "autoSwap")?.value).toBe(false);
+    expect(payload.settings.find((entry) => entry.key === "autoSwap")?.value).toBe(true);
     expect(payload.settings.every((entry) => entry.isDefault)).toBe(true);
     expect(await readAuto(lab)).toBeNull();
   });
@@ -129,7 +160,8 @@ describe("cca settings set", () => {
       changed: true,
     });
     expect((await readAuto(lab))?.thresholdPercent).toBe(70);
-    expect((await readAuto(lab))?.enabled).toBe(false);
+    // The file is first created from the default: automatic swap stays on, recorded as authorized by "default".
+    expect(await readAuto(lab)).toMatchObject({ enabled: true, unattended: true, authorizedBy: "default" });
   });
 
   it.each([
@@ -203,7 +235,7 @@ describe("cca settings set", () => {
     // Then
     expect(driver.events()).toContain("confirm-required");
     expect(driver.lines.find((line) => line.event === "confirm-required")?.action).toBe("auto-swap-enable");
-    expect(driver.result()).toMatchObject({ key: "autoSwap", value: true, previous: false });
+    expect(driver.result()).toMatchObject({ key: "autoSwap", value: true, previous: true });
     const config = await readAuto(lab);
     expect(config).toMatchObject({ enabled: true, unattended: true });
     const events = await readFile(lab.paths.eventsFile, "utf8");
@@ -409,6 +441,7 @@ describe("review fixes: lost updates, what the button says, what the log keeps",
   it("given the owner deciding on auto enable, when another setting changes meanwhile, then it is state-changed and that change is kept", async () => {
     // Given
     const lab = await newLab();
+    await run(lab, ["auto", "disable", "--json"], new AppDriver());
     await run(lab, ["settings", "set", "thresholdPercent", "80", "--json"], new AppDriver());
     const driver = new AppDriver(async (question) => {
       await run(lab, ["settings", "set", "thresholdPercent", "60", "--json"], new AppDriver());
