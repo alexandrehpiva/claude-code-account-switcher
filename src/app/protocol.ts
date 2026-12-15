@@ -29,6 +29,8 @@ export const AppFeature = {
   AutoExplain: "auto-explain",
   /** `weekExpiryEnabled` and the 5 h step (`step: 5`) of `harvestWeekHours` and `nearResetWeekHours` in `settings schema`. */
   WeekExpiry: "week-expiry",
+  /** The settings `autoMode`, `notifyOnly`, `respectManualMinutes`, `balance.*` and `account set-auto-swap` (docs/APP-PROTOCOL.md, "Modes and variants"). */
+  AutoModes: "auto-modes",
   /** `cca priority start|stop|extend|status`: one account kept in the slot for a limited time (docs/APP-PROTOCOL.md, "Priority"). */
   Priority: "priority",
 } as const;
@@ -72,6 +74,13 @@ export const FEATURE_COMMANDS: Readonly<Record<AppFeatureName, readonly (readonl
     ["settings", "set"],
     ["settings", "schema"],
     ["auto", "config"],
+  ],
+  [AppFeature.AutoModes]: [
+    ["settings", "get"],
+    ["settings", "set"],
+    ["settings", "schema"],
+    ["account", "set-auto-swap"],
+    ["auto", "status"],
   ],
   [AppFeature.Priority]: [
     ["priority", "start"],
