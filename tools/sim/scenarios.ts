@@ -101,6 +101,23 @@ export function standardGrid(): AlgorithmSpec[] {
   return grid;
 }
 
+/** The two week windows of the standard decision crossed: the harvest ("use what expires") and the near-reset one. */
+export function windowsGrid(): AlgorithmSpec[] {
+  const grid: AlgorithmSpec[] = [];
+  for (const harvest of [0, 5, 10, 15, 20, 30, 45]) {
+    for (const near of [5, 12, 15, 30]) {
+      grid.push(
+        variant(`standard-harvest-${harvest}h-near-${near}h`, {
+          harvestWeekHours: harvest,
+          nearResetWeekHours: near,
+          ...(harvest === 0 ? { burnExpiring: false } : {}),
+        }),
+      );
+    }
+  }
+  return grid;
+}
+
 /** The two threshold modes of the plan, each with its neighbours. */
 export function modesGrid(): AlgorithmSpec[] {
   const grid: AlgorithmSpec[] = [STANDARD, MAX_MODE, CAUTIOUS_MODE];
@@ -185,4 +202,42 @@ export function balanceGrid(axes: BalanceAxes = FULL_BALANCE_AXES): AlgorithmSpe
     }
   }
   return grid;
+}
+
+/** The short list the plan's comparison table is built from: the baseline, the threshold modes and the chosen balance settings. */
+export function finalGrid(): AlgorithmSpec[] {
+  const balance = (
+    spread: number,
+    mode: PressureMode,
+    weekWeight: number,
+    expiry: number | "off",
+  ): AlgorithmSpec => ({
+    name: balanceName({ spread, floor: 15, weekWeight, mode, interval: 30, expiry }),
+    kind: AlgorithmKind.Balance,
+    config: {},
+    weekExpiry: expiry === "off" ? { enabled: false } : { enabled: true, hours: expiry },
+    balance: {
+      spreadPoints: spread,
+      floorPercent: 15,
+      weekWeight,
+      pressureMode: mode,
+      minMinutesBetweenSwaps: 30,
+    },
+  });
+  return [
+    STANDARD,
+    variant("standard-week-10h", {}, { enabled: true, hours: 10 }),
+    variant("standard-week-15h", {}, { enabled: true, hours: 15 }),
+    variant("standard-week-expiry-off", {}, { enabled: false }),
+    MAX_MODE,
+    CAUTIOUS_MODE,
+    balance(25, PressureMode.Max, 1.5, 15),
+    balance(25, PressureMode.Max, 1.5, 12),
+    balance(25, PressureMode.Max, 1.5, 10),
+    balance(25, PressureMode.Max, 1.5, "off"),
+    balance(16, PressureMode.Max, 1.5, 15),
+    balance(20, PressureMode.Max, 1.5, 15),
+    balance(25, PressureMode.Mean, 1.5, 15),
+    balance(25, PressureMode.Max, 1, 15),
+  ];
 }

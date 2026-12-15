@@ -2,25 +2,28 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import {
-  AlgorithmKind,
-  type AlgorithmSpec,
-  buildAlgorithm,
-  CAUTIOUS_MODE,
-  MAX_MODE,
-  STANDARD,
-} from "./algorithms.js";
+import { type AlgorithmSpec, buildAlgorithm, CAUTIOUS_MODE, MAX_MODE, STANDARD } from "./algorithms.js";
 import { runSimulation, type SimulationMetrics } from "./engine.js";
 import type { SimJob } from "./jobs.js";
 import { defaultWorkers, runPool } from "./pool.js";
 import { aggregate, toCsv, toMarkdown } from "./report.js";
-import { balanceGrid, FULL_MATRIX, modesGrid, QUICK_MATRIX, scenariosOf, standardGrid } from "./scenarios.js";
+import {
+  balanceGrid,
+  FULL_MATRIX,
+  finalGrid,
+  modesGrid,
+  QUICK_MATRIX,
+  scenariosOf,
+  standardGrid,
+  windowsGrid,
+} from "./scenarios.js";
 
 const USAGE = `pnpm sim <command> [options]
 
 Commands
   run     one simulation:   --algorithm <name> --scenario <name> [--seed 1] [--days 14]
-  sweep   a parallel sweep: --grid standard|modes|balance|compare [--matrix quick|full] [--seeds 3] [--days 14]
+                            [--trace-from <minute> --trace-to <minute> --trace-every 15]  (adds account percentages over time)
+  sweep   a parallel sweep: --grid standard|modes|windows|balance|final|compare [--matrix quick|full] [--seeds 3] [--days 14]
                             [--workers N] [--out <dir>] [--top 15] [--nice]
   report  rebuild the report: --from <results.jsonl> [--out <dir>]
   list    print the names of the algorithms of a grid: --grid <name>
@@ -35,6 +38,10 @@ export function gridOf(name: string): AlgorithmSpec[] {
       return modesGrid();
     case "balance":
       return balanceGrid();
+    case "final":
+      return finalGrid();
+    case "windows":
+      return windowsGrid();
     case "compare":
       return [
         STANDARD,
@@ -43,7 +50,7 @@ export function gridOf(name: string): AlgorithmSpec[] {
         ...standardGrid().filter((a) => /week-(15h|expiry-off)/.test(a.name)),
       ];
     default:
-      throw new Error(`unknown grid "${name}" (standard, modes, balance, compare)`);
+      throw new Error(`unknown grid "${name}" (standard, modes, windows, balance, final, compare)`);
   }
 }
 
@@ -90,6 +97,9 @@ export async function main(argv: readonly string[]): Promise<number> {
       from: { type: "string" },
       top: { type: "string", default: "15" },
       nice: { type: "boolean", default: false },
+      "trace-from": { type: "string" },
+      "trace-to": { type: "string" },
+      "trace-every": { type: "string", default: "15" },
     },
     allowPositionals: true,
   });
@@ -100,7 +110,7 @@ export async function main(argv: readonly string[]): Promise<number> {
   }
   if (command === "run") {
     const spec = gridOf("modes")
-      .concat(gridOf("standard"), gridOf("balance"))
+      .concat(gridOf("standard"), gridOf("balance"), gridOf("final"), gridOf("windows"))
       .find((candidate) => candidate.name === values.algorithm);
     const template = FULL_MATRIX.find((candidate) => candidate.name === values.scenario);
     if (spec === undefined || template === undefined) {
@@ -109,7 +119,15 @@ export async function main(argv: readonly string[]): Promise<number> {
     }
     const [scenario] = scenariosOf([template], [Number(values.seed)], days);
     if (scenario === undefined) return 2;
-    const { trace: _trace, ...metrics } = runSimulation(scenario, buildAlgorithm(spec));
+    const trace =
+      values["trace-from"] === undefined || values["trace-to"] === undefined
+        ? undefined
+        : {
+            fromMinute: Number(values["trace-from"]),
+            toMinute: Number(values["trace-to"]),
+            everyMinutes: Number(values["trace-every"]),
+          };
+    const metrics = runSimulation(scenario, buildAlgorithm(spec), trace === undefined ? {} : { trace });
     process.stdout.write(`${JSON.stringify(metrics, null, 2)}\n`);
     return 0;
   }
