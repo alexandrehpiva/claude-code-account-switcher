@@ -1,0 +1,120 @@
+import { readFile, writeFile } from "node:fs/promises";
+import { describe, expect, it } from "vitest";
+import { FakeCommands, runCca, setup } from "./auto-unattended-support.js";
+
+const decisionLine = (over: Record<string, unknown>): string =>
+  JSON.stringify({
+    version: 1,
+    at: "2026-12-15T14:00:00.000Z",
+    type: "auto.decision",
+    action: "keep",
+    reason: "burn-expiring",
+    from: "work-a",
+    to: null,
+    folder: "",
+    thresholdPercent: 85,
+    fiveHourPercent: null,
+    blocked: false,
+    applied: false,
+    message: "Staying on work-a.",
+    ...over,
+  });
+
+async function status(lab: Awaited<ReturnType<typeof setup>>, env: Record<string, string> = {}) {
+  const run = await runCca(lab, new FakeCommands(), ["status", "--json"], {
+    env: {
+      CCA_HOME: lab.paths.home,
+      CCA_USER_HOME: lab.paths.userHome,
+      CCA_KEYCHAIN_BACKEND: "file",
+      ...env,
+    },
+  });
+  return { run, json: JSON.parse(run.out.join("\n")) };
+}
+
+describe("cca auto status, explain fields", () => {
+  it("given no auto.json and no events, when status runs, then the old fields keep their answer and the new ones carry defaults", async () => {
+    // Given
+    const lab = await setup([{ id: "a", cls: "work" }]);
+    // When
+    const { run, json } = await status(lab);
+    // Then
+    expect(run.exitCode).toBe(0);
+    expect(json).toEqual({
+      version: 1,
+      lastTickAt: null,
+      sinceTickSeconds: null,
+      silentLimitSeconds: expect.any(Number),
+      silent: false,
+      nextCheckAt: null,
+      lastMeasuredAt: null,
+      mode: "default",
+      lastDecision: null,
+      weekExpiry: { enabled: true, harvestWeekHours: 12, nearResetWeekHours: 12 },
+      priority: null,
+      notices: [],
+    });
+  });
+
+  it("given decision events, when status runs, then lastDecision is the newest one without the fields the contract leaves out", async () => {
+    // Given
+    const lab = await setup([{ id: "a", cls: "work" }]);
+    await writeFile(
+      lab.paths.eventsFile,
+      `${[
+        decisionLine({ at: "2026-12-15T13:00:00.000Z", reason: "active-within-limit" }),
+        decisionLine({
+          at: "2026-12-15T14:00:00.000Z",
+          rejected: [{ accountId: "work-d", reason: "low-slack" }],
+          unattended: true,
+          applied: false,
+        }),
+      ].join("\n")}\n`,
+    );
+    // When
+    const { json } = await status(lab);
+    // Then
+    expect(json.lastDecision).toEqual({
+      at: "2026-12-15T14:00:00.000Z",
+      action: "keep",
+      reason: "burn-expiring",
+      from: "work-a",
+      to: null,
+      message: "Staying on work-a.",
+      rejected: [{ accountId: "work-d", reason: "low-slack" }],
+    });
+  });
+
+  it("given CCA_AUTO_MODE=balance in the environment, when status runs, then mode is balance", async () => {
+    // Given
+    const lab = await setup([{ id: "a", cls: "work" }]);
+    // When
+    const { json } = await status(lab, { CCA_AUTO_MODE: "balance" });
+    // Then
+    expect(json.mode).toBe("balance");
+  });
+
+  it("given CCA_AUTO_MODE with another value, when status runs, then mode is default", async () => {
+    // Given
+    const lab = await setup([{ id: "a", cls: "work" }]);
+    // When
+    const { json } = await status(lab, { CCA_AUTO_MODE: "standard" });
+    // Then
+    expect(json.mode).toBe("default");
+  });
+
+  it("given windows set in auto.json, when status runs, then weekExpiry shows the raw values", async () => {
+    // Given
+    const lab = await setup([{ id: "a", cls: "work" }]);
+    await runCca(lab, new FakeCommands(), ["enable", "--authorized-by", "test"]);
+    const file = JSON.parse(await readFile(lab.paths.autoConfigFile, "utf8"));
+    await writeFile(
+      lab.paths.autoConfigFile,
+      JSON.stringify({ ...file, harvestWeekHours: 20, nearResetWeekHours: 10 }),
+    );
+    // When
+    const { json } = await status(lab);
+    // Then
+    expect(json.weekExpiry).toEqual({ enabled: true, harvestWeekHours: 20, nearResetWeekHours: 10 });
+  });
+});

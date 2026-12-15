@@ -72,6 +72,7 @@ import {
   simulationJson,
 } from "../auto/simulate.js";
 import { SMART_SWAP_PARAMETERS, type SmartSwapParameter } from "../auto/smart-swap-parameters.js";
+import { statusExtras } from "../auto/status-extras.js";
 import { SWAP_LOCK_WAIT_MS } from "../auto/swap-delivery.js";
 import { UnattendedAction } from "../auto/unattended-decision.js";
 import {
@@ -800,6 +801,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
                 silent: tick.silent,
                 nextCheckAt: state.nextCheckAt,
                 lastMeasuredAt: state.lastMeasuredAt,
+                ...(await statusExtras({ eventsFile: paths.eventsFile, config, env: env() })),
               },
               null,
               JSON_INDENT,
