@@ -10,7 +10,14 @@ import {
   WAKE_MODES,
   withEnvOverrides,
 } from "../auto/auto-config.js";
-import { type AutoModes, defaultAutoModes, readAutoModes, updateAutoModes } from "../auto/modes-store.js";
+import { forcedAutoMode } from "../auto/mode-decider.js";
+import {
+  AUTO_MODES,
+  type AutoModes,
+  defaultAutoModes,
+  readAutoModes,
+  updateAutoModes,
+} from "../auto/modes-store.js";
 import { SMART_SWAP_PARAMETERS } from "../auto/smart-swap-parameters.js";
 import { weekExpiryActive } from "../auto/week-expiry.js";
 import { ErrorCode } from "../core/error-codes.js";
@@ -122,6 +129,87 @@ const WEEK_EXPIRY_ENABLED: SettingSpec = {
   writeModes: (modes, value) => ({ ...modes, weekExpiryEnabled: value === true }),
 };
 
+const positive = (value: number): string | null => (value > 0 ? null : "must be greater than 0");
+
+/** A setting kept in `auto-modes.json`: none of them gives `cca` more power, so none needs a confirmation. */
+const modesSetting = (
+  key: string,
+  group: string,
+  kind: SettingKind,
+  description: string,
+  read: (modes: AutoModes) => SettingValue,
+  writeModes: (modes: AutoModes, value: SettingValue) => AutoModes,
+  extra: Partial<SettingSpec> = {},
+): SettingSpec => ({
+  key,
+  group,
+  kind,
+  description,
+  confirmWhen: null,
+  store: "auto-modes",
+  read: (_config, modes) => read(modes),
+  write: (config) => config,
+  writeModes,
+  ...extra,
+});
+
+/** The mode selector, the notify-only switch, the respect-manual-swap time and the balance parameters. */
+const MODES_SPECS: readonly SettingSpec[] = [
+  modesSetting(
+    "autoMode",
+    "auto-swap",
+    "enum",
+    "How the automatic swap decides: default (the usual rule) or balance (keep the accounts at a similar load). CCA_AUTO_MODE=balance in the environment overrides it for that process.",
+    (modes) => modes.mode,
+    (modes, value) => ({ ...modes, mode: value as AutoModes["mode"] }),
+    { values: [...AUTO_MODES] },
+  ),
+  modesSetting(
+    "notifyOnly",
+    "auto-swap",
+    "boolean",
+    "Decide as always, but send a notice of what would be swapped instead of swapping.",
+    (modes) => modes.notifyOnly,
+    (modes, value) => ({ ...modes, notifyOnly: value === true }),
+  ),
+  modesSetting(
+    "respectManualMinutes",
+    "auto-swap",
+    "integer",
+    "After a swap you made, do not undo it by itself for this many minutes, unless the account blocks (0 = off).",
+    (modes) => modes.respectManualMinutes,
+    (modes, value) => ({ ...modes, respectManualMinutes: Number(value) }),
+    { min: 0 },
+  ),
+  modesSetting(
+    "balance.spreadPoints",
+    "auto-swap",
+    "number",
+    "Balance mode: the pressure difference, in points (greater than 0), between the active and the lightest account that moves the slot.",
+    (modes) => modes.balance.spreadPoints,
+    (modes, value) => ({ ...modes, balance: { ...modes.balance, spreadPoints: Number(value) } }),
+    { check: positive },
+  ),
+  modesSetting(
+    "balance.floorPercent",
+    "auto-swap",
+    "number",
+    "Balance mode: below this pressure, in percent, the active account is never balanced away.",
+    (modes) => modes.balance.floorPercent,
+    (modes, value) => ({ ...modes, balance: { ...modes.balance, floorPercent: Number(value) } }),
+    { min: 0, max: MAX_PERCENT },
+  ),
+  modesSetting(
+    "balance.weekWeight",
+    "auto-swap",
+    "number",
+    "Balance mode: how many times the weekly use counts in the pressure of an account (greater than 0).",
+    (modes) => modes.balance.weekWeight,
+    (modes, value) => ({ ...modes, balance: { ...modes.balance, weekWeight: Number(value) } }),
+    { check: positive },
+  ),
+];
+
 const nested = (
   key: string,
   group: string,
@@ -196,6 +284,14 @@ export const SETTINGS: readonly SettingSpec[] = [
     "Use up the account whose week is about to reset, ignoring the threshold.",
   ),
   WEEK_EXPIRY_ENABLED,
+  ...MODES_SPECS,
+  scalar(
+    "minRunwayMinutes",
+    "smart-swap",
+    "integer",
+    "A destination that would run out sooner than this many minutes under the current load is passed over.",
+    { min: 0 },
+  ),
   scalar(
     "unmeasuredSwapRounds",
     "auto-swap",
@@ -326,14 +422,21 @@ export interface SettingEntry {
   readonly value: SettingValue;
   readonly default: SettingValue;
   readonly isDefault: boolean;
-  /** `burnExpiring` only, when the environment forces another value for this process. */
-  readonly effective?: boolean;
+  /** `burnExpiring` and `autoMode` only, when the environment forces another value for this process. */
+  readonly effective?: SettingValue;
 }
 
 export interface SettingsPayload {
   readonly version: typeof OUTPUT_VERSION;
   readonly settings: readonly SettingEntry[];
   readonly [key: string]: unknown;
+}
+
+/** The value the environment forces for this process on a setting, or null. */
+function forcedValueOf(key: string, env: Readonly<Record<string, string | undefined>>): SettingValue | null {
+  if (key === "burnExpiring") return burnExpiringFromEnv(env);
+  if (key === "autoMode") return forcedAutoMode(env);
+  return null;
 }
 
 function entryOf(
@@ -344,7 +447,7 @@ function entryOf(
 ): SettingEntry {
   const value = spec.read(config, modes);
   const base = spec.read(defaultAutoConfig(), defaultAutoModes());
-  const forced = spec.key === "burnExpiring" ? burnExpiringFromEnv(env) : null;
+  const forced = forcedValueOf(spec.key, env);
   return {
     key: spec.key,
     group: spec.group,
