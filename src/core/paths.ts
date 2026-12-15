@@ -32,6 +32,8 @@ export interface CcaPaths {
   readonly eventsFile: string;
   /** Authorization and parameters for unattended auto-swap (`cca auto enable`). */
   readonly autoConfigFile: string;
+  /** Modes and variants of auto-swap (`auto-modes.json`, own file so an older `cca` keeps reading `auto.json`). */
+  readonly autoModesFile: string;
   /** Auto-swap memory: last swap, notification already sent, failure already reported. */
   readonly autoStateFile: string;
   /** Short per-account measurement history (6 h, ids and percentages only), used to estimate the consumption rate for auto-swap. */
@@ -94,6 +96,7 @@ export function resolvePaths(env: CcaEnv = process.env as CcaEnv): CcaPaths {
     reservationsFile: join(home, "reservations.json"),
     eventsFile: join(home, "events.jsonl"),
     autoConfigFile: join(home, "auto.json"),
+    autoModesFile: join(home, "auto-modes.json"),
     autoStateFile: join(home, "auto-state.json"),
     usageHistoryFile: join(home, "usage-history.json"),
     stalledSessionsFile: join(home, "stalled-sessions.json"),

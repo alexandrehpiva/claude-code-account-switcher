@@ -50,7 +50,7 @@ describe("cca auto status, explain fields", () => {
       lastMeasuredAt: null,
       mode: "default",
       lastDecision: null,
-      weekExpiry: { enabled: true, harvestWeekHours: 12, nearResetWeekHours: 12 },
+      weekExpiry: { enabled: true, harvestWeekHours: 15, nearResetWeekHours: 15 },
       priority: null,
       notices: [],
     });

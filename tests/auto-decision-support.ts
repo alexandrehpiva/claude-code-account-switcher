@@ -41,7 +41,7 @@ export function sample(id: string, win: Win): UsageSample {
   };
 }
 
-function stateOf(active: string, parked: readonly string[]): SwapState {
+export function stateOf(active: string, parked: readonly string[]): SwapState {
   const entry = (id: string, state: typeof VaultState.Active | typeof VaultState.Parked) => ({
     state,
     accountHash: hashFor(id),
@@ -82,6 +82,8 @@ export interface DecideSpec {
   readonly active: Win;
   readonly other?: Win;
   readonly config?: Partial<AutoConfig>;
+  /** The switch "use the week that is about to expire" (`auto-modes.json`); absent = on. */
+  readonly weekExpiryEnabled?: boolean;
   readonly history?: readonly Win[];
   readonly lastSwapMinutesAgo?: number;
   readonly limitHit?: boolean;
@@ -101,7 +103,10 @@ export function decide(spec: DecideSpec) {
   const usage = new Map<string, UsageSample>([["b", sample("b", other)]]);
   if (spec.activeUnmeasured !== true) usage.set("a", sample("a", spec.active));
   return decideUnattended({
-    config: configOf(spec.config),
+    config: {
+      ...configOf(spec.config),
+      ...(spec.weekExpiryEnabled === undefined ? {} : { weekExpiryEnabled: spec.weekExpiryEnabled }),
+    },
     views: buildAccountViews(records, stateOf("a", ["b"])),
     activeAccountId: "a",
     usage,

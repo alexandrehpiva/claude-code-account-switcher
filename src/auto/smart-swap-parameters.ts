@@ -1,3 +1,5 @@
+import { MIN_WEEK_WINDOW_HOURS, validateWeekWindow, WEEK_WINDOW_STEP_HOURS } from "./week-expiry.js";
+
 const MAX_PERCENT = 100;
 
 /** Numeric smart-swap parameter (see docs/SMART-SWAP.md) that `enable` accepts. */
@@ -37,6 +39,10 @@ export interface SmartSwapParameter {
   readonly min: number;
   /** null = no ceiling (minutes and hours). */
   readonly max: number | null;
+  /** Values come in whole steps of this size (the week windows: 5 h). Absent = any number. */
+  readonly step?: number;
+  /** Why a value is refused when it is written, or null; overrides the plain range message. */
+  readonly validate?: (value: number) => string | null;
 }
 
 export const SMART_SWAP_PARAMETERS: readonly SmartSwapParameter[] = [
@@ -51,10 +57,12 @@ export const SMART_SWAP_PARAMETERS: readonly SmartSwapParameter[] = [
   {
     flag: "--near-reset-week-h <hours>",
     description:
-      "a weekly reset within this many hours counts as near: stay on the active account up to the ceiling",
+      "a weekly reset within this many hours counts as near: stay on the active account up to the ceiling (multiples of 5, minimum 5)",
     key: "nearResetWeekHours",
-    min: 0,
+    min: MIN_WEEK_WINDOW_HOURS,
     max: null,
+    step: WEEK_WINDOW_STEP_HOURS,
+    validate: validateWeekWindow,
   },
   {
     flag: "--near-reset-ceiling <percent>",
@@ -87,10 +95,12 @@ export const SMART_SWAP_PARAMETERS: readonly SmartSwapParameter[] = [
   {
     flag: "--harvest-week-h <hours>",
     description:
-      "another account's week resetting within this many hours makes it worth harvesting its leftover first",
+      "another account's week resetting within this many hours makes it worth harvesting its leftover first (multiples of 5, minimum 5; to not use it, turn weekExpiryEnabled off)",
     key: "harvestWeekHours",
-    min: 0,
+    min: MIN_WEEK_WINDOW_HOURS,
     max: null,
+    step: WEEK_WINDOW_STEP_HOURS,
+    validate: validateWeekWindow,
   },
   {
     flag: "--harvest-min-slack <percent>",

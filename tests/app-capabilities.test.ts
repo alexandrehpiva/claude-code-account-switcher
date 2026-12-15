@@ -31,7 +31,7 @@ describe("cca capabilities", () => {
     });
   });
 
-  it("given the app protocol, when listing features, then auto-explain is there and the earlier ones are unchanged", () => {
+  it("given the app protocol, when listing features, then auto-explain and week-expiry are there and the earlier ones are unchanged", () => {
     // Given / When
     const features = supportedFeatures();
     // Then
@@ -45,6 +45,7 @@ describe("cca capabilities", () => {
       "settings-json",
       "scheduler-json",
       "auto-explain",
+      "week-expiry",
     ]);
   });
 
@@ -57,6 +58,20 @@ describe("cca capabilities", () => {
     // Then
     expect(result.out[0]).toBe("cca 9.9.9, app protocol 1");
     expect(result.out[1]).toContain("usage-tokens");
+  });
+
+  it("given the week-expiry work, when asking for capabilities, then the feature week-expiry is listed", async () => {
+    // Given
+    const register = (program: Command, base: CaptureDeps) =>
+      registerAppCommands(program, { ...base, version: "9.9.9" });
+
+    // When
+    const result = await runCommand(register, ["capabilities", "--json"]);
+
+    // Then
+    const answer = JSON.parse(result.out.join("\n")) as { features: string[] };
+    expect(answer.features).toContain("week-expiry");
+    expect(supportedFeatures()).toContain("week-expiry");
   });
 
   it("given every announced feature, when the real command tree is built, then each feature stands on commands that exist (a feature never promises what is missing)", () => {

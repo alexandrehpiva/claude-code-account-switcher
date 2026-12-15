@@ -119,7 +119,6 @@ describe("cca auto simulate --with", () => {
     ["preferClass=other", "invalid-value"],
     ["burnExpiring=maybe", "invalid-value"],
     ["noSuchSetting=1", "unknown-setting"],
-    ["weekExpiryEnabled=false", "unknown-setting"],
     ["thresholdPercent", "invalid-input"],
   ])(
     "given --with %s, when simulating as JSON, then it is a %s envelope with exit code 2",

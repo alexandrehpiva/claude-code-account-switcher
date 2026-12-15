@@ -10,6 +10,7 @@ import {
   WAKE_MODES,
   withEnvOverrides,
 } from "../auto/auto-config.js";
+import { type AutoModes, defaultAutoModes, readAutoModes, updateAutoModes } from "../auto/modes-store.js";
 import { SMART_SWAP_PARAMETERS } from "../auto/smart-swap-parameters.js";
 import { ErrorCode } from "../core/error-codes.js";
 import type { CcaPaths } from "../core/paths.js";
@@ -45,11 +46,20 @@ export interface SettingSpec {
   readonly kind: SettingKind;
   readonly description: string;
   readonly min?: number;
-  readonly max?: number;
+  /** `null` in the schema output = no upper limit; absent = not a numeric limit at all. */
+  readonly max?: number | null;
+  /** Numbers come in whole steps of this size (the week windows: 5). */
+  readonly step?: number;
   readonly values?: readonly string[];
   readonly confirmWhen: ConfirmWhen;
-  read(config: AutoConfig): SettingValue;
+  /** Why a number is refused when written (checked before the range), or null; the same text as `auto enable`. */
+  check?(value: number): string | null;
+  /** Where the value lives: `auto.json` (absent) or `auto-modes.json`, which has its own writer. */
+  readonly store?: "auto-modes";
+  read(config: AutoConfig, modes: AutoModes): SettingValue;
   write(config: AutoConfig, value: SettingValue): AutoConfig;
+  /** `store: "auto-modes"` only. */
+  writeModes?(modes: AutoModes, value: SettingValue): AutoModes;
   /** The sentence the owner is asked to confirm, in product language. */
   summary?(value: SettingValue): string;
 }
@@ -86,13 +96,30 @@ const AUTO_SWAP: SettingSpec = {
 const SMART_SWAP_SPECS: readonly SettingSpec[] = SMART_SWAP_PARAMETERS.map((parameter) => ({
   key: parameter.key,
   group: "smart-swap",
-  kind: "number" as const,
+  // A parameter with a step (the week windows) is a whole number of hours.
+  kind: parameter.step === undefined ? ("number" as const) : ("integer" as const),
   description: parameter.description,
   min: parameter.min,
   ...(parameter.max === null ? {} : { max: parameter.max }),
+  ...(parameter.step === undefined ? {} : { step: parameter.step, max: parameter.max }),
+  ...(parameter.validate === undefined ? {} : { check: parameter.validate }),
   confirmWhen: null,
   ...field(parameter.key),
 }));
+
+/** "Use the week that is about to expire": a switch kept in `auto-modes.json`; it gives `cca` no power, so no confirmation. */
+const WEEK_EXPIRY_ENABLED: SettingSpec = {
+  key: "weekExpiryEnabled",
+  group: "auto-swap",
+  kind: "boolean",
+  description:
+    "Use the week that is about to expire: spend an account whose week resets soon and harvest the leftover of another one. Off, there is no burn and no harvest.",
+  confirmWhen: null,
+  store: "auto-modes",
+  read: (_config, modes) => modes.weekExpiryEnabled,
+  write: (config) => config,
+  writeModes: (modes, value) => ({ ...modes, weekExpiryEnabled: value === true }),
+};
 
 const nested = (
   key: string,
@@ -167,6 +194,7 @@ export const SETTINGS: readonly SettingSpec[] = [
     "boolean",
     "Use up the account whose week is about to reset, ignoring the threshold.",
   ),
+  WEEK_EXPIRY_ENABLED,
   scalar(
     "unmeasuredSwapRounds",
     "auto-swap",
@@ -265,9 +293,12 @@ export function parseSettingValue(spec: SettingSpec, raw: string): SettingValue 
     case "integer": {
       const value = Number(raw);
       if (raw.trim() === "" || !Number.isFinite(value)) throw invalid("must be a number");
+      const refusal = spec.check?.(value) ?? null;
+      if (refusal !== null) throw invalid(refusal);
       if (spec.kind === "integer" && !Number.isInteger(value)) throw invalid("must be a whole number");
       if (spec.min !== undefined && value < spec.min) throw invalid(`must be at least ${spec.min}`);
-      if (spec.max !== undefined && value > spec.max) throw invalid(`must be at most ${spec.max}`);
+      if (spec.max !== undefined && spec.max !== null && value > spec.max)
+        throw invalid(`must be at most ${spec.max}`);
       return value;
     }
     case "enum":
@@ -307,10 +338,11 @@ export interface SettingsPayload {
 function entryOf(
   spec: SettingSpec,
   config: AutoConfig,
+  modes: AutoModes,
   env: Readonly<Record<string, string | undefined>>,
 ): SettingEntry {
-  const value = spec.read(config);
-  const base = spec.read(defaultAutoConfig());
+  const value = spec.read(config, modes);
+  const base = spec.read(defaultAutoConfig(), defaultAutoModes());
   const forced = spec.key === "burnExpiring" ? burnExpiringFromEnv(env) : null;
   return {
     key: spec.key,
@@ -330,8 +362,9 @@ export async function readSettings(
   key?: string,
 ): Promise<SettingsPayload> {
   const config = (await new AutoConfigStore(paths.autoConfigFile).load()) ?? defaultAutoConfig();
+  const { modes } = await readAutoModes(paths);
   const specs = key === undefined ? SETTINGS : [specOf(key)];
-  return { version: OUTPUT_VERSION, settings: specs.map((spec) => entryOf(spec, config, env)) };
+  return { version: OUTPUT_VERSION, settings: specs.map((spec) => entryOf(spec, config, modes, env)) };
 }
 
 /** `cca settings schema --json`: every key with its type, limits, default and whether it needs the owner's confirmation. */
@@ -341,6 +374,7 @@ export function settingsSchema(): {
   [key: string]: unknown;
 } {
   const defaults = defaultAutoConfig();
+  const defaultModes = defaultAutoModes();
   return {
     version: OUTPUT_VERSION,
     settings: SETTINGS.map((spec) => ({
@@ -348,9 +382,10 @@ export function settingsSchema(): {
       group: spec.group,
       kind: spec.kind,
       description: spec.description,
-      default: spec.read(defaults),
+      default: spec.read(defaults, defaultModes),
       ...(spec.min === undefined ? {} : { min: spec.min }),
       ...(spec.max === undefined ? {} : { max: spec.max }),
+      ...(spec.step === undefined ? {} : { step: spec.step }),
       ...(spec.values === undefined ? {} : { values: spec.values }),
       confirmation:
         spec.confirmWhen === null
@@ -421,7 +456,7 @@ export async function setSetting(
   const store = new AutoConfigStore(deps.paths.autoConfigFile);
   const seen = await store.fingerprint();
   const current = (await store.load()) ?? defaultAutoConfig();
-  const previous = spec.read(current);
+  const previous = spec.read(current, (await readAutoModes(deps.paths)).modes);
   const grantsAutoSwap = spec.key === "autoSwap" && value === true;
   /** The configuration after this change, from `config`; refuses a value the schema does not accept. */
   const apply = (config: AutoConfig): AutoConfig => {
@@ -459,12 +494,18 @@ export async function setSetting(
     });
   }
   if (previous !== value || grantsAutoSwap) {
-    // Written under the lock from what is in the file NOW. After a confirmation, only if the file is still the one
-    // the owner was told about: a change made meanwhile (an `auto disable`, say) is never undone with an old copy.
-    await store.modify(
-      (latest) => apply(latest ?? defaultAutoConfig()),
-      confirmation === undefined ? undefined : seen,
-    );
+    if (spec.store === "auto-modes" && spec.writeModes !== undefined) {
+      const write = spec.writeModes;
+      // `auto-modes.json` is written under its own lock, from what is in it now.
+      await updateAutoModes(deps.paths, (latest) => write(latest, value));
+    } else {
+      // Written under the lock from what is in the file NOW. After a confirmation, only if the file is still the one
+      // the owner was told about: a change made meanwhile (an `auto disable`, say) is never undone with an old copy.
+      await store.modify(
+        (latest) => apply(latest ?? defaultAutoConfig()),
+        confirmation === undefined ? undefined : seen,
+      );
+    }
     if (app.appMode) {
       await recordAppAction(deps.paths, deps.clock, {
         action: "settings-set",

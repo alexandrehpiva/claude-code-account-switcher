@@ -27,6 +27,8 @@ export const AppFeature = {
   SchedulerJson: "scheduler-json",
   /** `cca auto decisions`, the new fields of `auto status` and `auto simulate --with`: read-only explanation of the automatic swap. */
   AutoExplain: "auto-explain",
+  /** `weekExpiryEnabled` and the 5 h step (`step: 5`) of `harvestWeekHours` and `nearResetWeekHours` in `settings schema`. */
+  WeekExpiry: "week-expiry",
 } as const;
 export type AppFeatureName = (typeof AppFeature)[keyof typeof AppFeature];
 
@@ -62,6 +64,12 @@ export const FEATURE_COMMANDS: Readonly<Record<AppFeatureName, readonly (readonl
     ["auto", "decisions"],
     ["auto", "status"],
     ["auto", "simulate"],
+  ],
+  [AppFeature.WeekExpiry]: [
+    ["settings", "get"],
+    ["settings", "set"],
+    ["settings", "schema"],
+    ["auto", "config"],
   ],
 };
 

@@ -6,6 +6,7 @@ import { notifySchema } from "../notify/settings.js";
 import { isNotFound, readJsonIfExists, withFileLock, writeJsonAtomic } from "../registry/atomic-file.js";
 import { accountClassSchema } from "../registry/schema.js";
 import { UserFacingError } from "../registry/user-error.js";
+import { DEFAULT_WEEK_WINDOW_HOURS } from "./week-expiry.js";
 
 export const DEFAULT_THRESHOLD_PERCENT = 85;
 export const DEFAULT_MIN_MINUTES_BETWEEN_SWAPS = 30;
@@ -14,7 +15,7 @@ export const DEFAULT_PREFER_CLASS = "work";
 /** A 5 h window reset within this many minutes pins the active account: it stays on it until close to the limit. */
 export const DEFAULT_NEAR_RESET_FIVE_HOUR_MINUTES = 45;
 /** A weekly reset within this many hours pins the active account: it stays on it until close to the limit. */
-export const DEFAULT_NEAR_RESET_WEEK_HOURS = 12;
+export const DEFAULT_NEAR_RESET_WEEK_HOURS = DEFAULT_WEEK_WINDOW_HOURS;
 /** With a reset nearby, how far (in %) it keeps using the active account. */
 export const DEFAULT_NEAR_RESET_CEILING_PERCENT = 98;
 /** Above the threshold, a destination must be at least this many points lighter than the active account (ping-pong guard). */
@@ -28,7 +29,7 @@ export const DEFAULT_PROJECTION_HORIZON_MINUTES = 10;
 /** How much of the history (min) goes into the usage-rate calculation. */
 export const DEFAULT_PROJECTION_LOOKBACK_MINUTES = 30;
 /** Harvest: another account's week resetting within this many hours makes it worth spending its leftover first. */
-export const DEFAULT_HARVEST_WEEK_HOURS = 12;
+export const DEFAULT_HARVEST_WEEK_HOURS = DEFAULT_WEEK_WINDOW_HOURS;
 /** Harvest: minimum leftover (in %) of the week about to reset for the two swaps to be worth it. */
 export const DEFAULT_HARVEST_MIN_SLACK_PERCENT = 5;
 /** Any window of the active account at or above this (in %) is an immediate exit, whatever the threshold says. */
@@ -119,6 +120,15 @@ export function defaultWakeConfig(): WakeConfig {
   };
 }
 
+/**
+ * A week window as saved. Reading accepts any old value (0, a number that is not a multiple of 5, a negative one, even
+ * text; the last becomes NaN) so the monitor never breaks on it: the decision reads 15 h in its place and `auto config`
+ * warns (see `week-expiry.ts`). The rule of 5 h steps is enforced where a value is written (`settings set`,
+ * `auto enable`), never here.
+ */
+const weekWindowSchema = (fallback: number) =>
+  z.union([z.number(), z.unknown().transform(() => Number.NaN)]).default(fallback);
+
 const autoConfigShape = z.strictObject({
   version: z.literal(1),
   /** Master switch: false turns auto-swap off (the file and the parameters stay). */
@@ -134,14 +144,14 @@ const autoConfigShape = z.strictObject({
   returnMarginPercent: z.number().min(0).max(MAX_PERCENT).default(DEFAULT_RETURN_MARGIN_PERCENT),
   notify: notifySchema.nullable().default(null),
   nearResetFiveHourMinutes: z.number().min(0).default(DEFAULT_NEAR_RESET_FIVE_HOUR_MINUTES),
-  nearResetWeekHours: z.number().min(0).default(DEFAULT_NEAR_RESET_WEEK_HOURS),
+  nearResetWeekHours: weekWindowSchema(DEFAULT_NEAR_RESET_WEEK_HOURS),
   nearResetCeilingPercent: z.number().min(1).max(MAX_PERCENT).default(DEFAULT_NEAR_RESET_CEILING_PERCENT),
   minDestinationGainPercent: z.number().min(0).max(MAX_PERCENT).default(DEFAULT_MIN_DESTINATION_GAIN_PERCENT),
   emergencySlackPercent: z.number().min(0).max(MAX_PERCENT).default(DEFAULT_EMERGENCY_SLACK_PERCENT),
   minCandidateSlackPercent: z.number().min(0).max(MAX_PERCENT).default(DEFAULT_MIN_CANDIDATE_SLACK_PERCENT),
   projectionHorizonMinutes: z.number().min(0).default(DEFAULT_PROJECTION_HORIZON_MINUTES),
   projectionLookbackMinutes: z.number().min(0).default(DEFAULT_PROJECTION_LOOKBACK_MINUTES),
-  harvestWeekHours: z.number().min(0).default(DEFAULT_HARVEST_WEEK_HOURS),
+  harvestWeekHours: weekWindowSchema(DEFAULT_HARVEST_WEEK_HOURS),
   harvestMinSlackPercent: z.number().min(0).max(MAX_PERCENT).default(DEFAULT_HARVEST_MIN_SLACK_PERCENT),
   ceilingPercent: z.number().min(1).max(MAX_PERCENT).default(DEFAULT_CEILING_PERCENT),
   safetyMarginPercent: z.number().min(0).max(MAX_PERCENT).default(DEFAULT_SAFETY_MARGIN_PERCENT),
@@ -261,6 +271,20 @@ export class AutoConfigStore {
   /** Under the file lock, so two writers (two `cca`, or a `cca` and the app) never interleave. */
   async save(config: AutoConfig): Promise<void> {
     await withFileLock(this.file, () => writeJsonAtomic(this.file, autoConfigSchema.parse(config)));
+  }
+
+  /**
+   * Changes the file under its lock only when it exists and is valid, and returns the result; `null` = there is no
+   * file, nothing was written. An invalid file throws (nothing is written). For changes `cca` makes by itself.
+   */
+  async modifyIfPresent(change: (current: AutoConfig) => AutoConfig): Promise<AutoConfig | null> {
+    return withFileLock(this.file, async () => {
+      const current = await this.load();
+      if (current === null) return null;
+      const next = autoConfigSchema.parse(change(current));
+      if (JSON.stringify(next) !== JSON.stringify(current)) await writeJsonAtomic(this.file, next);
+      return next;
+    });
   }
 
   /**

@@ -53,6 +53,7 @@ import { type CommandRunner, realCommandRunner } from "../auto/command-runner.js
 import { parseDecisionsLimit, readDecisions } from "../auto/decisions-reader.js";
 import { describeTickStatus, gapLine, recordTick, tickStatus } from "../auto/heartbeat.js";
 import { trimLogFile } from "../auto/log-retention.js";
+import { readAutoModes } from "../auto/modes-store.js";
 import { RunLock } from "../auto/run-lock.js";
 import { SCENARIO_NAMES, type ScenarioName } from "../auto/scenarios.js";
 import {
@@ -84,6 +85,7 @@ import {
   type Sleep,
   type UnattendedResult,
 } from "../auto/unattended-run.js";
+import { effectiveWeekWindowHours, weekWindowNotices } from "../auto/week-expiry.js";
 import { ErrorCode } from "../core/error-codes.js";
 import { Origin, originOfRun } from "../core/origin.js";
 import { resolvePaths, searchPathOf } from "../core/paths.js";
@@ -649,6 +651,8 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
           const value = Number(given);
           const flagName = parameter.flag.split(" ")[0] ?? parameter.flag;
           const aboveMax = parameter.max !== null && value > parameter.max;
+          const refusal = given.trim() === "" ? null : (parameter.validate?.(value) ?? null);
+          if (refusal !== null) throw invalid(`${flagName}: ${refusal}`);
           if (given.trim() === "" || !Number.isFinite(value) || value < parameter.min || aboveMax) {
             throw invalid(
               parameter.max === null
@@ -731,7 +735,14 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       }
       await store.save(next);
       io.out("Auto-swap turned ON. To turn it off: cca auto disable.");
-      io.out(describeConfig(next, env()));
+      io.out(
+        describeConfig(
+          next,
+          env(),
+          (await readAutoModes(runtime.context().paths)).modes.weekExpiryEnabled,
+          clock.now(),
+        ),
+      );
       io.out("Still to do: schedule it with cca auto install-schedule");
     },
   );
@@ -864,12 +875,15 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
           current = { ...(current ?? defaultAutoConfig()), burnExpiring: options.burnExpiring };
           await store.save(current);
         }
+        const shown = current ?? defaultAutoConfig();
+        const switchOn = (await readAutoModes(runtime.context().paths)).modes.weekExpiryEnabled;
         if (options.json === true) {
-          io.out(JSON.stringify(current ?? defaultAutoConfig(), null, JSON_INDENT));
+          const notices = weekWindowNotices(shown, clock.now().toISOString());
+          io.out(JSON.stringify({ ...shown, weekExpiryEnabled: switchOn, notices }, null, JSON_INDENT));
         } else if (current === null) {
           io.out("Auto-swap is off (there is no auto.json). To turn it on: cca auto enable.");
         } else {
-          io.out(describeConfig(current, env()));
+          io.out(describeConfig(current, env(), switchOn, clock.now()));
         }
       } catch (error) {
         io.err(error instanceof UserFacingError ? error.message : "could not read auto.json");
@@ -1103,8 +1117,15 @@ function limitHitAnswer(
   return { body: { ...common, action: "keep", message: decision.message }, exitCode: 0 };
 }
 
-function describeConfig(config: AutoConfig, env: Readonly<Record<string, string | undefined>> = {}): string {
+function describeConfig(
+  config: AutoConfig,
+  env: Readonly<Record<string, string | undefined>> = {},
+  weekExpiryOn = true,
+  now: Date = new Date(),
+): string {
   const forced = burnExpiringFromEnv(env);
+  const harvestHours = effectiveWeekWindowHours(config.harvestWeekHours);
+  const nearResetHours = effectiveWeekWindowHours(config.nearResetWeekHours);
   const lines = [
     `On: ${config.enabled && config.unattended ? "yes" : "no"} (enabled=${config.enabled}, unattended=${config.unattended})`,
     `Authorized by: ${config.authorizedBy ?? "-"}${config.authorizedAt === null ? "" : ` at ${config.authorizedAt}`}`,
@@ -1114,7 +1135,7 @@ function describeConfig(config: AutoConfig, env: Readonly<Record<string, string 
     ...describeNotifyConfig(config.notify).map((line, index) =>
       index === 0 ? `Notification: ${line}` : line,
     ),
-    `Near reset: 5 h window within ${config.nearResetFiveHourMinutes} min (default ${DEFAULT_NEAR_RESET_FIVE_HOUR_MINUTES}) or week within ${config.nearResetWeekHours} h (default ${DEFAULT_NEAR_RESET_WEEK_HOURS}); the active account stays until ${config.nearResetCeilingPercent}% (default ${DEFAULT_NEAR_RESET_CEILING_PERCENT}%)`,
+    `Near reset: 5 h window within ${config.nearResetFiveHourMinutes} min (default ${DEFAULT_NEAR_RESET_FIVE_HOUR_MINUTES}) or week within ${nearResetHours} h (default ${DEFAULT_NEAR_RESET_WEEK_HOURS}); the active account stays until ${config.nearResetCeilingPercent}% (default ${DEFAULT_NEAR_RESET_CEILING_PERCENT}%)`,
     `Minimum headroom of a destination account: ${config.minCandidateSlackPercent}% (default ${DEFAULT_MIN_CANDIDATE_SLACK_PERCENT}%); with the active account blocked, at 99% or about to overflow: ${config.emergencySlackPercent}% (default ${DEFAULT_EMERGENCY_SLACK_PERCENT}%)`,
     `Minimum gain of a destination above the threshold: ${config.minDestinationGainPercent} points lighter than the active account (default ${DEFAULT_MIN_DESTINATION_GAIN_PERCENT}; an emergency takes any lighter one)`,
     `Usage projection: horizon of ${config.projectionHorizonMinutes} min (default ${DEFAULT_PROJECTION_HORIZON_MINUTES}), history of ${config.projectionLookbackMinutes} min (default ${DEFAULT_PROJECTION_LOOKBACK_MINUTES}), short window of ${config.projectionShortMinutes} min (default ${DEFAULT_PROJECTION_SHORT_MINUTES}), minimum span of ${config.projectionMinSpanMinutes} min (default ${DEFAULT_PROJECTION_MIN_SPAN_MINUTES}), safety factor ${config.projectionSafetyFactor} (default ${DEFAULT_PROJECTION_SAFETY_FACTOR})`,
@@ -1124,8 +1145,10 @@ function describeConfig(config: AutoConfig, env: Readonly<Record<string, string 
     `Swap delivery: an urgent swap retries for up to ${config.swapPersistMinutes} min (default ${DEFAULT_SWAP_PERSIST_MINUTES}; 0 = few attempts only), waiting ${config.swapRetryInitialMs}-${config.swapRetryMaxMs} ms between attempts, with a ${config.urgentRecentWriteMs} ms recent-write window (default ${DEFAULT_URGENT_RECENT_WRITE_MS}); a run that loses the single-flight lock waits up to ${config.runLockWaitSeconds} s; the notification mentions a swap that needed ${config.swapSlowNotifySeconds} s or more`,
     `Unknown load: when the active account shows no load and sessions are open, a destination is judged at its own recent burn, then the active account's, then a floor of ${config.unknownLoadPercentPerMinute} points per minute (default ${DEFAULT_UNKNOWN_LOAD_PERCENT_PER_MINUTE}; 0 = no floor)`,
     `Waking stopped sessions: mode ${config.wake.mode} (default ${DEFAULT_WAKE_MODE}; off, notify or resume), prompt "${config.wake.prompt}" for resumed sessions, up to ${config.wake.maxSessions} sessions per run (default ${DEFAULT_WAKE_MAX_SESSIONS}); see cca wake list`,
-    burnLine(config, forced),
-    `Harvest: another account's week resetting within ${config.harvestWeekHours} h (default ${DEFAULT_HARVEST_WEEK_HOURS}) with at least ${config.harvestMinSlackPercent}% leftover (default ${DEFAULT_HARVEST_MIN_SLACK_PERCENT}%)`,
+    weekExpiryLine(weekExpiryOn, harvestHours),
+    burnLine(config, forced, harvestHours),
+    `Harvest: another account's week resetting within ${harvestHours} h (default ${DEFAULT_HARVEST_WEEK_HOURS}) with at least ${config.harvestMinSlackPercent}% leftover (default ${DEFAULT_HARVEST_MIN_SLACK_PERCENT}%)`,
+    ...weekWindowNotices(config, now.toISOString()).map((notice) => `Warning: ${notice.message}`),
   ];
   return lines.join("\n");
 }
@@ -1182,8 +1205,12 @@ export function stableNodePath(execPath: string): string {
 const BURN_EXPIRING_HELP =
   "burn an account whose week is about to reset down to the last token (ignores the threshold and the minimum interval for it; on by default)";
 
-function burnLine(config: AutoConfig, forced: boolean | null): string {
-  const base = `Burn expiring: ${config.burnExpiring ? "on" : "off"} (default ${DEFAULT_BURN_EXPIRING ? "on" : "off"}; ${config.burnExpiring ? "an account whose week resets" : "it would be used when an account's week resets"} within ${config.harvestWeekHours} h is used up to its limit, then another account takes over and it comes back when its 5 h window reopens; turn it off with --no-burn-expiring)`;
+function weekExpiryLine(on: boolean, harvestHours: number): string {
+  return `Week about to expire: ${on ? "on" : "off"} (default on; ${on ? `an account whose week resets within ${harvestHours} h is spent and the leftover of another one is harvested first` : "no burn and no harvest, whatever the windows below say"}; change it with: cca settings set weekExpiryEnabled ${on ? "false" : "true"})`;
+}
+
+function burnLine(config: AutoConfig, forced: boolean | null, harvestHours: number): string {
+  const base = `Burn expiring: ${config.burnExpiring ? "on" : "off"} (default ${DEFAULT_BURN_EXPIRING ? "on" : "off"}; ${config.burnExpiring ? "an account whose week resets" : "it would be used when an account's week resets"} within ${harvestHours} h is used up to its limit, then another account takes over and it comes back when its 5 h window reopens; turn it off with --no-burn-expiring)`;
   if (forced === null || forced === config.burnExpiring) return base;
   return `Burn expiring: ${forced ? "on" : "off"} (${BURN_EXPIRING_ENV}=${forced ? "1" : "0"} overrides the file, which says ${config.burnExpiring ? "on" : "off"})`;
 }
