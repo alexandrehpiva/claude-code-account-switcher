@@ -160,6 +160,8 @@ export interface UnattendedResult {
   readonly journalId: string | null;
   /** Was the notification handled (sent or shown by the fallback)? null = there was nothing to notify. */
   readonly notified: boolean | null;
+  /** true = the swap was decided but not made because notify-only is on (so `outcome` null is not "another run"). */
+  readonly notifyOnly?: true;
   /** When the next scheduled run should measure, and why; null = not recorded (a run without `apply`). */
   readonly nextCheck: { readonly at: string; readonly seconds: number; readonly reason: string } | null;
 }
@@ -698,7 +700,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
     const notified = repeatedNotice
       ? null
       : await notify(notifyOnlyText(snapshot.views, notifyOnly), NotifyKind.Refusal);
-    return { decision, outcome: null, journalId: null, notified };
+    return { decision, outcome: null, journalId: null, notified, notifyOnly: true };
   }
 
   // Guard: with swapping paused (a new Claude Code version that did not pass, or an incoherent slot) nothing is swapped.

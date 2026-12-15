@@ -311,7 +311,7 @@ A program that runs `claude -p` as a process (a WhatsApp assistant, a bot, a scr
 {"version":1,"action":"swap","reason":"exit-blocked","swapped":true,"from":"personal","to":"work-b","activeAccountId":"work-b","firstReturnAt":null,"message":"Swapped the active account from personal to work-b. Launch the process again."}
 ```
 
-`action` is `swap`, `keep`, `wait` (every account is limited; `firstReturnAt` is when the first one comes back), `error` or `disabled`. Exit code `0` when `cca` decided (even if it did not swap), `1` when the swap failed and was reverted, `2` when unattended swapping is not authorized (`disabled`). Without `--json` it prints one short sentence.
+`action` is `swap`, `keep`, `wait` (every account is limited; `firstReturnAt` is when the first one comes back), `error` or `disabled`. Exit code `0` when `cca` decided (even if it did not swap), `1` when the swap failed and was reverted, `2` when unattended swapping is not authorized (`disabled`). With notify-only on, a swap that was due is not made: the answer is `swap` with `swapped` false, `notifyOnly` true (the field is only there then) and a message saying so; it is not reported as another run delivering it. Without `--json` it prints one short sentence.
 
 **Which credential to use.** Always the default slot's: launch `claude` without `CLAUDE_CONFIG_DIR`. `cca` changes the credential in that slot, so after a swap it is enough to launch the process again; there is no per-account folder to follow.
 

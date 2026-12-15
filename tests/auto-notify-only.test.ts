@@ -10,6 +10,7 @@ import {
   FakeCommands,
   readEvents,
   runCca,
+  runCommand,
   seedUsage,
   setup,
   UNATTENDED,
@@ -118,6 +119,22 @@ describe("notifyOnly: decide as always, tell instead of swapping", () => {
     // Then
     expect(await activeId(lab)).toBe("a");
     expect(commands.messages).toHaveLength(1);
+  });
+
+  it("given notifyOnly on and an exit due, when cca limit-hit runs, then it answers swap with swapped=false and says notify-only, not another run", async () => {
+    // Given
+    const { lab, commands } = await overThreshold({ notifyOnly: true });
+
+    // When
+    const run = await runCommand(lab, commands, ["limit-hit", "--json"]);
+
+    // Then
+    const answer = JSON.parse(run.out.join(""));
+    expect(run.exitCode).toBe(0);
+    expect(answer).toMatchObject({ action: "swap", swapped: false, to: "b", notifyOnly: true });
+    expect(answer.message).toContain("notify-only is on");
+    expect(answer.message).not.toContain("another run");
+    expect(await activeId(lab)).toBe("a");
   });
 
   it("given a decision to keep, when notifyOnly is on, then it behaves as always and sends nothing", async () => {

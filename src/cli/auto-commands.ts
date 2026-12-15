@@ -1064,6 +1064,8 @@ export interface LimitHitAnswer {
   /** When the first limited account comes back (ISO), in `wait`; null otherwise or when unknown. */
   readonly firstReturnAt: string | null;
   readonly message: string;
+  /** true (only then present) = a swap was decided but notify-only is on, so it was not made. */
+  readonly notifyOnly?: true;
 }
 
 /** Maps what the unattended run came to onto the answer and the exit code (0 decided, 1 swap failed, 2 not authorized). */
@@ -1101,6 +1103,18 @@ function limitHitAnswer(
           message: `The swap from ${decision.from ?? "?"} to ${decision.to} did not complete (${outcome}); the slot was left as it was.`,
         },
         exitCode: 1,
+      };
+    }
+    if (run.result.notifyOnly === true) {
+      return {
+        body: {
+          ...common,
+          action: "swap",
+          swapped: false,
+          notifyOnly: true,
+          message: `The swap from ${decision.from ?? "?"} to ${decision.to} was not made: notify-only is on, so it was only announced.`,
+        },
+        exitCode: 0,
       };
     }
     // `outcome` null: another run held the lock and delivered (or is delivering) it; the active account tells which.
