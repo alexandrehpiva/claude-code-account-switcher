@@ -25,6 +25,8 @@ export const AppFeature = {
   SettingsJson: "settings-json",
   /** `--json` on `auto install-schedule|uninstall-schedule`, `guard install-schedule|uninstall-schedule`, `router install|uninstall`. */
   SchedulerJson: "scheduler-json",
+  /** `cca auto decisions`, the new fields of `auto status` and `auto simulate --with`: read-only explanation of the automatic swap. */
+  AutoExplain: "auto-explain",
 } as const;
 export type AppFeatureName = (typeof AppFeature)[keyof typeof AppFeature];
 
@@ -55,6 +57,11 @@ export const FEATURE_COMMANDS: Readonly<Record<AppFeatureName, readonly (readonl
     ["guard", "uninstall-schedule"],
     ["router", "install"],
     ["router", "uninstall"],
+  ],
+  [AppFeature.AutoExplain]: [
+    ["auto", "decisions"],
+    ["auto", "status"],
+    ["auto", "simulate"],
   ],
 };
 
