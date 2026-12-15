@@ -2,7 +2,12 @@
 // from how full the active account is, how fast it is filling and how close that is to an exit.
 import type { AutoConfig } from "./auto-config.js";
 import { type CheckPaceParams, CLOSE_BAND_SECONDS, floorSeconds, intervalByDistance } from "./check-pace.js";
-import { UnattendedAction, type UnattendedDecision, WorstWindow } from "./unattended-decision.js";
+import {
+  UnattendedAction,
+  type UnattendedDecision,
+  UnattendedReason,
+  WorstWindow,
+} from "./unattended-decision.js";
 
 const MS_PER_SECOND = 1000;
 /** Margin (s) after the first account's return before measuring it: the reset must have passed by then. */
@@ -94,12 +99,14 @@ function waitingInterval(
 
 /**
  * Interval after a decision: reads the exit plan; with no plan (nothing evaluated) it is `unknown`. `now` lets a
- * waiting decision line the next check up with the instant the first account returns.
+ * waiting decision line the next check up with the instant the first account returns. `holdExitPercent`: while a
+ * priority holds its account the exit point is the priority's stop percent (100 by default), not the rule's.
  */
 export function checkIntervalAfter(
   decision: UnattendedDecision,
   params: CheckIntervalParams,
   now?: Date,
+  holdExitPercent?: number,
 ): CheckInterval {
   const { plan, fromWorst } = decision;
   if (decision.action === UnattendedAction.Wait) return waitingInterval(decision, params, now);
@@ -108,7 +115,12 @@ export function checkIntervalAfter(
   return nextCheckInterval(
     {
       worstPercent: fromWorst?.percent ?? null,
-      exitPercent: plan === null ? 0 : Math.min(plan.exitAtPercent, plan.ceilingPercent),
+      exitPercent:
+        decision.reason === UnattendedReason.PriorityHold && holdExitPercent !== undefined
+          ? holdExitPercent
+          : plan === null
+            ? 0
+            : Math.min(plan.exitAtPercent, plan.ceilingPercent),
       ratePerMinute: plan?.ratePerMinute ?? null,
       blocked: fromWorst?.window === WorstWindow.Blocked,
       waiting: false,

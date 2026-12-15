@@ -3,6 +3,8 @@ import type { AutoConfig } from "../auto/auto-config.js";
 import { AutoConfigStore, defaultAutoConfig, withEnvOverrides } from "../auto/auto-config.js";
 import type { CommandRunner } from "../auto/command-runner.js";
 import { discoverOpenFolders } from "../auto/open-folders.js";
+import { decideWithPriority } from "../auto/priority-decision.js";
+import { isGuardPaused, priorityStoreOf } from "../auto/priority-run.js";
 import {
   decideUnattended,
   UnattendedAction,
@@ -114,7 +116,7 @@ export class ClaudeCapacityJudge implements ClaudeCapacity {
     const config = withEnvOverrides(await loadAutoConfig(paths), this.deps.env ?? {});
     const open = await discoverOpenFolders(commands, this.deps.platform);
     const { policy } = await new PolicyStore(paths.policyFile).load();
-    const decision = decideUnattended({
+    const input = {
       config,
       views: snapshot.views,
       activeAccountId: activeId,
@@ -126,6 +128,13 @@ export class ClaudeCapacityJudge implements ClaudeCapacity {
       folders: open.folders,
       foldersUnknown: open.unknown,
       lastSwapAt: null,
+    };
+    // A priority in force changes what "is there room elsewhere?" means: the same decision the run applies.
+    const { decision } = decideWithPriority({
+      input,
+      base: decideUnattended(input),
+      priority: (await priorityStoreOf(paths).load()).priority,
+      guardPaused: await isGuardPaused(paths),
     });
     return {
       decided: decision.reason !== UnattendedReason.NoActiveAccount,
