@@ -9,7 +9,12 @@ import {
   PressureMode,
 } from "./balance-decision.js";
 import { AutoMode, type AutoModes } from "./modes-store.js";
-import { decideUnattended, type UnattendedDecision, type UnattendedInput } from "./unattended-decision.js";
+import {
+  decideUnattended,
+  holdForManualSwap,
+  type UnattendedDecision,
+  type UnattendedInput,
+} from "./unattended-decision.js";
 
 export type DecideFn = (input: UnattendedInput) => UnattendedDecision;
 
@@ -52,7 +57,7 @@ export function chooseDecider(
   const mode = effectiveAutoMode(modes, env);
   if (mode === AutoMode.Balance) {
     const params = balanceParamsOf(modes);
-    return { mode, decide: (input) => decideBalanced(input, params) };
+    return { mode, decide: (input) => holdForManualSwap(input, decideBalanced(input, params)) };
   }
   return { mode, decide: decideUnattended };
 }

@@ -314,7 +314,7 @@ log.
 `action` is `keep`, `swap` or `undecided`. `reason` is the stable code of the decision (`exit-threshold`,
 `exit-ceiling`, `exit-projected`, `exit-blocked`, `stay-near-reset`, `burn-expiring`, `harvest-expiring`,
 `return-preferred`, `no-lighter`, `all-spent`, `min-interval`, `guard-paused`, `active-within-limit`, and the new
-`balance-spread`, `priority-hold`, `priority-enter`, `priority-return`, `priority-ended`,
+`balance-spread`, `manual-swap-respected`, `priority-hold`, `priority-enter`, `priority-return`, `priority-ended`,
 `priority-blocked-by-folder`). A code is never renamed or removed. `origin` is absent on events written by older
 versions. `message` is an English sentence for people; never parse it.
 

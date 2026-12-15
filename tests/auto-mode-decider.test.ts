@@ -146,4 +146,20 @@ describe("the numeric example of the balance mode", () => {
     // Then
     expect(decision.action).toBe(UnattendedAction.Keep);
   });
+
+  it("given the owner swapped by hand a minute ago and respectManualMinutes is on, when balance wants to move, then it is held", () => {
+    // Given
+    const input = example({ bWeek: 33, bWeekResetsInHours: 120 });
+    const now = input.now.getTime();
+
+    // When
+    const decision = chooseDecider(modesWith({ mode: AutoMode.Balance }), {}).decide({
+      ...input,
+      manualSwap: { at: new Date(now - 60_000), minutes: 30 },
+    });
+
+    // Then
+    expect(decision.action).toBe(UnattendedAction.Keep);
+    expect(decision.reason).toBe(UnattendedReason.ManualSwapRespected);
+  });
 });

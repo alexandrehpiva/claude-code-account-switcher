@@ -64,6 +64,8 @@ export const UnattendedReason = {
   /** The active account could not be measured for several runs in a row; another one has real headroom in both windows. */
   ExitUnmeasured: "exit-unmeasured",
   ActiveWithinLimit: "active-within-limit",
+  /** The owner swapped by hand a moment ago (`respectManualMinutes`): a move that could wait is held. */
+  ManualSwapRespected: "manual-swap-respected",
   ActiveReserved: "active-reserved",
   MinInterval: "min-interval",
   /** The active account's worst window reached the threshold. */
@@ -212,6 +214,18 @@ export interface UnattendedInput {
   readonly burnProfiles?: ReadonlyMap<AccountId, BurnProfile>;
   /** Consecutive runs in which the active account could not be measured (`auto-state.json`); absent = 0. */
   readonly unmeasuredRounds?: number;
+  /**
+   * The last swap was made by the owner, by hand, and `respectManualMinutes` is on: a move that could wait is held for
+   * that long after it. Absent or null = the rule is off or there is no manual swap to respect.
+   */
+  readonly manualSwap?: ManualSwapRespect | null;
+}
+
+export interface ManualSwapRespect {
+  /** When the manual swap finished. */
+  readonly at: Date;
+  /** `respectManualMinutes` (greater than 0). */
+  readonly minutes: number;
 }
 
 /**
@@ -229,6 +243,7 @@ export function isDeliberateKeep(decision: UnattendedDecision): boolean {
     case UnattendedReason.BurnExpiring:
     case UnattendedReason.ActiveReserved:
     case UnattendedReason.MinInterval:
+    case UnattendedReason.ManualSwapRespected:
     case UnattendedReason.PriorityHold:
       return true;
     case UnattendedReason.NoLighterAccount:
@@ -312,7 +327,7 @@ export interface UnattendedDecision {
  * It respects the minimum interval and the active account's reservation (blocked ignores both).
  */
 export function decideUnattended(input: UnattendedInput): UnattendedDecision {
-  const decision = decideCore(input);
+  const decision = holdForManualSwap(input, decideCore(input));
   if (decision.to === null) return decision;
   // The destination is chosen: the eligible accounts that ranked below it were passed over, not ruled out.
   const known = new Set(decision.rejected.map((entry) => entry.accountId));
@@ -322,6 +337,54 @@ export function decideUnattended(input: UnattendedInput): UnattendedDecision {
   return passedOver.length === 0
     ? decision
     : { ...decision, rejected: [...decision.rejected, ...passedOver] };
+}
+
+/** Moves that can wait: the owner's manual swap is not undone by them. The urgent exits are not in this list. */
+const HOLDABLE_REASONS: ReadonlySet<string> = new Set([
+  UnattendedReason.ExitThreshold,
+  UnattendedReason.ExitProjected,
+  UnattendedReason.ReturnPreferred,
+  UnattendedReason.HarvestExpiring,
+  UnattendedReason.HarvestReturn,
+  UnattendedReason.BalanceSpread,
+]);
+
+/**
+ * `respectManualMinutes`: within that many minutes after a swap the owner made by hand, every move that is not urgent
+ * is held (`manual-swap-respected`): the exit by threshold or by an early projection, the return to the preferred
+ * class, the harvest and its return, the balance move. A blocked account, the absolute ceiling, a projection that
+ * overflows or is about to run out, and a limit just reported stay urgent and are never held.
+ */
+export function holdForManualSwap(input: UnattendedInput, decision: UnattendedDecision): UnattendedDecision {
+  const respect = input.manualSwap;
+  if (respect === null || respect === undefined || respect.minutes <= 0) return decision;
+  if (decision.action !== UnattendedAction.Swap || !HOLDABLE_REASONS.has(decision.reason)) return decision;
+  const since = Math.max(0, input.now.getTime() - respect.at.getTime());
+  const left = respect.minutes * MS_PER_MINUTE - since;
+  if (left <= 0 || isUrgentMove(input, decision)) return decision;
+  const minutesLeft = Math.ceil(left / MS_PER_MINUTE);
+  return {
+    ...decision,
+    action: UnattendedAction.Keep,
+    reason: UnattendedReason.ManualSwapRespected,
+    to: null,
+    toWorst: null,
+    toRunway: null,
+    followUpSoon: false,
+    message: `You swapped by hand ${describeDuration(since)} ago; keeping the account for ${minutesLeft} more min. Held: ${decision.message}`,
+  };
+}
+
+/** A move off the active account that cannot wait for the manual swap to age: the limit is hit or about to be. */
+function isUrgentMove(input: UnattendedInput, decision: UnattendedDecision): boolean {
+  const plan = decision.plan;
+  if (input.limitHit === true) return true;
+  if (plan === null) return false;
+  if ((decision.fromWorst?.percent ?? 0) >= plan.ceilingPercent) return true;
+  if (plan.reachesExitBeforeNextCheck === true) return true;
+  if (plan.projectionExceeds && plan.projectedPercent !== null && plan.projectedPercent >= FULL_PERCENT)
+    return true;
+  return exhaustionImminent(plan, imminentLeadMinutes(input.config));
 }
 
 function decideCore(input: UnattendedInput): UnattendedDecision {
