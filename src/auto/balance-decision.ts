@@ -65,9 +65,9 @@ export interface BalanceParams {
 
 /** Calibrated on synthetic loads (see tools/sim/README.md): not a measurement of real accounts. */
 export const DEFAULT_BALANCE_PARAMS: BalanceParams = {
-  spreadPoints: 15,
-  floorPercent: 10,
-  weekWeight: 1,
+  spreadPoints: 25,
+  floorPercent: 15,
+  weekWeight: 1.5,
   pressureMode: PressureMode.Max,
   minMinutesBetweenSwaps: null,
   weekExpiryEnabled: true,

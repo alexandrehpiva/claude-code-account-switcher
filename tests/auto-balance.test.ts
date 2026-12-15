@@ -35,8 +35,22 @@ describe("which decision a process uses", () => {
   });
 });
 
+describe("the calibrated defaults", () => {
+  it("given the shipped defaults, when they are read, then they are the values the simulator chose", () => {
+    // When / Then
+    expect(DEFAULT_BALANCE_PARAMS).toEqual({
+      spreadPoints: 25,
+      floorPercent: 15,
+      weekWeight: 1.5,
+      pressureMode: PressureMode.Max,
+      minMinutesBetweenSwaps: null,
+      weekExpiryEnabled: true,
+    });
+  });
+});
+
 describe("pressure of an account", () => {
-  const params = DEFAULT_BALANCE_PARAMS;
+  const params = { ...DEFAULT_BALANCE_PARAMS, weekWeight: 1 };
 
   it("given the 5 h window at 30% and the week at 50%, when the mode is max, then the pressure is the week's", () => {
     // When
@@ -216,7 +230,7 @@ describe("balancing the load", () => {
     // Given
     const input = balanceInput({
       active: "a",
-      accounts: { a: calm(50), b: { ...calm(100), blocked: true }, c: calm(30) },
+      accounts: { a: calm(60), b: { ...calm(100), blocked: true }, c: calm(30) },
     });
 
     // When
