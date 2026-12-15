@@ -50,6 +50,7 @@ import {
 } from "../auto/auto-config.js";
 import { AutoStateStore } from "../auto/auto-state.js";
 import { type CommandRunner, realCommandRunner } from "../auto/command-runner.js";
+import { parseDecisionsLimit, readDecisions } from "../auto/decisions-reader.js";
 import { describeTickStatus, gapLine, recordTick, tickStatus } from "../auto/heartbeat.js";
 import { trimLogFile } from "../auto/log-retention.js";
 import { RunLock } from "../auto/run-lock.js";
@@ -70,7 +71,9 @@ import {
   simulateUnattended,
   simulationJson,
 } from "../auto/simulate.js";
+import { settingsOverride } from "../auto/simulate-with.js";
 import { SMART_SWAP_PARAMETERS, type SmartSwapParameter } from "../auto/smart-swap-parameters.js";
+import { statusExtras } from "../auto/status-extras.js";
 import { SWAP_LOCK_WAIT_MS } from "../auto/swap-delivery.js";
 import { UnattendedAction } from "../auto/unattended-decision.js";
 import {
@@ -799,6 +802,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
                 silent: tick.silent,
                 nextCheckAt: state.nextCheckAt,
                 lastMeasuredAt: state.lastMeasuredAt,
+                ...(await statusExtras({ eventsFile: paths.eventsFile, config, env: env() })),
               },
               null,
               JSON_INDENT,
@@ -813,6 +817,33 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
       } catch (error) {
         io.err(error instanceof UserFacingError ? error.message : "could not read the auto state");
         setExitCode(2);
+      }
+    });
+
+  auto
+    .command("decisions")
+    .description(
+      "Lists the latest decisions of the automatic swap, newest first, with the code of each reason. Read-only.",
+    )
+    .option("--limit <n>", "how many to list (1 to 200, default 20)")
+    .option("--json", "stable JSON output; a failure is an error envelope")
+    .action(async (options: { limit?: string; json?: boolean }) => {
+      const json = options.json === true;
+      try {
+        const limit = parseDecisionsLimit(options.limit);
+        const decisions = await readDecisions(resolvePaths(deps.env).eventsFile, limit);
+        if (json) {
+          io.out(JSON.stringify({ version: OUTPUT_VERSION, decisions }, null, JSON_INDENT));
+          return;
+        }
+        if (decisions.length === 0) io.out("No decisions recorded yet.");
+        for (const entry of decisions) {
+          io.out(
+            `${entry.at}  ${entry.action}  ${entry.reason}  ${entry.from ?? "-"} -> ${entry.to ?? "-"}${entry.applied ? "  applied" : ""}`,
+          );
+        }
+      } catch (error) {
+        failCommand({ io, setExitCode }, json, error, "could not read the decisions", 2);
       }
     });
 
@@ -857,17 +888,32 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
         "run a synthetic scenario (fictional accounts, fast-moving usage) instead of the current state",
       ).choices(SCENARIO_NAMES),
     )
-    .option("--json", "stable JSON output")
-    .action(async (options: { json?: boolean; scenario?: ScenarioName }) => {
+    .option(
+      "--with <key=value>",
+      "apply a setting in memory over the saved ones before simulating, as if it were saved (repeatable; see cca settings schema); nothing is written",
+      (value: string, previous: string[]) => [...previous, value],
+      [] as string[],
+    )
+    .option("--json", "stable JSON output; a failure is an error envelope")
+    .action(async (options: { json?: boolean; scenario?: ScenarioName; with: string[] }) => {
       try {
+        const override = options.with.length === 0 ? undefined : settingsOverride(options.with);
+        const configure = override?.apply;
+        const used = override === undefined ? {} : { with: override.used };
+        const withLine = override === undefined ? [] : [`With: ${describeWith(override.used)}.`];
         if (options.scenario !== undefined) {
           const timeZone = deps.timeZone ?? DEFAULT_TIME_ZONE;
           const scenario = await simulateScenario(
-            { paths: resolvePaths(deps.env), clock, env: env() },
+            {
+              paths: resolvePaths(deps.env),
+              clock,
+              env: env(),
+              ...(configure === undefined ? {} : { configure }),
+            },
             options.scenario,
           );
-          if (options.json === true) io.out(JSON.stringify(scenario, null, JSON_INDENT));
-          else for (const line of formatScenario(scenario, timeZone)) io.out(line);
+          if (options.json === true) io.out(JSON.stringify({ ...scenario, ...used }, null, JSON_INDENT));
+          else for (const line of [...withLine, ...formatScenario(scenario, timeZone)]) io.out(line);
           return;
         }
         // No runtime.context(): it builds the swapper and the Keychain, and the simulation touches neither.
@@ -879,15 +925,15 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
           timeZone,
           env: env(),
           platform,
+          ...(configure === undefined ? {} : { configure }),
         });
         if (options.json === true) {
-          io.out(JSON.stringify(simulationJson(simulation), null, JSON_INDENT));
+          io.out(JSON.stringify({ ...simulationJson(simulation), ...used }, null, JSON_INDENT));
         } else {
-          for (const line of formatSimulation(simulation, timeZone)) io.out(line);
+          for (const line of [...withLine, ...formatSimulation(simulation, timeZone)]) io.out(line);
         }
       } catch (error) {
-        io.err(error instanceof UserFacingError ? error.message : "could not simulate");
-        setExitCode(2);
+        failCommand({ io, setExitCode }, options.json === true, error, "could not simulate", 2);
       }
     });
 
@@ -1082,6 +1128,12 @@ function describeConfig(config: AutoConfig, env: Readonly<Record<string, string 
     `Harvest: another account's week resetting within ${config.harvestWeekHours} h (default ${DEFAULT_HARVEST_WEEK_HOURS}) with at least ${config.harvestMinSlackPercent}% leftover (default ${DEFAULT_HARVEST_MIN_SLACK_PERCENT}%)`,
   ];
   return lines.join("\n");
+}
+
+function describeWith(used: Readonly<Record<string, boolean | number | string>>): string {
+  return Object.entries(used)
+    .map(([key, value]) => `${key}=${String(value)}`)
+    .join(", ");
 }
 
 function eventOf(

@@ -51,6 +51,8 @@ const journalSchema = z.object({
   origin: z.enum(ORIGIN_VALUES).optional(),
   /** Who asked for the swap when it did not come from a terminal (an agent through the MCP server); a label, never a secret. */
   requestedBy: z.string().nullable().default(null),
+  /** Code of the automatic decision that caused the swap (`exit-threshold`...). Optional: absent in older journals and in manual swaps. */
+  reasonCode: z.string().optional(),
 });
 export type JournalRecord = z.infer<typeof journalSchema>;
 
@@ -63,6 +65,7 @@ export interface NewJournal {
   readonly undoOf?: string;
   readonly origin?: OriginName;
   readonly requestedBy?: string;
+  readonly reasonCode?: string;
 }
 
 function compactStamp(date: Date): string {
@@ -101,6 +104,7 @@ export class JournalStore {
       undoneBy: null,
       ...(entry.origin === undefined ? {} : { origin: entry.origin }),
       requestedBy: entry.requestedBy ?? null,
+      ...(entry.reasonCode === undefined ? {} : { reasonCode: entry.reasonCode }),
     };
     await this.save(record);
     return record;

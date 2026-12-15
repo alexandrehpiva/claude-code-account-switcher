@@ -121,6 +121,7 @@ export interface DeliveryParams {
         pollMs: number;
         sleep: (ms: number) => Promise<void>;
         origin: OriginName;
+        reasonCode: string;
       },
     ): Promise<SwapReport>;
     loadState(): Promise<{ activeAccountId: string | null }>;
@@ -245,6 +246,7 @@ async function persist(params: DeliveryParams, to: string): Promise<DeliveryResu
       pollMs: RUN_LOCK_POLL_MS,
       sleep,
       origin: params.origin,
+      reasonCode: params.decision.reason,
     });
     const code = deliveryCodeOf(report);
     if (code === DeliveryCode.RolledBackOverwritten) overwrites += 1;

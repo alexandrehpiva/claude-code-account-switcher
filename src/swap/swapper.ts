@@ -86,6 +86,8 @@ export interface SwapOptions extends LockWait {
   readonly origin?: OriginName;
   /** Which agent asked, through the MCP server (a label, never a secret); recorded in the journal. */
   readonly requestedBy?: string;
+  /** Code of the automatic decision behind the swap; recorded in the journal as `reasonCode`. */
+  readonly reasonCode?: string;
 }
 
 export interface PlanLine {
@@ -439,6 +441,7 @@ export class HotSwapper {
         origin: options.origin ?? Origin.ManualSwap,
         ...(undoOf === undefined ? {} : { undoOf }),
         ...(options.requestedBy === undefined ? {} : { requestedBy: options.requestedBy }),
+        ...(options.reasonCode === undefined ? {} : { reasonCode: options.reasonCode }),
       });
       const context: RunContext = {
         journal,

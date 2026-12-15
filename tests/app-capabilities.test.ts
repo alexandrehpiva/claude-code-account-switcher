@@ -31,6 +31,23 @@ describe("cca capabilities", () => {
     });
   });
 
+  it("given the app protocol, when listing features, then auto-explain is there and the earlier ones are unchanged", () => {
+    // Given / When
+    const features = supportedFeatures();
+    // Then
+    expect(features).toEqual([
+      "usage-tokens",
+      "error-json",
+      "swap-json",
+      "app-confirm",
+      "account-events",
+      "account-manage",
+      "settings-json",
+      "scheduler-json",
+      "auto-explain",
+    ]);
+  });
+
   it("given no flag, when asking for capabilities, then it prints one readable line per fact", async () => {
     // Given
     const register = (program: Command, base: CaptureDeps) =>
