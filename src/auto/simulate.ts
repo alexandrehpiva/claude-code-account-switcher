@@ -17,6 +17,7 @@ import { type AutoConfig, AutoConfigStore, defaultAutoConfig, withEnvOverrides }
 import { AutoStateStore } from "./auto-state.js";
 import { describeRunwayMinutes, LoadSource, type RunwayEstimate } from "./capacity.js";
 import type { CommandRunner } from "./command-runner.js";
+import { manualSwapRespect } from "./manual-swap.js";
 import { labelOf } from "./messages.js";
 import { chooseDecider } from "./mode-decider.js";
 import { type AutoModes, readAutoModes } from "./modes-store.js";
@@ -150,6 +151,7 @@ export async function simulateUnattended(context: SimulationContext): Promise<Si
     timeZone,
     history: await new UsageHistoryStore(paths.usageHistoryFile).load(),
     harvest: state.harvest,
+    manualSwap: await manualSwapRespect(paths, clock, modes.respectManualMinutes),
   };
   // A priority in force sits over the rule, as in the monitor; read-only here (`apply: false` writes nothing).
   const evaluation = await evaluatePriority(

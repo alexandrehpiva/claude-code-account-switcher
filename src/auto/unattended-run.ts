@@ -35,6 +35,7 @@ import { type CheckInterval, CheckReason, checkIntervalAfter } from "./check-int
 import { MEASURE_GAP_SECONDS } from "./check-pace.js";
 import type { CommandRunner } from "./command-runner.js";
 import { announceIdentityIssues } from "./identity-alert.js";
+import { manualSwapRespect } from "./manual-swap.js";
 import {
   labelOf,
   measurementRecoveredText,
@@ -473,6 +474,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
     harvest: state.harvest,
     limitHit: context.limitHit === true,
     unmeasuredRounds,
+    manualSwap: await manualSwapRespect(paths, clock, modes.respectManualMinutes),
   };
   // A priority in force (cca priority start) sits over the rule: it holds its account, relays when its 5 h window
   // is full and comes back. The rule's own decision is computed first and stays the one used when it does not act.

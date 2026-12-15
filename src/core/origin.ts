@@ -37,6 +37,9 @@ export const ORIGIN_VALUES = [
   Origin.External,
 ] as const;
 
+/** Origins that are the owner's own choice of account (the terminal and the app's window): what `respectManualMinutes` protects. */
+export const MANUAL_ORIGINS: ReadonlySet<string> = new Set([Origin.ManualSwap, Origin.App]);
+
 /**
  * Origin of an unattended run from its flags (`client` wins, then `--limit-hit` over `--scheduled`, as for the
  * run-lock holder).
