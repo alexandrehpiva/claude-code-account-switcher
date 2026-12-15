@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- Automatic swap is on by default. With no `auto.json`, `cca` swaps accounts by itself when the one in use nears its limit, as if the file said `enabled` and `unattended` with `authorizedBy` `default`; nothing is written for it. The schedule (`cca auto install-schedule`) or the Claude Code limit hook still has to run `cca`; neither is installed for you. An `auto.json` that exists always wins: a file that is off, including one that never held an authorization, stays off, and a file that is on is not rewritten. A guard pause still beats it. Turn it off with `cca auto disable`. See `docs/adr/0003-auto-swap-on-by-default.md`.
+- `cca auto disable` with no `auto.json` now writes one with swapping off (it used to print "already off" and write nothing), and `--json` answers `changed` `true`. `cca settings schema` lists `autoSwap` with the default `true`. `cca auto install-schedule` warns only when the file says swapping is off.
+
+### Added
+
+- The notice `auto-default-on` in `cca auto status` and `cca auto config` (`--json` and a `Warning:` line) while there is no `auto.json`, and one notification on the first monitor run that acts on the default (marker `auto-default-on` in `auto-modes.json`, event `config.default-on`). `cca auto config` shows `Authorized by: default` with how to turn it off.
+- The feature `auto-default-on` in `cca capabilities`. See `docs/APP-PROTOCOL.md`, "Automatic swap on by default".
+
 ## [0.7.0] - 2026-12-15
 
 This release explains what the automatic swap does, makes the use of an expiring week a switch with a window you can set, adds priority by time and a few modes, and lets you keep an account out of automatic choices. A run with none of the new settings decides as before, with one change: the default week window is now 15 hours (see Changed).

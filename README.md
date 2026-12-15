@@ -151,7 +151,7 @@ Commands that touch your real login (`--live`) need an interactive terminal, you
 | `cca swap --undo --live`                                                                | Reverts the last swap.                                                                                                         |
 | `cca swap-log [--json]`                                                                 | Journal of every swap, without secrets, with who triggered it (`origin`).                                                      |
 | `cca auto [--measure] [--apply --live]`                                                 | Decides whether the active account should be swapped and shows the plan; `--apply` executes it.                                |
-| `cca auto enable \| disable \| config \| simulate`                                      | Authorizes or stops unattended swaps, shows the settings, previews the next decision.                                          |
+| `cca auto enable \| disable \| config \| simulate`                                      | Sets the parameters, turns unattended swaps off (on by default) or on again, shows the settings, previews the next decision.   |
 | `cca auto install-schedule \| uninstall-schedule`                                       | Adds or removes the scheduled job (launchd agent or systemd timer).                                                            |
 | `cca wake list \| run [--force] [--dry-run] \| clear`                                   | Sessions a limit stopped: what is on record, wake them after a swap (see [Waking stopped sessions](#waking-stopped-sessions)). |
 | `cca guard check \| status \| resume \| heal \| install-schedule \| uninstall-schedule` | Version watcher.                                                                                                               |
@@ -193,10 +193,11 @@ The `--json` document has `version`, `generatedAt`, `from`, `to`, `timeZone`, `c
 
 ## Auto-swap
 
-Unattended swapping is opt-in: nothing happens until you enable it and schedule it.
+Automatic swap is on by default: with no `auto.json`, `cca` swaps accounts by itself when the one in use nears its limit. What runs it is the schedule below (or the Claude Code limit hook), so install the schedule once; nothing else has to be enabled. To turn it off, run `cca auto disable` (it writes `auto.json` with swapping off; `cca auto enable` turns it back on, and sets the parameters). A file that says off is never switched on by `cca`, and a guard pause beats everything. The first scheduled run tells you once that it is on, and `cca auto status` warns while there is no file. See [docs/adr/0003-auto-swap-on-by-default.md](docs/adr/0003-auto-swap-on-by-default.md).
 
 ```sh
-cca auto enable [--threshold 90] [--authorized-by "note"]
+cca auto enable [--threshold 90] [--authorized-by "note"]   # sets parameters; also turns it on again after disable
+cca auto disable                 # turns automatic swap off (persists in auto.json)
 cca auto install-schedule        # scheduled tick every 60 seconds; --every changes it (minimum 30)
 cca auto config                  # shows the authorization and parameters
 cca auto status                  # last scheduled tick, next check; warns when the monitor is silent
@@ -400,7 +401,7 @@ Each account is a credential (a Keychain item on macOS, a `.credentials.json` lo
 - A swap writes a journal before each step, backs up what was in the default login and restores it if anything fails. `cca swap --undo --live` goes back to the previous account.
 - `cca status`, `cca choose`, `cca swap --dry-run`, `cca auto` without `--apply`, `cca auto simulate` and `cca policy check` never write to your Claude Code login or the vault. (`cca auto simulate` writes nothing at all.)
 - Importing a credential from another live folder is refused by default: it would leave the same refresh token alive in two places and the first renewal would break the other. `cca vault login` makes an independent login instead.
-- Real swaps need `--live`, an interactive terminal and the confirmation word. The only exception is unattended swapping that you explicitly enabled with `cca auto enable`. A guard pause beats it.
+- Real swaps need `--live`, an interactive terminal and the confirmation word. The only exception is unattended swapping, which is on by default and that you can turn off with `cca auto disable`. A guard pause beats it.
 - The optional local router listens on loopback only, forwards to a fixed Anthropic address, refuses requests with an `Origin` header or a foreign `Host`, and never stores or logs a credential.
 
 The threat model and every invariant are in [docs/SECURITY-MODEL.md](docs/SECURITY-MODEL.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
@@ -457,10 +458,9 @@ Follow these steps in order. Stop and ask the human whenever a step says so.
    cca swap <id> --dry-run
    ```
 
-6. Enable unattended swapping only if the human asks for it, then schedule it (tell the human that `burnExpiring` is on by default and how to turn it off):
+6. Automatic swap is on by default, so schedule it (tell the human that it is on, that `burnExpiring` is on by default, and how to turn them off: `cca auto disable`, `cca auto config --no-burn-expiring`). Run `cca auto enable --authorized-by "<who asked, where>"` only to record who asked or to set parameters:
 
    ```sh
-   cca auto enable --authorized-by "<who asked, where>"
    cca auto install-schedule
    cca guard install-schedule
    ```

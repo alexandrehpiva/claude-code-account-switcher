@@ -89,27 +89,29 @@ A code never changes meaning and is never removed; new ones are added.
     "auto-explain",
     "week-expiry",
     "auto-modes",
-    "priority"
+    "priority",
+    "auto-default-on"
   ]
 }
 ```
 
 `protocol` changes only on a breaking change of this document. A feature is listed only if its commands exist.
 
-| Feature          | Commands                                                                                                                                                         |
-| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `usage-tokens`   | `usage tokens --json`                                                                                                                                            |
-| `error-json`     | every `--json` / `--events` failure is the envelope                                                                                                              |
-| `swap-json`      | `swap [<id>] [--undo] [--dry-run] --json`                                                                                                                        |
-| `app-confirm`    | the confirmation of the app mode                                                                                                                                 |
-| `account-events` | `account add --events jsonl`                                                                                                                                     |
-| `account-manage` | `account rename`, `account set-class`, `account remove`, `account add --replace`                                                                                 |
-| `settings-json`  | `settings get`, `settings set`, `settings schema`, `auto enable`, `auto disable`, `policy set`                                                                   |
-| `scheduler-json` | `--json` on `auto` and `guard` `install-schedule` and `uninstall-schedule`, and on `router install` and `router uninstall`                                       |
-| `auto-explain`   | `auto decisions --json`, the new fields of `auto status --json`, `reasonCode` in `swap-log --json`, `auto simulate --with`                                       |
-| `week-expiry`    | the setting `weekExpiryEnabled`, the 5-hour step of `harvestWeekHours` and `nearResetWeekHours` (`step` in the schema), `auto config`                            |
-| `auto-modes`     | the settings `autoMode`, `notifyOnly`, `respectManualMinutes`, `balance.*`, `account set-auto-swap`, `excludedFromAuto` in `status`, the `mode` of `auto status` |
-| `priority`       | `priority start`, `priority stop`, `priority extend` and `priority status`                                                                                       |
+| Feature           | Commands                                                                                                                                                            |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `usage-tokens`    | `usage tokens --json`                                                                                                                                               |
+| `error-json`      | every `--json` / `--events` failure is the envelope                                                                                                                 |
+| `swap-json`       | `swap [<id>] [--undo] [--dry-run] --json`                                                                                                                           |
+| `app-confirm`     | the confirmation of the app mode                                                                                                                                    |
+| `account-events`  | `account add --events jsonl`                                                                                                                                        |
+| `account-manage`  | `account rename`, `account set-class`, `account remove`, `account add --replace`                                                                                    |
+| `settings-json`   | `settings get`, `settings set`, `settings schema`, `auto enable`, `auto disable`, `policy set`                                                                      |
+| `scheduler-json`  | `--json` on `auto` and `guard` `install-schedule` and `uninstall-schedule`, and on `router install` and `router uninstall`                                          |
+| `auto-explain`    | `auto decisions --json`, the new fields of `auto status --json`, `reasonCode` in `swap-log --json`, `auto simulate --with`                                          |
+| `week-expiry`     | the setting `weekExpiryEnabled`, the 5-hour step of `harvestWeekHours` and `nearResetWeekHours` (`step` in the schema), `auto config`                               |
+| `auto-modes`      | the settings `autoMode`, `notifyOnly`, `respectManualMinutes`, `balance.*`, `account set-auto-swap`, `excludedFromAuto` in `status`, the `mode` of `auto status`    |
+| `priority`        | `priority start`, `priority stop`, `priority extend` and `priority status`                                                                                          |
+| `auto-default-on` | automatic swap is on when there is no `auto.json`; `auto disable` writes the file; the notice `auto-default-on`; `autoSwap` defaults to `true` in `settings schema` |
 
 ## The confirmation (app mode)
 
@@ -258,6 +260,10 @@ cca settings set <key> <value> [--json | --events jsonl]
 `burnExpiring` when `CCA_AUTO_BURN_EXPIRING` forces another value for that process. `set` validates first and
 writes only if valid: `{"version":1,"key","value","previous","changed"}`.
 
+`autoSwap` defaults to `true` (feature `auto-default-on`; see "Automatic swap on by default"): with no `auto.json`,
+`get` shows `value` `true` and `isDefault` `true`, and the schema lists `"default": true`. An app that shows the default
+from the schema shows it as on.
+
 Settings that give `cca` more power to act alone need the app mode, so the owner confirms: `autoSwap=true`
 (`auto-swap-enable`), `wake.mode=resume` and any `wake.prompt` (`settings-grant`). Without `--events jsonl` they are
 refused as `not-confirmed` (`detail.reason` `confirmation-required`). Turning things off needs no confirmation.
@@ -272,7 +278,9 @@ Keys: `autoSwap`, `thresholdPercent`, `minMinutesBetweenSwaps`, `preferClass`, `
 
 `enable` keeps all its options and its terminal behaviour (no confirmation, as before). With `--events jsonl` it
 asks (`auto-swap-enable`); with `--json` alone it follows the terminal rule. Results
-`{"version":1,"enabled":true,"thresholdPercent"}` and `{"version":1,"enabled":false,"changed"}`.
+`{"version":1,"enabled":true,"thresholdPercent"}` and `{"version":1,"enabled":false,"changed"}`. With the feature
+`auto-default-on`, `disable` on a missing `auto.json` writes the file (off) and answers `changed` `true`; on a file that
+is already off it writes nothing and answers `changed` `false`.
 
 ### `cca policy set --policy <json> [--json | --events jsonl]`
 
@@ -416,6 +424,46 @@ pair without `=` or with an empty key is `invalid-input`; a key that does not ex
 settings set would refuse is `invalid-value`. A key given twice keeps the last value. Nothing is written. The answer is
 the usual simulation, plus `with` (key to the value used) only when `--with` was given; without it the answer has no
 `with` field.
+
+## Automatic swap on by default (`auto-default-on`)
+
+Present when the feature `auto-default-on` is listed. The automatic swap (the unattended swap, with `enabled` and
+`unattended`) is on when there is no `auto.json`. Nothing is written for that: the default lives in `cca`.
+
+| Situation                          | What `cca` does                                                                                                       |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| No `auto.json`                     | Automatic swap is on. `auto config --json` shows `enabled` and `unattended` `true`, `authorizedBy` `"default"`.       |
+| `auto.json` with `enabled` `true`  | On, as the file says. Never rewritten by this feature.                                                                |
+| `auto.json` with `enabled` `false` | Off, as the file says. Never switched on by this feature, whatever `authorizedBy` holds (including `null`).           |
+| `auto disable` with no file        | Writes `auto.json` with `enabled` and `unattended` `false` and `authorizedBy` `null`, everything else at the default. |
+| `auto enable` after that           | On again; `authorizedBy` is `"the user, via cca auto enable"` unless `--authorized-by` says otherwise.                |
+
+The guard pause still wins over everything: while paused, nothing is swapped, on or off.
+
+`authorizedBy` `"default"` is what a file holds when it was first created from the default by a command that writes it
+(`settings set`, `auto config --burn-expiring`, the `cca_setting` tool). `settings set autoSwap false` on a missing file
+writes it off with `authorizedBy` `null`. Writing `autoSwap` `true` keeps the confirmation of the app mode.
+
+The notice `auto-default-on` is in `notices` of `auto status --json` and `auto config --json` (and a `Warning:` line in
+the text output) while there is no `auto.json`:
+
+```json
+{
+  "code": "auto-default-on",
+  "at": "...",
+  "message": "Automatic swap is on by default. cca swaps accounts by itself when the one in use nears its limit. To turn it off: cca auto disable."
+}
+```
+
+It is built from the files every time, so it needs nothing written, and it is gone as soon as a file exists (written by
+any command). The first run of the monitor that acts on the default (a scheduled run, the limit hook or a client with
+`--apply`, with no `auto.json`) also tells the owner once, as a notification with the same text: it writes the marker
+`auto-default-on` in `auto-modes.json` first, then the event `config.default-on` (`reason` `auto-default-on`), then sends
+the notification. The marker keeps it from repeating, and a notification that fails is not retried and never stops the
+run. Commands that only read never announce anything.
+
+An older `cca` knows none of this: with no `auto.json` it swaps nothing, and the file `auto disable` writes has exactly
+the fields an older `cca` accepts.
 
 ## Week that is about to expire (`week-expiry`)
 

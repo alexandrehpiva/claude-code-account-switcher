@@ -454,11 +454,11 @@ Notify-only is not a rule of this list: it changes whether the decision is carri
 
 The modes and the priority are kept in files of their own, next to the strict `auto.json`.
 
-| File                     | Content                                                                                                                                                                                                                                         |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `auto-modes.json`        | `version` (1), `mode`, `notifyOnly`, `respectManualMinutes`, `weekExpiryEnabled`, `balance` (`spreadPoints`, `floorPercent`, `weekWeight`), `excludedAccounts` and `migrations` (markers such as `week-window-15`). Missing file: the defaults. |
-| `priority.json`          | The priority in force: account, start, deadline, stop percent, phase and since when, what it waits for, where the slot is in a relay, when it returns, who started it. Removed when the priority ends.                                          |
-| `priority-last-end.json` | How the last priority ended: account, instant and reason.                                                                                                                                                                                       |
+| File                     | Content                                                                                                                                                                                                                                                               |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `auto-modes.json`        | `version` (1), `mode`, `notifyOnly`, `respectManualMinutes`, `weekExpiryEnabled`, `balance` (`spreadPoints`, `floorPercent`, `weekWeight`), `excludedAccounts` and `migrations` (markers such as `week-window-15` and `auto-default-on`). Missing file: the defaults. |
+| `priority.json`          | The priority in force: account, start, deadline, stop percent, phase and since when, what it waits for, where the slot is in a relay, when it returns, who started it. Removed when the priority ends.                                                                |
+| `priority-last-end.json` | How the last priority ended: account, instant and reason.                                                                                                                                                                                                             |
 
 All three are written atomically with mode `0600`, under a lock. A missing file means the defaults (or no priority). `cca` never throws on them in the monitor: a broken, unreadable or newer file reads as the defaults (or no priority), and `settings set` and `account set-auto-swap` refuse to overwrite an `auto-modes.json` they cannot read, because it may belong to a newer `cca`.
 
@@ -483,6 +483,17 @@ Why not fields in `auto.json`: that file is validated strictly, so a `cca` that 
 | `CCA_AUTO_BURN_EXPIRING` | environment       | `0`, `1`                 | unset     | Unchanged (section 3).                                                                                                                                         |
 
 The duration of a priority (00:15 to 72:00) and the default `--stop-at` (100) are not settings: they are fixed in the code.
+
+## 18. Automatic swap is on by default
+
+With no `auto.json`, unattended swapping is on: `cca` acts as if the file said `enabled` and `unattended`, with `authorizedBy` `default` and every parameter at its default. Nothing is written for it. The scheduled job (`cca auto install-schedule`) and the Claude Code limit hook are what run the monitor; this default means that once one of them exists nothing else has to be enabled.
+
+- An `auto.json` that exists always wins. A file with `enabled` false stays off, including one that only came from an earlier `settings set` and never held an authorization (`authorizedBy` null). A file that is on stays as it is.
+- `cca auto disable` with no file writes one with `enabled` and `unattended` false and `authorizedBy` null, and every other field at its default, so "off" persists. `cca auto enable` afterwards turns it on and records `the user, via cca auto enable`.
+- A file first created from the default by `settings set`, `cca auto config --burn-expiring` or the `cca_setting` tool holds `enabled` and `unattended` true and `authorizedBy` `default`: it changes nothing about what runs.
+- A guard pause beats the default, as it beats everything.
+- `cca auto status` and `cca auto config` show `Authorized by: default (automatic swap is on by default; turn it off with cca auto disable)` and a warning while there is no file. The first monitor run that acts on the default sends one notification with the same text and the way to turn it off (marker `auto-default-on` in `auto-modes.json`, event `config.default-on`); a failed notification never stops the run.
+- `cca auto install-schedule` stays an explicit step. It warns only when the file says swapping is off.
 
 ## Parameters
 
@@ -536,7 +547,7 @@ The history that feeds the projection is `usage-history.json`: the last 6 hours,
 - An exit at the threshold is no longer held by the minimum interval. With every account at or above the threshold, a swap goes to a lighter one only, so repeated swaps are possible while they are all close to full; that is the accepted cost of not being stranded.
 - Without stored history the projection does nothing; the ceiling and the blocked rule still apply.
 - Several agents that start between two measurements are only seen at the next one; the safety factor and the short check interval near an exit are what cover that gap.
-- Files written by a newer version have fields that an older version (which validates strictly) rejects. Going back to an older version requires rewriting `auto.json` with `cca auto enable` from that version. The modes, the week switch, the exclusions and the priority are in files of their own for this reason (section 16).
+- Files written by a newer version have fields that an older version (which validates strictly) rejects. Going back to an older version requires rewriting `auto.json` with `cca auto enable` from that version. An older version also has no default: with no `auto.json` it swaps nothing (section 18). The modes, the week switch, the exclusions and the priority are in files of their own for this reason (section 16).
 - The default week windows grew from 12 h to 15 h. In the synthetic comparison (`tools/sim/CALIBRATION.md`), 15 h did not beat 12 h or 10 h on blocks per day or on leftover; 15 h was chosen because a window of 15 h fits three whole 5 hour windows, which is what it takes to spend the leftover of a week before it renews. Anyone who prefers the more cautious value sets 10 h.
 - A priority overrides the normal rule on purpose. During one, the account in the slot can be taken to a full 5 hour window while another account has room; that is the point of it, and the relay and the return keep the cost to the time the window is full.
 

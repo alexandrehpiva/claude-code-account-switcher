@@ -54,7 +54,6 @@ Real swaps need `--live`, an interactive terminal and the confirmation word, as 
 ## Schedules and router
 
 ```sh
-cca auto enable
 cca auto install-schedule    # cca-auto.service + cca-auto.timer
 cca guard install-schedule   # cca-guard.service + .timer + .path
 cca router install           # cca-router.service (Restart=always)
