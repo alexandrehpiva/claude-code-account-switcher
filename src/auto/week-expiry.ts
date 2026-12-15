@@ -21,10 +21,14 @@ export const WEEK_WINDOW_FIELDS: readonly WeekWindowField[] = Object.values(Week
 export const WeekNoticeCode = {
   Invalid: "week-window-invalid",
   Migrated: "week-window-migrated",
+  /** `auto-modes.json` exists but cannot be used (broken, unknown field, newer version): the defaults apply. */
+  ModesFileInvalid: "modes-file-invalid",
+  /** `priority.json` exists but cannot be used: it is ignored, as if there were no priority. */
+  PriorityFileInvalid: "priority-file-invalid",
 } as const;
 export type WeekNoticeCode = (typeof WeekNoticeCode)[keyof typeof WeekNoticeCode];
 
-/** A thing about the week windows the user should know (`notices` of `auto status` and `auto config`). */
+/** A thing the user should know (`notices` of `auto status` and `auto config`): the week windows and the settings files. */
 export interface WeekNotice {
   readonly code: WeekNoticeCode;
   readonly at: string;

@@ -6,9 +6,11 @@ import { weekWindowMigratedNotice } from "./migrations.js";
 import { effectiveAutoMode } from "./mode-decider.js";
 import { AutoMode, type AutoModes, readAutoModes } from "./modes-store.js";
 import { type PriorityStatus, priorityStatus } from "./priority-status.js";
+import { PriorityStore } from "./priority-store.js";
 import {
   type WeekExpiryStatus,
   type WeekNotice,
+  WeekNoticeCode,
   weekExpiryStatus,
   weekWindowNotices,
 } from "./week-expiry.js";
@@ -41,12 +43,49 @@ export function modeOf(modes: AutoModes, env: Readonly<Record<string, string | u
   return effectiveAutoMode(modes, env) === AutoMode.Balance ? StatusMode.Balance : StatusMode.Default;
 }
 
-/** Things the owner should know: a saved week window that is not allowed, and the one-time change from 12 h to 15 h. */
-async function noticesOf(eventsFile: string, config: AutoConfig, now: Date): Promise<readonly WeekNotice[]> {
+/**
+ * A settings file that exists but cannot be used is ignored and the defaults decide, as before; the notice only says so.
+ * Built from the files every time, so it stays until the file is fixed (or, for the priority, ended by the monitor).
+ */
+export async function fileNotices(
+  paths: Pick<CcaPaths, "autoModesFile" | "priorityFile" | "priorityLastEndFile">,
+  now: Date,
+  only: { readonly priority: boolean },
+): Promise<readonly WeekNotice[]> {
+  const at = now.toISOString();
+  const notices: WeekNotice[] = [];
+  if ((await readAutoModes(paths)).problem) {
+    notices.push({
+      code: WeekNoticeCode.ModesFileInvalid,
+      at,
+      message:
+        "The modes file (auto-modes.json) cannot be used: it is broken or comes from a newer cca. It is ignored and the default settings apply. The file was not changed.",
+    });
+  }
+  if (
+    only.priority &&
+    (await new PriorityStore(paths.priorityFile, paths.priorityLastEndFile).load()).invalid
+  ) {
+    notices.push({
+      code: WeekNoticeCode.PriorityFileInvalid,
+      at,
+      message:
+        "The priority file (priority.json) cannot be used. It is ignored, as if no priority were running, and the default rules apply.",
+    });
+  }
+  return notices;
+}
+
+/** Things the owner should know: a saved week window that is not allowed, the one-time change from 12 h to 15 h, an unusable settings file. */
+async function noticesOf(paths: CcaPaths, config: AutoConfig, now: Date): Promise<readonly WeekNotice[]> {
   const migrated = weekWindowMigratedNotice(
-    await readMigrationEvents(eventsFile, MIGRATION_EVENTS_LOOKED_AT),
+    await readMigrationEvents(paths.eventsFile, MIGRATION_EVENTS_LOOKED_AT),
   );
-  return [...weekWindowNotices(config, now.toISOString()), ...(migrated === null ? [] : [migrated])];
+  return [
+    ...weekWindowNotices(config, now.toISOString()),
+    ...(migrated === null ? [] : [migrated]),
+    ...(await fileNotices(paths, now, { priority: true })),
+  ];
 }
 
 export async function statusExtras(input: {
@@ -63,6 +102,6 @@ export async function statusExtras(input: {
     lastDecision: await lastDecisionOf(paths.eventsFile),
     weekExpiry: weekExpiryStatus(config, modes.weekExpiryEnabled),
     priority: status.active ? status : null,
-    notices: await noticesOf(paths.eventsFile, config, clock.now()),
+    notices: await noticesOf(paths, config, clock.now()),
   };
 }

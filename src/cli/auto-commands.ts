@@ -74,7 +74,7 @@ import {
 } from "../auto/simulate.js";
 import { settingsOverride } from "../auto/simulate-with.js";
 import { SMART_SWAP_PARAMETERS, type SmartSwapParameter } from "../auto/smart-swap-parameters.js";
-import { statusExtras } from "../auto/status-extras.js";
+import { fileNotices, statusExtras } from "../auto/status-extras.js";
 import { SWAP_LOCK_WAIT_MS } from "../auto/swap-delivery.js";
 import { UnattendedAction } from "../auto/unattended-decision.js";
 import {
@@ -828,6 +828,9 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
         io.out(`Auto-swap: ${config.enabled && config.unattended ? "on" : "off"}.`);
         for (const line of describeTickStatus(tick)) io.out(line);
         io.out(`Next check: ${state.nextCheckAt ?? "not recorded"}.`);
+        for (const notice of await fileNotices(paths, now, { priority: true })) {
+          io.out(`Warning: ${notice.message}`);
+        }
         io.out(`Last real measurement: ${state.lastMeasuredAt ?? "not recorded"}.`);
       } catch (error) {
         io.err(error instanceof UserFacingError ? error.message : "could not read the auto state");
@@ -882,12 +885,19 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
         const shown = current ?? defaultAutoConfig();
         const switchOn = (await readAutoModes(runtime.context().paths)).modes.weekExpiryEnabled;
         if (options.json === true) {
-          const notices = weekWindowNotices(shown, clock.now().toISOString());
+          const now = clock.now();
+          const notices = [
+            ...weekWindowNotices(shown, now.toISOString()),
+            ...(await fileNotices(runtime.context().paths, now, { priority: false })),
+          ];
           io.out(JSON.stringify({ ...shown, weekExpiryEnabled: switchOn, notices }, null, JSON_INDENT));
         } else if (current === null) {
           io.out("Auto-swap is off (there is no auto.json). To turn it on: cca auto enable.");
         } else {
           io.out(describeConfig(current, env(), switchOn, clock.now()));
+          for (const notice of await fileNotices(runtime.context().paths, clock.now(), { priority: false })) {
+            io.out(`Warning: ${notice.message}`);
+          }
         }
       } catch (error) {
         io.err(error instanceof UserFacingError ? error.message : "could not read auto.json");

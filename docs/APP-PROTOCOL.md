@@ -396,6 +396,11 @@ evaluation is due.
   15 h, with the text that was also sent as a notification) and `week-window-invalid` (a value in `auto.json` that is
   not allowed and is read as 15 h; it has a `field`, `harvestWeekHours` or `nearResetWeekHours`). The notice of an
   invalid value is built from the file every time, so it stays until the value is saved again.
+  Two more notices say that a settings file exists but cannot be used (broken, a field this version does not know, a
+  newer version): `modes-file-invalid` (`auto-modes.json`; also in `auto config --json`) and `priority-file-invalid`
+  (`priority.json`; `auto status` only). The file is ignored and the default rules decide, exactly as before; nothing is
+  changed or deleted by the notice. Like the invalid week window, each is built from the file every time and stays
+  until the file is fixed. Without `--json`, `auto status` and `auto config` print each one as a `Warning:` line.
 
 `swap-log --json` entries gain an optional `reasonCode` with the decision code that caused an automatic swap
 (including `priority-enter` and `priority-return`). Entries written by older versions, and swaps made by hand, have
