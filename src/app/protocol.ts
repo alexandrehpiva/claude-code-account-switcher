@@ -29,6 +29,8 @@ export const AppFeature = {
   AutoExplain: "auto-explain",
   /** `weekExpiryEnabled` and the 5 h step (`step: 5`) of `harvestWeekHours` and `nearResetWeekHours` in `settings schema`. */
   WeekExpiry: "week-expiry",
+  /** `cca priority start|stop|extend|status`: one account kept in the slot for a limited time (docs/APP-PROTOCOL.md, "Priority"). */
+  Priority: "priority",
 } as const;
 export type AppFeatureName = (typeof AppFeature)[keyof typeof AppFeature];
 
@@ -70,6 +72,12 @@ export const FEATURE_COMMANDS: Readonly<Record<AppFeatureName, readonly (readonl
     ["settings", "set"],
     ["settings", "schema"],
     ["auto", "config"],
+  ],
+  [AppFeature.Priority]: [
+    ["priority", "start"],
+    ["priority", "stop"],
+    ["priority", "extend"],
+    ["priority", "status"],
   ],
 };
 

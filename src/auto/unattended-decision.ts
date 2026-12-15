@@ -94,6 +94,16 @@ export const UnattendedReason = {
   HarvestReturn: "harvest-return",
   /** Balance mode: the active account is clearly more loaded than another one, so the slot moves to the lightest. */
   BalanceSpread: "balance-spread",
+  /** A priority keeps its account in the slot over the rule (see priority-decision.ts). */
+  PriorityHold: "priority-hold",
+  /** A priority takes the slot (it was waiting for a folder, a reservation or the guard). */
+  PriorityEnter: "priority-enter",
+  /** The 5 h window of the priority account reopened: the slot goes back to it. */
+  PriorityReturn: "priority-return",
+  /** The priority ended in this evaluation and the rule decides from the slot. */
+  PriorityEnded: "priority-ended",
+  /** The priority waits: the folder policy does not accept its account for an open folder. */
+  PriorityBlockedByFolder: "priority-blocked-by-folder",
 } as const;
 export type UnattendedReason = (typeof UnattendedReason)[keyof typeof UnattendedReason];
 
@@ -219,6 +229,7 @@ export function isDeliberateKeep(decision: UnattendedDecision): boolean {
     case UnattendedReason.BurnExpiring:
     case UnattendedReason.ActiveReserved:
     case UnattendedReason.MinInterval:
+    case UnattendedReason.PriorityHold:
       return true;
     case UnattendedReason.NoLighterAccount:
       // `situationKey` is only set when lighter accounts exist and the minimum gain ruled them out.

@@ -52,6 +52,12 @@ import { migrateWeekWindows } from "./migrations.js";
 import { readAutoModes } from "./modes-store.js";
 import { applyObservedRejections, nextObservedRejections, observedWindowOf } from "./observed-rejection.js";
 import { discoverOpenFolders } from "./open-folders.js";
+import {
+  evaluatePriority,
+  markPriorityEntered,
+  type PriorityRunDeps,
+  priorityStoreOf,
+} from "./priority-run.js";
 import { RunLock } from "./run-lock.js";
 import {
   type AttemptRecord,
@@ -68,6 +74,7 @@ import {
   rejectionPhrase,
   UnattendedAction,
   type UnattendedDecision,
+  type UnattendedInput,
   UnattendedReason,
   WorstWindow,
   worstUsage,
@@ -292,7 +299,12 @@ async function recordNextCheck(
   const interval: CheckInterval = swapAttempted
     ? // After a swap, or a refused or failed attempt: confirm the new situation soon.
       { seconds: config.checkMinSeconds, reason: "urgent" }
-    : checkIntervalAfter(result.decision, config, clock.now());
+    : checkIntervalAfter(
+        result.decision,
+        config,
+        clock.now(),
+        await holdExitPercentOf(paths, result.decision),
+      );
   const finished = clock.now().getTime();
   // After a swap, or when waiting for a reset, the interval counts from now: it is a wait, not a cadence.
   const cadence = swapAttempted || interval.reason === CheckReason.Waiting;
@@ -301,6 +313,12 @@ async function recordNextCheck(
   const store = new AutoStateStore(paths.autoStateFile);
   await store.update({ nextCheckAt: at });
   return { ...interval, at };
+}
+
+/** While a priority holds its account the check pace counts down to the priority's stop percent, not to the rule's exit. */
+async function holdExitPercentOf(paths: CcaPaths, decision: UnattendedDecision): Promise<number | undefined> {
+  if (decision.reason !== UnattendedReason.PriorityHold) return undefined;
+  return (await priorityStoreOf(paths).load()).priority?.stopAtPercent;
 }
 
 async function runCycle(context: UnattendedContext): Promise<CycleResult> {
@@ -435,7 +453,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
   const activeUnmeasured = activeId !== null && activeReading?.measured !== true;
   const unmeasuredRounds = activeUnmeasured ? state.unmeasuredRounds + 1 : 0;
   const decide = decisionOf(autoModeFromEnv(context.env ?? process.env));
-  const decision = decide({
+  const decideInput: UnattendedInput = {
     // The switch "use the week that is about to expire" lives in auto-modes.json; an unusable file reads as on.
     config: { ...config, weekExpiryEnabled: (await readAutoModes(paths)).modes.weekExpiryEnabled },
     views: snapshot.views,
@@ -454,7 +472,12 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
     harvest: state.harvest,
     limitHit: context.limitHit === true,
     unmeasuredRounds,
-  });
+  };
+  // A priority in force (cca priority start) sits over the rule: it holds its account, relays when its 5 h window
+  // is full and comes back. The rule's own decision is computed first and stays the one used when it does not act.
+  const priorityDeps: PriorityRunDeps = { paths, clock, events, apply: context.apply, origin, log };
+  const priorityRun = await evaluatePriority(priorityDeps, decideInput, decide(decideInput));
+  const decision = priorityRun.decision;
   if (context.apply && unmeasuredRounds !== state.unmeasuredRounds) await save({ unmeasuredRounds });
   if (context.apply) {
     try {
@@ -535,6 +558,8 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
       return false;
     }
   };
+  // The priority ended by itself in this run (term, week, login, account): the owner is told once.
+  for (const notice of priorityRun.notices) await notify(notice.text, notice.kind);
 
   /**
    * Wakes the sessions that a limit stopped (see `cca wake`). A failure here is only a log line and an event: it never
@@ -732,6 +757,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
 
   if (report.outcome === SwapOutcome.Committed) {
     const allSpent = decision.reason === UnattendedReason.ExitAllSpent;
+    await markPriorityEntered(priorityDeps, decideInput, priorityRun.identity, decision);
     await save({
       lastSwapAt: clock.now().toISOString(),
       // Moving to the account that returns first is the same "all spent" situation: it is not announced a second time.

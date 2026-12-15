@@ -31,7 +31,7 @@ describe("cca capabilities", () => {
     });
   });
 
-  it("given the app protocol, when listing features, then auto-explain and week-expiry are there and the earlier ones are unchanged", () => {
+  it("given the app protocol, when listing features, then auto-explain, week-expiry and priority are there and the earlier ones are unchanged", () => {
     // Given / When
     const features = supportedFeatures();
     // Then
@@ -46,6 +46,7 @@ describe("cca capabilities", () => {
       "scheduler-json",
       "auto-explain",
       "week-expiry",
+      "priority",
     ]);
   });
 
@@ -85,5 +86,21 @@ describe("cca capabilities", () => {
         expect(hasCommand(program, path), `${feature}: ${path.join(" ")}`).toBe(true);
       }
     }
+  });
+
+  it("given the priority commands, when asking for capabilities, then the feature `priority` is announced and stands on start, stop, extend and status", () => {
+    // Given
+    const program = buildProgram();
+    // When / Then
+    expect(supportedFeatures()).toContain("priority");
+    for (const path of FEATURE_COMMANDS.priority) {
+      expect(hasCommand(program, path), path.join(" ")).toBe(true);
+    }
+    expect(FEATURE_COMMANDS.priority.map((path) => path.join(" "))).toEqual([
+      "priority start",
+      "priority stop",
+      "priority extend",
+      "priority status",
+    ]);
   });
 });

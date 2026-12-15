@@ -8,6 +8,7 @@ import { registerGuardCommands } from "./guard-commands.js";
 import { registerLauncherCommands } from "./launcher-commands.js";
 import { registerMcpCommands } from "./mcp-commands.js";
 import { registerNotifyCommands } from "./notify-commands.js";
+import { registerPriorityCommands } from "./priority-commands.js";
 import { registerRegistryCommands } from "./registry-commands.js";
 import { registerRouterCommands } from "./router-commands.js";
 import { registerSwapCommands } from "./swap-commands.js";
@@ -34,6 +35,7 @@ export function buildProgram(): Command {
   registerNotifyCommands(program);
   registerUsageCommands(program);
   registerAppCommands(program);
+  registerPriorityCommands(program);
   return program;
 }
 

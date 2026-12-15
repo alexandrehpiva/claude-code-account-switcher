@@ -1,14 +1,18 @@
 // Synthetic scenarios for `cca auto simulate --scenario`: fictional accounts and fast-moving usage, run through the
 // same decision as the unattended job. Pure: no disk, no clock of its own; nothing is measured, swapped or written.
+
+import { Origin } from "../core/origin.js";
 import type { AccountId, AccountRecord, UsageSample } from "../core/types.js";
 import { buildAccountViews } from "../integration/slot-model.js";
 import { PROPOSED_POLICY } from "../policy/schema.js";
 import { SourceKind, VaultState } from "../swap/constants.js";
 import { emptyState, type SwapState } from "../swap/state-store.js";
 import type { AutoConfig } from "./auto-config.js";
+import { decideWithPriority } from "./priority-decision.js";
+import { PriorityPhase, type PriorityState } from "./priority-store.js";
 import { type Projection, projectUsage } from "./projection.js";
 import { runTimeline, type SwapOutcomeFn, type TimelineRun, type TimelineSpec } from "./timeline.js";
-import { decideUnattended, type UnattendedDecision } from "./unattended-decision.js";
+import { decideUnattended, type UnattendedDecision, type UnattendedInput } from "./unattended-decision.js";
 
 const MS_PER_MINUTE = 60_000;
 const MS_PER_HOUR = 3_600_000;
@@ -42,6 +46,16 @@ export const ScenarioName = {
    * window blocks it, comes back when that window reopens, and the normal rule resumes after the weekly reset.
    */
   BurnExpiring: "burn-expiring",
+  /** Account B holds a priority and sits at 92%: the default would leave at 85%, the priority keeps it. */
+  PriorityHold: "priority-hold",
+  /** The priority account's 5 h window is full with the deadline and the week left: the default uses another account. */
+  PriorityRelay: "priority-relay",
+  /** The slot is on another account while the priority is relaying; its window reopens and the slot goes back at once. */
+  PriorityReturn: "priority-return",
+  /** The week of the priority account runs out: the priority ends and the default decides. */
+  PriorityWeekExhausted: "priority-week-exhausted",
+  /** The priority's deadline passes while the account is above the threshold: it ends and the default leaves in the same evaluation. */
+  PriorityExpired: "priority-expired",
 } as const;
 export type ScenarioName = (typeof ScenarioName)[keyof typeof ScenarioName];
 export const SCENARIO_NAMES: readonly ScenarioName[] = Object.values(ScenarioName);
@@ -196,6 +210,46 @@ function simAccount(
   };
 }
 
+/** What a priority scenario starts from, in minutes relative to minute 0. */
+interface PriorityStart {
+  readonly accountId: AccountId;
+  readonly startedMinutes: number;
+  readonly untilMinutes: number;
+  readonly phase: PriorityState["phase"];
+  readonly relayingTo?: AccountId;
+}
+
+/**
+ * The decision of a priority scenario: the default decision, then the priority on top of it, with the priority state
+ * kept across the steps of the run (it ends, and its phase follows what the decision saw).
+ */
+function priorityDecider(
+  start: PriorityStart,
+): (now: Date) => (input: UnattendedInput) => UnattendedDecision {
+  return (now) => {
+    const at = (minutes: number): string => new Date(now.getTime() + minutes * MS_PER_MINUTE).toISOString();
+    let priority: PriorityState | null = {
+      accountId: start.accountId,
+      startedAt: at(start.startedMinutes),
+      until: at(start.untilMinutes),
+      stopAtPercent: 100,
+      phase: start.phase,
+      phaseSince: at(start.startedMinutes),
+      waiting: null,
+      relayingTo: start.relayingTo ?? null,
+      returnAt: null,
+      origin: Origin.ManualAuto,
+    };
+    return (input) => {
+      const base = decideUnattended(input);
+      const outcome = decideWithPriority({ input, base, priority, guardPaused: false });
+      if (outcome.end !== null) priority = null;
+      else if (priority !== null && outcome.phase !== null) priority = { ...priority, ...outcome.phase };
+      return outcome.decision;
+    };
+  };
+}
+
 /** Scenarios that play out over simulated minutes (see timeline.ts). Sizes are tokens per percentage point. */
 const TIMELINE_SPECS: Readonly<Partial<Record<ScenarioName, TimelineSpec>>> = {
   [ScenarioName.BurnExpiring]: {
@@ -216,6 +270,107 @@ const TIMELINE_SPECS: Readonly<Partial<Record<ScenarioName, TimelineSpec>>> = {
     lastSwapMinutesAgo: 60,
     durationMinutes: 160,
     scheduled: true,
+  },
+  [ScenarioName.PriorityHold]: {
+    title:
+      "Work B holds a priority for 4 more hours and sits at 92% of its 5 h window, rising slowly; the default rule would leave it at 85%, the priority keeps it in the slot",
+    accounts: [
+      simAccount(WORK_B, "work", "max", 5, 92, 150, 40),
+      simAccount(WORK_A, "work", "max", 5, 10, 240, 20),
+      simAccount(PERSONAL, "personal", "pro", 1, 30, 240, 20),
+    ],
+    activeId: WORK_B,
+    load: () => 1,
+    historyMinutes: 10,
+    lastSwapMinutesAgo: 60,
+    durationMinutes: 8,
+    decider: priorityDecider({
+      accountId: WORK_B,
+      startedMinutes: -60,
+      untilMinutes: 240,
+      phase: PriorityPhase.Holding,
+    }),
+  },
+  [ScenarioName.PriorityRelay]: {
+    title:
+      "Work B holds a priority with 3 hours and most of its week left, and its 5 h window is full (blocked, reopens in 90 min): the default rule uses another account, the priority stays recorded as relaying",
+    accounts: [
+      simAccount(WORK_B, "work", "max", 5, 100, 90, 40),
+      simAccount(WORK_A, "work", "max", 5, 30, 240, 20),
+      simAccount(PERSONAL, "personal", "pro", 1, 50, 240, 30),
+    ],
+    activeId: WORK_B,
+    load: () => 0,
+    historyMinutes: 10,
+    lastSwapMinutesAgo: 120,
+    durationMinutes: 5,
+    decider: priorityDecider({
+      accountId: WORK_B,
+      startedMinutes: -120,
+      untilMinutes: 180,
+      phase: PriorityPhase.Holding,
+    }),
+  },
+  [ScenarioName.PriorityReturn]: {
+    title:
+      "The slot is on work-a while the priority of work B is relaying; B's 5 h window reopens in 6 minutes and, 5 minutes after the last swap, the slot goes back to it without waiting for the minimum interval",
+    accounts: [
+      simAccount(WORK_A, "work", "max", 5, 30, 240, 20),
+      simAccount(WORK_B, "work", "max", 5, 100, 6, 40),
+      simAccount(PERSONAL, "personal", "pro", 1, 50, 240, 30),
+    ],
+    activeId: WORK_A,
+    load: () => 0.5,
+    historyMinutes: 10,
+    lastSwapMinutesAgo: 5,
+    durationMinutes: 10,
+    decider: priorityDecider({
+      accountId: WORK_B,
+      startedMinutes: -180,
+      untilMinutes: 120,
+      phase: PriorityPhase.Relaying,
+      relayingTo: WORK_A,
+    }),
+  },
+  [ScenarioName.PriorityWeekExhausted]: {
+    title:
+      "Work B holds a priority and its week is at 99.4%: the account cannot come back before the weekly renewal, so the priority ends and the default rule decides from the slot",
+    accounts: [
+      simAccount(WORK_B, "work", "max", 5, 50, 150, 99.4),
+      simAccount(WORK_A, "work", "max", 5, 10, 240, 20),
+      simAccount(PERSONAL, "personal", "pro", 1, 30, 240, 20),
+    ],
+    activeId: WORK_B,
+    load: () => 0,
+    historyMinutes: 10,
+    lastSwapMinutesAgo: 60,
+    durationMinutes: 3,
+    decider: priorityDecider({
+      accountId: WORK_B,
+      startedMinutes: -60,
+      untilMinutes: 240,
+      phase: PriorityPhase.Holding,
+    }),
+  },
+  [ScenarioName.PriorityExpired]: {
+    title:
+      "Work B holds a priority that ends in 6 minutes and is at 80% rising a point a minute: held above the threshold until the deadline, then it ends without swapping back and the default rule leaves in the same evaluation",
+    accounts: [
+      simAccount(WORK_B, "work", "max", 5, 80, 240, 40),
+      simAccount(WORK_A, "work", "max", 5, 10, 240, 20),
+      simAccount(PERSONAL, "personal", "pro", 1, 30, 240, 20),
+    ],
+    activeId: WORK_B,
+    load: () => 5,
+    historyMinutes: 10,
+    lastSwapMinutesAgo: 90,
+    durationMinutes: 8,
+    decider: priorityDecider({
+      accountId: WORK_B,
+      startedMinutes: -120,
+      untilMinutes: 6,
+      phase: PriorityPhase.Holding,
+    }),
   },
   [ScenarioName.Incident90To100]: {
     title:

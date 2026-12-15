@@ -22,6 +22,7 @@ export const ConfirmAction = {
   AccountRemove: "account-remove",
   EnableAutoSwap: "auto-swap-enable",
   GrantPower: "settings-grant",
+  PriorityStart: "priority-start",
 } as const;
 export type ConfirmActionName = (typeof ConfirmAction)[keyof typeof ConfirmAction];
 

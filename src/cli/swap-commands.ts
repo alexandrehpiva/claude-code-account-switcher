@@ -8,7 +8,9 @@ import { AppError } from "../app/errors.js";
 import { type AppRuntime, isStructured, runAppCommand } from "../app/session.js";
 import { parseRecentWindowMs, runStructuredSwap } from "../app/swap-app.js";
 import { autoConfigSchema } from "../auto/auto-config.js";
+import { endPriorityAfterManualSwap } from "../auto/priority-manual-swap.js";
 import { ErrorCode } from "../core/error-codes.js";
+import { Origin } from "../core/origin.js";
 import { type CcaEnv, resolvePaths } from "../core/paths.js";
 import { type PlatformName, platformOf } from "../core/platform.js";
 import { type ClockPort, systemClock } from "../core/types.js";
@@ -509,7 +511,19 @@ export function registerSwapCommands(program: Command, deps: SwapCliDeps = {}): 
           setExitCode(2);
           return;
         }
-        const { swapper, touchesReal } = context(recentWindowMs);
+        const { swapper, touchesReal, paths } = context(recentWindowMs);
+        /** A manual swap ends the priority in force, unless it went to the priority account. */
+        const showAndEndPriority = async (report: SwapReport): Promise<void> => {
+          show(report);
+          if (report.outcome !== SwapOutcome.Committed) return;
+          const ended = await endPriorityAfterManualSwap(
+            paths,
+            deps.clock ?? systemClock,
+            report.to,
+            Origin.ManualSwap,
+          );
+          if (ended !== null) io.out(`This ended the priority of ${ended.accountId}.`);
+        };
         const waitSeconds = options.wait === undefined ? 0 : Number(options.wait);
         if (!Number.isFinite(waitSeconds) || waitSeconds < 0) {
           io.err("--wait must be a number of seconds, zero or more");
@@ -520,7 +534,7 @@ export function registerSwapCommands(program: Command, deps: SwapCliDeps = {}): 
           if (!(await authorize(touchesReal, options, "swaps the active account"))) {
             return;
           }
-          show(await swapper.undo());
+          await showAndEndPriority(await swapper.undo());
           return;
         }
         if (options.restore !== undefined) {
@@ -542,7 +556,7 @@ export function registerSwapCommands(program: Command, deps: SwapCliDeps = {}): 
         if (!(await authorize(touchesReal, options, "swaps the active account"))) {
           return;
         }
-        show(await swapPatiently(swapper, id, { waitMs: waitSeconds * MS_PER_SECOND }));
+        await showAndEndPriority(await swapPatiently(swapper, id, { waitMs: waitSeconds * MS_PER_SECOND }));
       },
     );
 

@@ -29,6 +29,12 @@ export const EventType = {
   ConfigMigrated: "config.migrated",
   /** A change the owner confirmed in a graphical app (app mode): an account added, renamed or removed, a setting changed. */
   AppAction: "app.action",
+  /** A priority was started or replaced (`to` = its account, `until` = the end instant). */
+  PriorityStarted: "priority.started",
+  /** The phase of the priority changed (`action` = the new phase, `reason` = why). */
+  PriorityPhase: "priority.phase",
+  /** The priority ended (`reason` = `cancelled`, `expired`, `week-exhausted`, `login-invalid`, `replaced`, `manual-swap` or `account-removed`). */
+  PriorityEnded: "priority.ended",
 } as const;
 export type EventType = (typeof EventType)[keyof typeof EventType];
 
@@ -67,6 +73,8 @@ export interface CcaEvent {
   readonly gapSeconds?: number;
   /** `auto.gap` only: when the previous scheduled tick started. */
   readonly previousTickAt?: string;
+  /** `priority.started` only: the instant the priority ends. */
+  readonly until?: string;
   /** Who triggered it (schedule, limit hook, hand-run auto, manual swap, outside switch). Absent in events written by older versions. */
   readonly origin?: OriginName;
 }

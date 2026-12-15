@@ -8,7 +8,12 @@ import { emptyState, type SwapState } from "../swap/state-store.js";
 import type { AutoConfig } from "./auto-config.js";
 import type { BurnProfile } from "./capacity.js";
 import { checkIntervalAfter } from "./check-interval.js";
-import { decideUnattended, UnattendedAction, type UnattendedDecision } from "./unattended-decision.js";
+import {
+  decideUnattended,
+  UnattendedAction,
+  type UnattendedDecision,
+  type UnattendedInput,
+} from "./unattended-decision.js";
 import { CHECK_SLACK_MS } from "./unattended-run.js";
 
 const MS_PER_MINUTE = 60_000;
@@ -59,6 +64,11 @@ export interface TimelineSpec {
   readonly folders?: readonly string[];
   /** Swap outcomes used when the caller injects none (default: every swap commits). */
   readonly defaultOutcome?: SwapOutcomeFn;
+  /**
+   * Builds the decision function of one run from `now` (default: `decideUnattended`). A scenario with a priority
+   * keeps its state in the closure it returns, so every run starts from the same state.
+   */
+  readonly decider?: (now: Date) => (input: UnattendedInput) => UnattendedDecision;
 }
 
 export interface TimelineStep {
@@ -188,6 +198,7 @@ export function runTimeline(
           ],
     ),
   );
+  const decide = spec.decider?.(now) ?? decideUnattended;
   let activeId = spec.activeId;
   let lastSwapAt: Date | null =
     spec.lastSwapMinutesAgo === null
@@ -221,7 +232,7 @@ export function runTimeline(
         return latest === undefined ? [] : [[account.id, latest] as const];
       }),
     );
-    const decision = decideUnattended({
+    const decision = decide({
       config,
       views: buildAccountViews(records, stateOf(records, activeId)),
       activeAccountId: activeId,

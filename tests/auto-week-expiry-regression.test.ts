@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { defaultAutoConfig } from "../src/auto/auto-config.js";
-import { runScenario, SCENARIO_NAMES } from "../src/auto/scenarios.js";
+import { runScenario, SCENARIO_NAMES, type ScenarioName } from "../src/auto/scenarios.js";
 import { NOW } from "./auto-decision-support.js";
 
 const GOLDEN = JSON.parse(
@@ -12,14 +12,16 @@ const GOLDEN = JSON.parse(
 ) as Record<string, unknown>;
 
 const config = { ...defaultAutoConfig(), harvestWeekHours: 10, nearResetWeekHours: 10 };
+// The scenarios that existed when the record was made; later scenarios (priority-*) have their own tests.
+const RECORDED = Object.keys(GOLDEN).sort() as ScenarioName[];
 
 describe("R1: the pure decision of the synthetic scenarios is unchanged", () => {
   it("given the recorded set, when the scenarios are listed, then all ten are recorded", () => {
-    expect(SCENARIO_NAMES).toHaveLength(10);
-    expect(Object.keys(GOLDEN).sort()).toEqual([...SCENARIO_NAMES].sort());
+    expect(RECORDED).toHaveLength(10);
+    for (const name of RECORDED) expect(SCENARIO_NAMES).toContain(name);
   });
 
-  it.each(SCENARIO_NAMES)(
+  it.each(RECORDED)(
     "given %s with both week windows at 10 h, when it runs, then every field equals the recorded run",
     (name) => {
       // When

@@ -1,4 +1,5 @@
 import { labelOf } from "../auto/messages.js";
+import { endPriorityAfterManualSwap, endsPriorityNote } from "../auto/priority-manual-swap.js";
 import type { SwapRuntime } from "../cli/swap-commands.js";
 import { ErrorCode } from "../core/error-codes.js";
 import { Origin } from "../core/origin.js";
@@ -140,6 +141,11 @@ export async function runStructuredSwap(
         confirmation,
       });
     }
+    // A manual swap ends the priority in force (unless it goes to the priority account). A confirmed swap that
+    // committed only; the confirmation already said so.
+    if (report.outcome === SwapOutcome.Committed) {
+      await endPriorityAfterManualSwap(paths, clock, report.to, app.appMode ? Origin.App : Origin.ManualSwap);
+    }
     return payloadOf(report);
   };
 
@@ -152,7 +158,7 @@ export async function runStructuredSwap(
         ? null
         : await consent(
             ConfirmAction.Undo,
-            `Go back to ${label(last.from)}: undo the last swap, which moved from ${label(last.from)} to ${label(last.to)}.`,
+            `Go back to ${label(last.from)}: undo the last swap, which moved from ${label(last.from)} to ${label(last.to)}.${await endsPriorityNote(paths, clock, snapshot.views, last.from)}`,
           );
     if ((await swapper.lastUndoable())?.id !== last?.id) {
       throw new AppError(
@@ -181,9 +187,11 @@ export async function runStructuredSwap(
   if (plan.plan === undefined) return payloadOf(plan);
   const confirmation = await consent(
     ConfirmAction.Swap,
-    plan.from === null
-      ? `Switch the default Claude Code login to ${label(to)}.`
-      : `Switch the default Claude Code login from ${label(plan.from)} to ${label(to)}.`,
+    `${
+      plan.from === null
+        ? `Switch the default Claude Code login to ${label(to)}.`
+        : `Switch the default Claude Code login from ${label(plan.from)} to ${label(to)}.`
+    }${await endsPriorityNote(paths, clock, snapshot.views, to)}`,
   );
   if (confirmation !== null && (await swapper.loadState()).activeAccountId !== plan.from) {
     throw new AppError(
