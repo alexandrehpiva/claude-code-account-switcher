@@ -8,6 +8,7 @@ import type { AccountView } from "../integration/slot-model.js";
 import { UsageCache } from "../meter/usage-cache.js";
 import { type AutoConfig, AutoConfigStore, defaultAutoConfig } from "./auto-config.js";
 import { labelOf } from "./messages.js";
+import { readAutoModes } from "./modes-store.js";
 import { type ExpiringElsewhere, expiringElsewhere } from "./priority-decision.js";
 import {
   PRIORITY_FILE_VERSION,
@@ -16,6 +17,7 @@ import {
   PriorityStore,
   type PriorityWaiting,
 } from "./priority-store.js";
+import type { WeekExpiryFlag } from "./week-expiry.js";
 
 const MS_PER_SECOND = 1000;
 /** The usage cache is read with no age limit: the unattended run is what refreshes it. */
@@ -84,11 +86,16 @@ export function statusOf(input: PriorityStatusInput): PriorityStatus {
   };
 }
 
-async function configOf(paths: CcaPaths): Promise<AutoConfig> {
+async function configOf(paths: CcaPaths): Promise<AutoConfig & WeekExpiryFlag> {
+  // The switch "use the week that is about to expire" lives in auto-modes.json: off, no week is "about to expire".
+  const weekExpiryEnabled = (await readAutoModes(paths)).modes.weekExpiryEnabled;
   try {
-    return (await new AutoConfigStore(paths.autoConfigFile).load()) ?? defaultAutoConfig();
+    return {
+      ...((await new AutoConfigStore(paths.autoConfigFile).load()) ?? defaultAutoConfig()),
+      weekExpiryEnabled,
+    };
   } catch {
-    return defaultAutoConfig();
+    return { ...defaultAutoConfig(), weekExpiryEnabled };
   }
 }
 

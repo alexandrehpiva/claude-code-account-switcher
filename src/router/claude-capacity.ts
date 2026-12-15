@@ -2,6 +2,7 @@ import { join } from "node:path";
 import type { AutoConfig } from "../auto/auto-config.js";
 import { AutoConfigStore, defaultAutoConfig, withEnvOverrides } from "../auto/auto-config.js";
 import type { CommandRunner } from "../auto/command-runner.js";
+import { readAutoModes } from "../auto/modes-store.js";
 import { discoverOpenFolders } from "../auto/open-folders.js";
 import { decideWithPriority } from "../auto/priority-decision.js";
 import { isGuardPaused, priorityStoreOf } from "../auto/priority-run.js";
@@ -117,7 +118,8 @@ export class ClaudeCapacityJudge implements ClaudeCapacity {
     const open = await discoverOpenFolders(commands, this.deps.platform);
     const { policy } = await new PolicyStore(paths.policyFile).load();
     const input = {
-      config,
+      // The switch "use the week that is about to expire" lives in auto-modes.json; an unusable file reads as on.
+      config: { ...config, weekExpiryEnabled: (await readAutoModes(paths)).modes.weekExpiryEnabled },
       views: snapshot.views,
       activeAccountId: activeId,
       usage,
