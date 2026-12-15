@@ -477,6 +477,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
     limitHit: context.limitHit === true,
     unmeasuredRounds,
     manualSwap: await manualSwapRespect(paths, clock, modes.respectManualMinutes),
+    excludedAccounts: modes.excludedAccounts,
   };
   // A priority in force (cca priority start) sits over the rule: it holds its account, relays when its 5 h window
   // is full and comes back. The rule's own decision is computed first and stays the one used when it does not act.

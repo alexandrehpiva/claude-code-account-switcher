@@ -24,6 +24,8 @@ export interface ChooseInput {
   readonly now: Date;
   readonly userHome: string;
   readonly timeZone?: string;
+  /** Accounts the owner keeps out of automatic choices (`account set-auto-swap <id> off`). */
+  readonly excludedAccounts?: readonly AccountId[];
 }
 
 /**
@@ -38,6 +40,13 @@ export function chooseAccount(input: ChooseInput): Choice {
   const surviving: { account: AccountRecord; notes: string[] }[] = [];
 
   for (const account of input.accounts) {
+    if (input.excludedAccounts?.includes(account.id) === true) {
+      excluded.push({
+        accountId: account.id,
+        reason: "The owner turned automatic swapping off for this account (excluded-by-owner).",
+      });
+      continue;
+    }
     const verdict = checkFolderPolicy(input.policy, input.folder, account, input.userHome);
     if (!verdict.allowed) {
       excluded.push({ accountId: account.id, reason: verdict.reason });

@@ -282,6 +282,7 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
         reservations: await new ReservationStore(paths.reservationsFile, clock).list(),
         clock,
         userHome: paths.userHome,
+        excludedAccounts: (await readAutoModes(paths)).modes.excludedAccounts,
         ...(options.holder === undefined ? {} : { holder: options.holder }),
         ...(deps.timeZone === undefined ? {} : { timeZone: deps.timeZone }),
       });

@@ -102,9 +102,11 @@ function ineligibility(
   config: AutoConfig,
   now: Date,
   emergency: boolean,
+  excludedFromAuto: boolean,
 ): string | null {
   if (activeView !== undefined && view.account.id === activeView.account.id)
     return "it is the active account";
+  if (excludedFromAuto) return "the owner turned automatic swapping off for it";
   if (view.identityIssue !== null) return view.identityIssue.reason;
   if (view.vault === null) return "it is not in the vault";
   const activeHash = activeView?.account.accountHash ?? null;
@@ -131,6 +133,7 @@ export function createCcaTools(deps: CcaToolsDeps): ToolDefinition[] {
   async function assess(): Promise<Assessment> {
     const config = withEnvOverrides((await deps.configStore.load()) ?? defaultAutoConfig(), deps.env ?? {});
     const snapshot = await new AccountSource(deps.paths).load();
+    const excludedFromAuto = new Set((await readAutoModes(deps.paths)).modes.excludedAccounts);
     const blocked = new Set(
       snapshot.views.filter((view) => !view.runnableNow).map((view) => view.account.id),
     );
@@ -199,7 +202,16 @@ export function createCcaTools(deps: CcaToolsDeps): ToolDefinition[] {
           blocked: reading.measured && blockState(sample, now).blocked,
           headroomPercent: reading.measured ? headroomPercent(sample, now) : null,
           identityIssue: view.identityIssue,
-          ineligibleReason: ineligibility(view, sample, reading.measured, activeView, config, now, emergency),
+          ineligibleReason: ineligibility(
+            view,
+            sample,
+            reading.measured,
+            activeView,
+            config,
+            now,
+            emergency,
+            excludedFromAuto.has(view.account.id),
+          ),
           failures: reading.failures,
         },
       ];

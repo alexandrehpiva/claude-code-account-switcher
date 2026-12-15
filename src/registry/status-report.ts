@@ -67,6 +67,8 @@ export interface StatusAccount {
   readonly blockedReason: string | null;
   /** Set when the folder is logged in as another account than the registered one (added; absent contract fields unchanged). */
   readonly identityIssue: IdentityIssue | null;
+  /** The owner turned automatic swapping off for this account (`account set-auto-swap <id> off`): never an automatic destination. */
+  readonly excludedFromAuto: boolean;
 }
 
 export interface StatusInput {
@@ -78,6 +80,8 @@ export interface StatusInput {
   /** Accounts with their role in the dynamic slot (comes from the vault state). Without this, the report has no slot information. */
   readonly views?: readonly AccountView[];
   readonly slot?: SlotSummary;
+  /** Ids the owner excluded from automatic swaps (`auto-modes.json`); absent = none. */
+  readonly excludedAccounts?: readonly AccountId[];
 }
 
 export function buildStatusReport(input: StatusInput): StatusReport {
@@ -130,6 +134,7 @@ export function buildStatusReport(input: StatusInput): StatusReport {
       vault: view?.vault ?? null,
       blockedReason: view?.blockedReason ?? null,
       identityIssue,
+      excludedFromAuto: input.excludedAccounts?.includes(account.id) ?? false,
     };
   });
   return {

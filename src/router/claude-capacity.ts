@@ -127,6 +127,7 @@ export class ClaudeCapacityJudge implements ClaudeCapacity {
       folders: open.folders,
       foldersUnknown: open.unknown,
       lastSwapAt: null,
+      excludedAccounts: modes.excludedAccounts,
     };
     // A priority in force changes what "is there room elsewhere?" means: the same decision the run applies.
     const { decision } = decideWithPriority({

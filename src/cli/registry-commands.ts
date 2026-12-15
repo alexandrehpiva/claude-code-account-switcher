@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { type Command, Option } from "commander";
 import { describeError, errorEnvelope } from "../app/errors.js";
+import { readAutoModes } from "../auto/modes-store.js";
 import { ErrorCode } from "../core/error-codes.js";
 import { type CcaPaths, resolvePaths } from "../core/paths.js";
 import {
@@ -265,6 +266,7 @@ class RegistryApp {
       live,
       views,
       slot: summarizeSlot(views, file.accounts, state),
+      excludedAccounts: (await readAutoModes(this.context.paths)).modes.excludedAccounts,
     });
     this.context.write(json ? toJson(report) : renderStatusHuman(report, this.context.timeZone));
   }

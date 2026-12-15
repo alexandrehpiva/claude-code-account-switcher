@@ -219,6 +219,8 @@ export interface UnattendedInput {
    * that long after it. Absent or null = the rule is off or there is no manual swap to respect.
    */
   readonly manualSwap?: ManualSwapRespect | null;
+  /** Accounts the owner keeps out of automatic swaps (`auto-modes.json`): never a destination; the active one is not forced out. */
+  readonly excludedAccounts?: readonly AccountId[];
 }
 
 export interface ManualSwapRespect {
@@ -257,6 +259,8 @@ export function isDeliberateKeep(decision: UnattendedDecision): boolean {
 /** Why an account was not chosen: a code (`blocked-until <ISO>` carries its instant) that stays stable across versions. */
 export const RejectionCode = {
   NotInVault: "not-in-vault",
+  /** The owner turned automatic swapping off for this account (`account set-auto-swap <id> off`). */
+  ExcludedByOwner: "excluded-by-owner",
   /** The account's folder is logged in as another real account than the registered one (changed or duplicate). */
   IdentityMismatch: "identity-mismatch",
   SameRealAccount: "same-real-account",
@@ -875,6 +879,7 @@ export function rejectionPhrase(reason: string, zone: string): string {
   }
   const phrases: Record<string, string> = {
     [RejectionCode.NotInVault]: "not in the vault",
+    [RejectionCode.ExcludedByOwner]: "excluded from automatic swaps by the owner",
     [RejectionCode.SameRealAccount]: "the same real account as the active one",
     [RejectionCode.FoldersUnknown]: "open folders unknown",
     [RejectionCode.FolderPolicy]: "not permitted for the open folders",
@@ -995,6 +1000,10 @@ function assessCandidates(
   for (const view of input.views) {
     const account = view.account;
     if (account.id === activeView.account.id) continue;
+    if (input.excludedAccounts?.includes(account.id) === true) {
+      reject(account.id, "excluded from automatic swaps by the owner", RejectionCode.ExcludedByOwner);
+      continue;
+    }
     if (view.identityIssue !== null) {
       reject(account.id, view.identityIssue.reason, RejectionCode.IdentityMismatch);
       continue;

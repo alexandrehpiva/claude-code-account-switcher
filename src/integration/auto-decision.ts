@@ -59,6 +59,8 @@ export interface AutoInput {
   /** Who is deciding; a reservation by the holder itself does not count against it. */
   readonly holder?: string;
   readonly timeZone?: string;
+  /** Accounts the owner keeps out of automatic choices (`account set-auto-swap <id> off`). */
+  readonly excludedAccounts?: readonly AccountId[];
 }
 
 export interface AutoDecision {
@@ -172,6 +174,7 @@ export function decideAuto(input: AutoInput): AutoDecision {
     now,
     userHome: input.userHome,
     timeZone: zone,
+    ...(input.excludedAccounts === undefined ? {} : { excludedAccounts: input.excludedAccounts }),
   });
   const classOf = new Map(candidates.map((view) => [view.account.id, view.account.class]));
   const responding = choice.ranking.flatMap((entry) => {

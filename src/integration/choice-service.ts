@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { readAutoModes } from "../auto/modes-store.js";
 import type { CcaPaths } from "../core/paths.js";
 import type { AccountId, AccountRecord, Choice, ClockPort } from "../core/types.js";
 import type { LaunchUrgency } from "../launcher/constants.js";
@@ -63,6 +64,7 @@ export class ChoiceService {
       now: this.deps.clock.now(),
       userHome: this.deps.paths.userHome,
       timeZone: this.deps.timeZone,
+      excludedAccounts: (await readAutoModes(this.deps.paths)).modes.excludedAccounts,
     });
     const excluded = [
       ...base.excluded,

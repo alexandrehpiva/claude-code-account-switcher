@@ -152,6 +152,7 @@ export async function simulateUnattended(context: SimulationContext): Promise<Si
     history: await new UsageHistoryStore(paths.usageHistoryFile).load(),
     harvest: state.harvest,
     manualSwap: await manualSwapRespect(paths, clock, modes.respectManualMinutes),
+    excludedAccounts: modes.excludedAccounts,
   };
   // A priority in force sits over the rule, as in the monitor; read-only here (`apply: false` writes nothing).
   const evaluation = await evaluatePriority(
