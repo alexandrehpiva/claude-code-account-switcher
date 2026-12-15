@@ -48,6 +48,8 @@ import {
   swapRefusedText,
   unmeasuredAlarmText,
 } from "./messages.js";
+import { migrateWeekWindows } from "./migrations.js";
+import { readAutoModes } from "./modes-store.js";
 import { applyObservedRejections, nextObservedRejections, observedWindowOf } from "./observed-rejection.js";
 import { discoverOpenFolders } from "./open-folders.js";
 import { RunLock } from "./run-lock.js";
@@ -434,7 +436,8 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
   const unmeasuredRounds = activeUnmeasured ? state.unmeasuredRounds + 1 : 0;
   const decide = decisionOf(autoModeFromEnv(context.env ?? process.env));
   const decision = decide({
-    config,
+    // The switch "use the week that is about to expire" lives in auto-modes.json; an unusable file reads as on.
+    config: { ...config, weekExpiryEnabled: (await readAutoModes(paths)).modes.weekExpiryEnabled },
     views: snapshot.views,
     activeAccountId: snapshot.state.activeAccountId,
     usage: decisionUsage,
@@ -565,6 +568,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
     }
   };
 
+  if (context.apply) await migrateWeekWindows({ paths, clock, notify });
   if (context.apply) await announceIdentityIssues({ views: snapshot.views, state, send: notify, save });
 
   /**

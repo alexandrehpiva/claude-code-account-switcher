@@ -274,6 +274,20 @@ export class AutoConfigStore {
   }
 
   /**
+   * Changes the file under its lock only when it exists and is valid, and returns the result; `null` = there is no
+   * file, nothing was written. An invalid file throws (nothing is written). For changes `cca` makes by itself.
+   */
+  async modifyIfPresent(change: (current: AutoConfig) => AutoConfig): Promise<AutoConfig | null> {
+    return withFileLock(this.file, async () => {
+      const current = await this.load();
+      if (current === null) return null;
+      const next = autoConfigSchema.parse(change(current));
+      if (JSON.stringify(next) !== JSON.stringify(current)) await writeJsonAtomic(this.file, next);
+      return next;
+    });
+  }
+
+  /**
    * A short identifier of the file as it is now (a hash of its bytes; `absent` when there is no file). Two readings
    * with the same fingerprint saw the same `auto.json`.
    */
