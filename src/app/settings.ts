@@ -12,6 +12,7 @@ import {
 } from "../auto/auto-config.js";
 import { type AutoModes, defaultAutoModes, readAutoModes, updateAutoModes } from "../auto/modes-store.js";
 import { SMART_SWAP_PARAMETERS } from "../auto/smart-swap-parameters.js";
+import { weekExpiryActive } from "../auto/week-expiry.js";
 import { ErrorCode } from "../core/error-codes.js";
 import type { CcaPaths } from "../core/paths.js";
 import type { ClockPort } from "../core/types.js";
@@ -409,11 +410,12 @@ function auditedValue(spec: SettingSpec, value: SettingValue): string {
  * the limit, what happens to an account about to reset, and what happens to sessions a limit stopped (with the text
  * that would be typed into them, in full).
  */
-export function autoSwapSummary(config: AutoConfig): string {
+export function autoSwapSummary(config: AutoConfig, weekExpiryOn = true): string {
   const parts = [
     `Allow cca to swap your Claude Code account by itself, without you present, when the active account reaches ${config.thresholdPercent}% of its worst usage window.`,
   ];
-  if (config.burnExpiring) {
+  // With the switch "use the week that is about to expire" off there is no burn, so none is promised.
+  if (config.burnExpiring && weekExpiryActive({ ...config, weekExpiryEnabled: weekExpiryOn })) {
     parts.push("It will also use up an account whose week is about to reset, ignoring that limit.");
   }
   if (config.wake.mode === "notify") {
@@ -490,7 +492,9 @@ export async function setSetting(
       : ConfirmAction.GrantPower;
     confirmation = await app.confirm({
       action,
-      summary: grantsAutoSwap ? autoSwapSummary(proposed) : (spec.summary?.(value) ?? `Change ${key}.`),
+      summary: grantsAutoSwap
+        ? autoSwapSummary(proposed, (await readAutoModes(deps.paths)).modes.weekExpiryEnabled)
+        : (spec.summary?.(value) ?? `Change ${key}.`),
     });
   }
   if (previous !== value || grantsAutoSwap) {

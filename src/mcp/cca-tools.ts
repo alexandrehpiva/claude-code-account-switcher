@@ -7,6 +7,7 @@ import {
   withEnvOverrides,
 } from "../auto/auto-config.js";
 import { labelOf } from "../auto/messages.js";
+import { readAutoModes } from "../auto/modes-store.js";
 import { Origin } from "../core/origin.js";
 import type { CcaPaths } from "../core/paths.js";
 import type { ClockPort, UsageSample } from "../core/types.js";
@@ -401,7 +402,7 @@ export function createCcaTools(deps: CcaToolsDeps): ToolDefinition[] {
   const setting: ToolDefinition = {
     name: "cca_setting",
     description:
-      "Reads or changes an auto-swap setting. Only burnExpiring (true = the account whose week is about to reset is used up to its limit, ignoring the threshold; on by default). Omit value to read; to change it, pass value and requestedBy (the change is journaled and the owner is told). It never authorizes auto-swap and cannot change any other setting.",
+      "Reads or changes an auto-swap setting. Only burnExpiring (true = the account whose week is about to reset is used up to its limit, ignoring the threshold; on by default). It only takes effect while the switch weekExpiryEnabled (use the week that is about to expire, on by default) is on; the answer shows both. Omit value to read; to change it, pass value and requestedBy (the change is journaled and the owner is told). It never authorizes auto-swap and cannot change any other setting.",
     inputSchema: {
       type: "object",
       properties: {
@@ -420,6 +421,7 @@ export function createCcaTools(deps: CcaToolsDeps): ToolDefinition[] {
         };
       }
       const stored = (await deps.configStore.load()) ?? defaultAutoConfig();
+      const weekExpiryEnabled = (await readAutoModes(deps.paths)).modes.weekExpiryEnabled;
       const reply = (value: boolean): ToolResult => {
         const forced = burnExpiringFromEnv(deps.env ?? {});
         return {
@@ -427,6 +429,7 @@ export function createCcaTools(deps: CcaToolsDeps): ToolDefinition[] {
             setting: "burnExpiring",
             value,
             effective: forced ?? value,
+            weekExpiryEnabled,
             ...(forced !== null && forced !== value ? { overriddenBy: BURN_EXPIRING_ENV } : {}),
           }),
         };

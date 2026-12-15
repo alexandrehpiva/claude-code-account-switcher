@@ -702,7 +702,10 @@ export function registerAutoCommands(program: Command, deps: AutoCliDeps = {}): 
             const confirmation = app.appMode
               ? await app.confirm({
                   action: ConfirmAction.EnableAutoSwap,
-                  summary: autoSwapSummary(proposed),
+                  summary: autoSwapSummary(
+                    proposed,
+                    (await readAutoModes(runtime.context().paths)).modes.weekExpiryEnabled,
+                  ),
                 })
               : undefined;
             // Written under the lock from what is in the file now; after the owner's answer, only if the file is
