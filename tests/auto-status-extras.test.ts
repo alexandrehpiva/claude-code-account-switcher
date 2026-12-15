@@ -234,4 +234,59 @@ describe("cca auto status, explain fields", () => {
     expect(json.mode).toBe("balance");
     expect(json.priority).toBeNull();
   });
+
+  const priorityOn = async (lab: Awaited<ReturnType<typeof setup>>) => {
+    const now = lab.clock.now();
+    await new PriorityStore(lab.paths.priorityFile, lab.paths.priorityLastEndFile).start(
+      {
+        accountId: "b",
+        startedAt: now.toISOString(),
+        until: new Date(now.getTime() + 2 * 3_600_000).toISOString(),
+        stopAtPercent: 100,
+        phase: PriorityPhase.Holding,
+        phaseSince: now.toISOString(),
+        waiting: null,
+        relayingTo: null,
+        returnAt: null,
+        origin: Origin.App,
+      },
+      now,
+    );
+  };
+
+  it("given notifyOnly on in auto-modes.json, when status runs, then mode is notify-only over the base mode", async () => {
+    // Given
+    const lab = await setup([{ id: "a", cls: "work" }]);
+    await writeFile(lab.paths.autoModesFile, JSON.stringify({ version: 1, notifyOnly: true }));
+    // When
+    const plain = await status(lab);
+    const balanced = await status(lab, { CCA_AUTO_MODE: "balance" });
+    // Then
+    expect(plain.json.mode).toBe("notify-only");
+    expect(balanced.json.mode).toBe("notify-only");
+  });
+
+  it("given a priority running and notifyOnly on, when status runs, then the priority wins", async () => {
+    // Given
+    const lab = await setup([
+      { id: "a", cls: "work" },
+      { id: "b", cls: "work" },
+    ]);
+    await writeFile(lab.paths.autoModesFile, JSON.stringify({ version: 1, notifyOnly: true }));
+    await priorityOn(lab);
+    // When
+    const { json } = await status(lab);
+    // Then
+    expect(json.mode).toBe("priority");
+  });
+
+  it("given the mode in the file is balance, when status runs without the variable, then mode is balance", async () => {
+    // Given
+    const lab = await setup([{ id: "a", cls: "work" }]);
+    await writeFile(lab.paths.autoModesFile, JSON.stringify({ version: 1, mode: "balance" }));
+    // When
+    const { json } = await status(lab);
+    // Then
+    expect(json.mode).toBe("balance");
+  });
 });

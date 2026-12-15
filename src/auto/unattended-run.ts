@@ -34,6 +34,7 @@ import { type AutoState, AutoStateStore, nextHarvestState } from "./auto-state.j
 import { type CheckInterval, CheckReason, checkIntervalAfter } from "./check-interval.js";
 import { MEASURE_GAP_SECONDS } from "./check-pace.js";
 import type { CommandRunner } from "./command-runner.js";
+import { readDecisions } from "./decisions-reader.js";
 import { announceIdentityIssues } from "./identity-alert.js";
 import { manualSwapRespect } from "./manual-swap.js";
 import {
@@ -55,6 +56,7 @@ import { applyObservedRejections, nextObservedRejections, observedWindowOf } fro
 import { discoverOpenFolders } from "./open-folders.js";
 import {
   evaluatePriority,
+  isGuardPaused,
   markPriorityEntered,
   type PriorityRunDeps,
   priorityStoreOf,
@@ -494,9 +496,13 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
     }
   }
   const swapping = decision.action === UnattendedAction.Swap && decision.to !== null;
+  // `notifyOnly`: the decision stands, but it is told instead of delivered. The guard pause keeps its own behaviour.
+  const notifyOnly =
+    context.apply && swapping && modes.notifyOnly && !(await isGuardPaused(paths)) ? decision : null;
+  const repeatedNotice = notifyOnly !== null && (await isRepeatedNotifyOnly(paths.eventsFile, notifyOnly));
   // A `keep` with the same reason as the last decision event, a few minutes ago, is not written again: the log line
   // below still shows it, but `events.jsonl` does not grow on every measured run.
-  if (!isRepeatedKeep(state, decision, now, context.apply)) {
+  if (!isRepeatedKeep(state, decision, now, context.apply) && !repeatedNotice) {
     await events.append({
       ...eventOf(
         config,
@@ -504,7 +510,7 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
         EventType.AutoDecision,
         decision,
         decision.action,
-        swapping && context.apply,
+        swapping && context.apply && notifyOnly === null,
         origin,
       ),
       ...(decision.rejected.length === 0 ? {} : { rejected: decision.rejected }),
@@ -686,6 +692,14 @@ async function runCycle(context: UnattendedContext): Promise<CycleResult> {
     return { decision, outcome: null, journalId: null, notified: null };
   }
 
+  if (notifyOnly !== null) {
+    // The same decision as the one just told is not told again; a different one is.
+    const notified = repeatedNotice
+      ? null
+      : await notify(notifyOnlyText(snapshot.views, notifyOnly), NotifyKind.Refusal);
+    return { decision, outcome: null, journalId: null, notified };
+  }
+
   // Guard: with swapping paused (a new Claude Code version that did not pass, or an incoherent slot) nothing is swapped.
   // The authorization in auto.json stays intact; only the guard turns it back on (cca guard resume).
   const guard = new GuardService({ paths, clock, notifier, log });
@@ -850,6 +864,28 @@ function isRepeatedKeep(state: AutoState, decision: UnattendedDecision, now: Dat
     last.reason === decision.reason &&
     now.getTime() - Date.parse(last.at) < KEEP_EVENT_COLLAPSE_MS
   );
+}
+
+/**
+ * `notifyOnly`: is this swap the one the newest decision event already holds back (same accounts, same reason)? Then
+ * its notice was sent in an earlier run and neither the event nor the notice is repeated. Any other decision in
+ * between (a keep, another destination) makes it a new one.
+ */
+async function isRepeatedNotifyOnly(eventsFile: string, decision: UnattendedDecision): Promise<boolean> {
+  const [newest] = await readDecisions(eventsFile, 1);
+  return (
+    newest !== undefined &&
+    newest.action === UnattendedAction.Swap &&
+    !newest.applied &&
+    newest.from === decision.from &&
+    newest.to === decision.to &&
+    newest.reason === decision.reason
+  );
+}
+
+/** The notice of a swap that `notifyOnly` did not make: where it would go and why. */
+function notifyOnlyText(views: Parameters<typeof labelOf>[0], decision: UnattendedDecision): string {
+  return `Would swap to ${labelOf(views, decision.to ?? "?")}, but notify-only is on, so nothing was swapped. ${decision.message}`;
 }
 
 /** Last swap, automatic (`auto-state.json`) or not (`swap-state.json`): the more recent of the two. */
